@@ -13,10 +13,11 @@ turns out to be a small part of the job.
 
 ## Status
 
-**Early build. Phase 0 works. The rest is specified, not built.**
+**Early build. Phase 0 and the first part of Phase 1 work. The rest is specified, not
+built.**
 
-What runs today is Phase 0. These commands only read from
-Windows. The only file they write is REX's own database:
+What runs today is below. These commands only read from Windows. The only file they
+write is REX's own database:
 
 - `python -m rex.discover` lists the installed programs and Store apps.
 - `python -m rex.typelibs` lists the commands those programs say they accept, and
@@ -28,15 +29,31 @@ Windows. The only file they write is REX's own database:
 - `python -m rex.size 7-zip` measures how big a program's install folder really is.
   The job runs in its own worker process and reports its status. If REX does not know
   where a program is installed, it says so and does not guess.
+- `python -m rex.look --wait 5` shows what you are looking at after 5 seconds: the
+  active window, its program, and the folder and selected files in File Explorer. It
+  also shows how long you have been idle, and whether Windows says a program may
+  interrupt you. It is read live, and nothing is recorded.
 
 The size job is the first entry in the capability registry, with the risk tier
 `read`. The gate that will enforce the tiers is not built yet.
 
 Tests: `python -m unittest discover tests`
 
+Not tested yet in `rex.look`:
+
+- a File Explorer window with several tabs
+- a Store app as the active window
+
+Known limits of "may REX interrupt now":
+
+- A video playing in a normal window is not detected. Windows reports full-screen
+  programs only.
+- Do Not Disturb is not detected. With it switched on, Windows still answers that
+  programs may interrupt.
+
 Nothing else described below exists yet: no assistant, no model, no character and no
-voice. That is stated plainly rather than hidden, because a project whose claim is "it tells you the truth about your computer" cannot start by
-overselling itself.
+voice. That is stated plainly rather than hidden, because a project whose claim is
+"it tells you the truth about your computer" cannot start by overselling itself.
 
 Every number below was produced by running something on a real Windows 11 machine,
 not estimated:
@@ -98,8 +115,8 @@ Six parts. A request passes through them in this order.
 
 ## Next step
 
-**Phase 1** — see what the user is looking at, without touching the cursor: the
-active window and the File Explorer selection. It is read live and not recorded.
+**The second part of Phase 1** — work out what "this file" means: the focused window
+first, then the File Explorer selection, then ask. REX never guesses.
 
 Phase 0 settled the one architectural decision that cannot be retrofitted: the first
 capability is a worker, not a blocking function. Adding concurrency later is then
