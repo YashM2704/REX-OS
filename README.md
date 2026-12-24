@@ -13,7 +13,8 @@ turns out to be a small part of the job.
 
 ## Status
 
-**Early build. Phase 0 and Phase 1 work. The rest is specified, not built.**
+**Early build. Phase 0, Phase 1 and most of Phase 2 work. The rest is specified, not
+built.**
 
 What runs today is below. These commands only read from Windows. The only file they
 write is REX's own database:
@@ -36,9 +37,16 @@ write is REX's own database:
   window comes first, then the File Explorer selection. Only a source that gives a full
   path can answer: File Explorer, or Word, Excel and PowerPoint themselves. A file name
   in a window title is only a hint. If REX is not sure, it asks.
+- `python -m rex.about size PATH` says how big a file or folder is.
+- `python -m rex.about language PATH` lists the source files in a folder by language,
+  judged by file extension. That does not prove what a finished program was written in.
+- `python -m rex.about structure PATH` lists the classes, functions, imported modules and
+  awaits in one Python, JavaScript or TypeScript file. The code is read, never run.
+  With `--wait 5` instead of a path, each of the three answers about "this file".
 
-The size job is the first entry in the capability registry, with the risk tier
-`read`. The gate that will enforce the tiers is not built yet.
+Four jobs are in the capability registry, all with the risk tier `read`:
+`program_size`, `path_size`, `path_language` and `file_structure`. Answers about files are
+shown and not saved. The gate that will enforce the tiers is not built yet.
 
 Tests: `python -m unittest discover tests`
 
@@ -46,6 +54,13 @@ Not tested yet in `rex.look`:
 
 - a File Explorer window with several tabs (REX is written to ignore hidden tabs)
 - a Store app as the active window
+
+Known limits of "structure":
+
+- Python is exact, because Python's own parser reads the file.
+- JavaScript and TypeScript are close, not exact, because REX uses text patterns. Checked
+  against TypeScript's own parser on 111 real files, the counts or names matched for
+  classes in 109 files, modules in 108, functions in 108 and awaits in 106.
 
 Known limits of "this file":
 
@@ -76,7 +91,7 @@ not estimated:
 | Time to identify the focused window and its process | 0.16 ms |
 | Walking and summing a 395.9 MB program (1,777 files) | 448 ms |
 | How wrong Windows' own reported program size was | 527,781 bytes |
-| Compression from raw source file to structural summary | roughly 3,600 : 1 |
+| A 5,139,912-byte JavaScript file against REX's structure answer about it | 94,029 bytes, about 55 : 1 |
 
 That sixth row is why REX measures instead of asking: the size field Windows shows
 you is self-reported by the installer, and it was wrong.
@@ -125,8 +140,8 @@ Six parts. A request passes through them in this order.
 
 ## Next step
 
-**Phase 2** — answer questions about a file: its size, its language and its structure.
-These need no model.
+**The rest of Phase 2** — a summary of what a file does. This is the first part that
+needs a language model, and none is chosen yet.
 
 Phase 0 settled the one architectural decision that cannot be retrofitted: the first
 capability is a worker, not a blocking function. Adding concurrency later is then

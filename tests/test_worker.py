@@ -11,8 +11,9 @@ from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from rex import capabilities, size, store, worker
-from rex.capabilities import Capability, measure_folder
+from rex import files, size, store, worker
+from rex.capabilities import CAPABILITIES, Capability
+from rex.files import measure_folder
 from rex.discover import Program
 
 
@@ -81,7 +82,7 @@ class Worker(unittest.TestCase):
         with open(deep + "\\deep.bin", "wb") as f:
             f.write(b"x" * 10)
         reports = []
-        with mock.patch.object(capabilities, "PROGRESS_SECONDS", 0):
+        with mock.patch.object(files, "PROGRESS_SECONDS", 0):
             result = measure_folder(str(self.app), lambda **f: reports.append(f))
         self.assertEqual((result["bytes"], result["files"]), (1244, 3))
         self.assertEqual(len(reports), 3)
@@ -90,8 +91,8 @@ class Worker(unittest.TestCase):
         with self.assertRaises(ValueError):
             Capability("x", "", {}, "", None)
         with closing(store.connect(self.db)) as db:
-            self.assertEqual(db.execute("SELECT name, risk FROM capability").fetchall(),
-                             [("program_size", "read")])
+            self.assertEqual(db.execute("SELECT name, risk FROM capability ORDER BY name").fetchall(),
+                             [(name, "read") for name in sorted(CAPABILITIES)])
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute("INSERT INTO capability VALUES ('x', '', '{}', NULL)")
 

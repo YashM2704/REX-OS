@@ -87,11 +87,12 @@ def connect(path=DATABASE):
     db = sqlite3.connect(path)
     db.execute("PRAGMA foreign_keys = ON")
     db.executescript(SCHEMA)
-    with db:
-        db.execute("DELETE FROM capability")
-        db.executemany("INSERT INTO capability VALUES (?, ?, ?, ?)", [
-            (c.name, c.description, json.dumps(c.input_schema), c.risk)
-            for c in CAPABILITIES.values()])
+    current = {(c.name, c.description, json.dumps(c.input_schema), c.risk)
+               for c in CAPABILITIES.values()}
+    if current != set(db.execute("SELECT * FROM capability")):  # no write when nothing changed
+        with db:
+            db.execute("DELETE FROM capability")
+            db.executemany("INSERT INTO capability VALUES (?, ?, ?, ?)", current)
     return db
 
 

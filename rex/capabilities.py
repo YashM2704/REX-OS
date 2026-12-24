@@ -4,18 +4,15 @@ A model may only pick a name from CAPABILITIES. It never writes a command.
 The tier is declared here. The gate that will enforce it is not built yet.
 """
 import os
-import stat
-import time
 from dataclasses import dataclass
 from typing import Callable
 
+from rex import files
+from rex.files import NoAnswer, measure_folder
+
 RISKS = ("read", "write", "destructive")
-PROGRESS_SECONDS = 0.5
-NAME_SURROGATE = 0x20000000  # set on links that point to another place
-
-
-class NoAnswer(Exception):
-    """REX looked and does not know. The message is what the user is told."""
+PATH_INPUT = {"type": "object", "properties": {"path": {"type": "string"}},
+              "required": ["path"], "additionalProperties": False}
 
 
 @dataclass(frozen=True)
@@ -29,50 +26,6 @@ class Capability:
     def __post_init__(self):
         if self.risk not in RISKS:
             raise ValueError(f"{self.name}: risk must be one of {RISKS}")
-
-
-def measure_folder(folder, report):
-    """Add up the real size of every file. Links are not followed.
-
-    A file with several names (hard links) is counted once.
-    """
-    root = os.path.abspath(folder)
-    if not root.startswith("\\\\"):
-        root = "\\\\?\\" + root  # lets Windows open paths longer than 260 characters
-    total = files = folders = unreadable = 0
-    seen, waiting, last = set(), [root], time.monotonic()
-    while waiting:
-        current = waiting.pop()
-        try:
-            names = os.listdir(current)
-        except OSError as error:
-            if current == root:
-                raise NoAnswer(f"I can't open its folder, {folder}: {error.strerror}")
-            unreadable += 1
-            continue
-        for name in names:
-            path = os.path.join(current, name)
-            try:
-                info = os.lstat(path)
-            except OSError:
-                unreadable += 1
-                continue
-            if info.st_reparse_tag & NAME_SURROGATE:
-                continue
-            if stat.S_ISDIR(info.st_mode):
-                folders += 1
-                waiting.append(path)
-                continue
-            if info.st_nlink > 1:
-                if (info.st_dev, info.st_ino) in seen:
-                    continue
-                seen.add((info.st_dev, info.st_ino))
-            files += 1
-            total += info.st_size
-            if time.monotonic() - last >= PROGRESS_SECONDS:
-                last = time.monotonic()
-                report(bytes=total, files=files)
-    return {"bytes": total, "files": files, "folders": folders, "unreadable": unreadable}
 
 
 def program_size(db, task_input, report):
@@ -105,4 +58,16 @@ CAPABILITIES = {c.name: c for c in [
                       "required": ["program_id"], "additionalProperties": False},
         risk="read",
         run=program_size),
+    Capability(
+        name="path_size",
+        description="Measure how big a file or folder really is.",
+        input_schema=PATH_INPUT, risk="read", run=files.path_size),
+    Capability(
+        name="path_language",
+        description="Say which programming languages a file or folder is written in.",
+        input_schema=PATH_INPUT, risk="read", run=files.path_language),
+    Capability(
+        name="file_structure",
+        description="List the classes, functions, imported modules and awaits in a code file.",
+        input_schema=PATH_INPUT, risk="read", run=files.file_structure),
 ]}
