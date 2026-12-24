@@ -1,0 +1,106 @@
+"""Run:  python -m unittest discover tests
+
+These start real worker processes on throwaway folders.
+"""
+import _winapi
+import os
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest import mock
+
+from rex import capabilities, size, store, worker
+from rex.capabilities import Capability, measure_folder
+from rex.discover import Program
+
+
+class Worker(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.db = self.root / "test.db"
+        self.app = self.root / "app"
+        (self.app / "sub").mkdir(parents=True)
+        (self.app / "a.bin").write_bytes(b"x" * 1000)
+        (self.app / "sub" / "नमस्ते.bin").write_bytes(b"x" * 234)
+
+    def programs(self, **folders):
+        with closing(store.connect(self.db)) as db:
+            store.save(db, [Program("HKLM", n, n, "1", "", str(f), False)
+                            for n, f in folders.items()], {}, [])
+
+    def ask(self, name):
+        with closing(store.connect(self.db)) as db:
+            (program_id, _), = size.find(db, name)
+        return list(worker.statuses(worker.start("program_size", {"program_id": program_id},
+                                                 self.db)))
+
+    def test_measures_and_reports_status(self):
+        self.programs(App=self.app)
+        first, *_, last = self.ask("App")
+        self.assertEqual((first["status"], first["risk"]), ("started", "read"))
+        self.assertEqual(last["status"], "done")
+        self.assertEqual((last["result"]["bytes"], last["result"]["files"]), (1234, 2))
+
+    def test_says_it_does_not_know(self):
+        self.programs(Lost="", Gone=self.root / "gone")
+        self.assertEqual(self.ask("Lost")[-1], {
+            "status": "no_answer", "reason": "I don't know where this is installed"})
+        self.assertIn("does not exist", self.ask("Gone")[-1]["reason"])
+
+    def test_names_other_programs_in_the_same_folder(self):
+        self.programs(App=self.app, Inside=self.app / "sub", Similar=str(self.app) + "2")
+        self.assertEqual(self.ask("App")[-1]["result"]["shared_with"], ["Inside"])
+        self.assertEqual(self.ask("Inside")[-1]["result"]["shared_with"], [])
+
+    def test_killed_worker_is_reported_as_crashed(self):
+        self.programs(App=self.app)
+        process = worker.start("program_size", {"program_id": 1}, self.db)
+        process.kill()
+        # It may be killed before or after "started", but never reports success.
+        self.assertEqual(list(worker.statuses(process))[-1]["status"], "crashed")
+
+    def test_bad_tasks_fail_with_a_reason(self):
+        self.programs(App=self.app)
+        for name, task_input in [("format_disk", {}), ("program_size", {"program_id": "1"}),
+                                 ("program_size", {"program_id": 1, "folder": "C:\\"})]:
+            last = list(worker.statuses(worker.start(name, task_input, self.db)))[-1]
+            self.assertEqual(last["status"], "failed")
+
+    def test_links_and_long_paths(self):
+        os.link(self.app / "a.bin", self.app / "same file.bin")
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "big.bin").write_bytes(b"x" * 9999)
+        _winapi.CreateJunction(str(outside), str(self.app / "junction"))
+        deep = "\\\\?\\" + str(self.app) + ("\\" + "d" * 100) * 3
+        os.makedirs(deep)
+        with open(deep + "\\deep.bin", "wb") as f:
+            f.write(b"x" * 10)
+        reports = []
+        with mock.patch.object(capabilities, "PROGRESS_SECONDS", 0):
+            result = measure_folder(str(self.app), lambda **f: reports.append(f))
+        self.assertEqual((result["bytes"], result["files"]), (1244, 3))
+        self.assertEqual(len(reports), 3)
+
+    def test_every_capability_declares_its_risk(self):
+        with self.assertRaises(ValueError):
+            Capability("x", "", {}, "", None)
+        with closing(store.connect(self.db)) as db:
+            self.assertEqual(db.execute("SELECT name, risk FROM capability").fetchall(),
+                             [("program_size", "read")])
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("INSERT INTO capability VALUES ('x', '', '{}', NULL)")
+
+    def test_size_is_saved_and_checked(self):
+        self.programs(App=self.app)
+        size.save_size(self.db, 1, 1234)
+        with closing(store.connect(self.db)) as db:
+            self.assertEqual(db.execute("SELECT measured_bytes FROM program").fetchone(), (1234,))
+
+
+if __name__ == "__main__":
+    unittest.main()

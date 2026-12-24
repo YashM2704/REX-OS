@@ -4,6 +4,7 @@ Scanning again updates the rows but keeps what REX measured or tested itself.
 
 Run:  python -m rex.store        scan this computer, save, then check what was saved
 """
+import json
 import sqlite3
 import sys
 import time
@@ -11,6 +12,7 @@ from contextlib import closing
 from pathlib import Path
 
 from rex import discover, typelibs
+from rex.capabilities import CAPABILITIES
 
 DATABASE = Path(__file__).resolve().parent.parent / "knowledge" / "rex.db"
 
@@ -44,6 +46,13 @@ CREATE TABLE IF NOT EXISTS command (
     works INTEGER CHECK (works IN (0, 1)),  -- NULL until a probe has tried it
     seen INTEGER NOT NULL,
     PRIMARY KEY (library_id, object, name, kind)) WITHOUT ROWID;
+
+-- What REX itself can do: a copy of the list in capabilities.py. No default for risk.
+CREATE TABLE IF NOT EXISTS capability (
+    name TEXT PRIMARY KEY,
+    description TEXT NOT NULL,
+    input_schema TEXT NOT NULL,
+    risk TEXT NOT NULL CHECK (risk IN ('read', 'write', 'destructive')));
 """
 
 # A new version or folder makes the old measurement wrong, so it is cleared.
@@ -78,6 +87,11 @@ def connect(path=DATABASE):
     db = sqlite3.connect(path)
     db.execute("PRAGMA foreign_keys = ON")
     db.executescript(SCHEMA)
+    with db:
+        db.execute("DELETE FROM capability")
+        db.executemany("INSERT INTO capability VALUES (?, ?, ?, ?)", [
+            (c.name, c.description, json.dumps(c.input_schema), c.risk)
+            for c in CAPABILITIES.values()])
     return db
 
 
@@ -138,7 +152,9 @@ def main():
         wrong = differences(db, programs, loaded, failed)
         for table, count in wrong.items():
             rows = db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
-            print(f"{table:<8}{rows:>8} rows   {count} differ from the scan")
+            print(f"{table:<10}{rows:>6} rows   {count} differ from the scan")
+        rows = db.execute("SELECT count(*) FROM capability").fetchone()[0]
+        print(f"{'capability':<10}{rows:>6} rows   (what REX itself can do)")
         measured = db.execute("SELECT count(measured_bytes) FROM program").fetchone()[0]
         tested = db.execute("SELECT count(works) FROM command").fetchone()[0]
     print(f"Programs measured: {measured}. Commands tested: {tested}.")

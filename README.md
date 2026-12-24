@@ -13,9 +13,9 @@ turns out to be a small part of the job.
 
 ## Status
 
-**Early build. Discovery works. The rest is specified, not built.**
+**Early build. Phase 0 works. The rest is specified, not built.**
 
-What runs today is the first part of Phase 0. These commands only read from
+What runs today is Phase 0. These commands only read from
 Windows. The only file they write is REX's own database:
 
 - `python -m rex.discover` lists the installed programs and Store apps.
@@ -25,12 +25,17 @@ Windows. The only file they write is REX's own database:
 - `python -m rex.store` saves both lists in a local SQLite database, then reads the
   file back and compares every row with the scan. The database stays on your
   computer.
+- `python -m rex.size 7-zip` measures how big a program's install folder really is.
+  The job runs in its own worker process and reports its status. If REX does not know
+  where a program is installed, it says so and does not guess.
+
+The size job is the first entry in the capability registry, with the risk tier
+`read`. The gate that will enforce the tiers is not built yet.
 
 Tests: `python -m unittest discover tests`
 
 Nothing else described below exists yet: no assistant, no model, no character and no
-voice. That is stated plainly rather than hidden, because a project
-whose claim is "it tells you the truth about your computer" cannot start by
+voice. That is stated plainly rather than hidden, because a project whose claim is "it tells you the truth about your computer" cannot start by
 overselling itself.
 
 Every number below was produced by running something on a real Windows 11 machine,
@@ -39,7 +44,7 @@ not estimated:
 | What | Measured |
 | --- | --- |
 | Installed software | 391 registry entries, 340 distinct names, 96 programs, plus 186 Store packages (88 not framework or system) |
-| COM type libraries registered | 393 |
+| COM type libraries | 393 registered IDs; 329 of 401 versions load |
 | What Excel, Word and PowerPoint can be told to do | 22,358 commands a script can call (methods plus property reads and writes) |
 | Time to identify the focused window and its process | 0.16 ms |
 | Walking and summing a 395.9 MB program (1,777 files) | 448 ms |
@@ -48,6 +53,16 @@ not estimated:
 
 That sixth row is why REX measures instead of asking: the size field Windows shows
 you is self-reported by the installer, and it was wrong.
+
+REX also counts a file once when it has several names on disk (hard links). A plain
+PowerShell sum counts it once per name. MB here means 1,048,576 bytes, as in File
+Explorer:
+
+| Install folder | REX | PowerShell sum | Extra names |
+| --- | --- | --- | --- |
+| Git | 345.1 MB | 405.8 MB | 88 |
+| Docker Desktop | 2,495.3 MB | 2,568.5 MB | 1 |
+| Copilot | 2,549.0 MB | 2,938.6 MB | 872 |
 
 ## Design rules
 
@@ -83,12 +98,12 @@ Six parts. A request passes through them in this order.
 
 ## Next step
 
-**The rest of Phase 0** — one capability, "how big is this program, really", written
-as a worker process rather than a blocking function.
+**Phase 1** — see what the user is looking at, without touching the cursor: the
+active window and the File Explorer selection. It is read live and not recorded.
 
-That last detail is the one architectural decision that cannot be retrofitted: if
-the first capability is a blocking function, adding concurrency later is a rewrite.
-If it is a worker, adding concurrency later is just a scheduler.
+Phase 0 settled the one architectural decision that cannot be retrofitted: the first
+capability is a worker, not a blocking function. Adding concurrency later is then
+just a scheduler, not a rewrite.
 
 ## Platform
 
