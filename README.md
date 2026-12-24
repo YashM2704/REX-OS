@@ -13,21 +13,31 @@ turns out to be a small part of the job.
 
 ## Status
 
-**Specified and measured. Not built.**
+**Early build. Discovery works. The rest is specified, not built.**
 
-This repository currently contains the specification and the session prompts that
-drive development. There is no application code yet. That is stated plainly rather
-than hidden, because a project whose claim is "it tells you the truth about your
-computer" cannot start by overselling itself.
+What runs today is the first part of Phase 0. Both commands only read; they change
+nothing:
 
-What *has* been done is measurement. Every number below was produced by running
-something on a real Windows 11 machine, not estimated:
+- `python -m rex.discover` lists the installed programs and Store apps.
+- `python -m rex.typelibs` lists the commands those programs say they accept, and
+  which program each one belongs to. These commands are claimed by the programs.
+  REX has not tested them yet.
+
+Tests: `python -m unittest discover tests`
+
+Nothing else described below exists yet: no database, no assistant, no model, no
+character and no voice. That is stated plainly rather than hidden, because a project
+whose claim is "it tells you the truth about your computer" cannot start by
+overselling itself.
+
+Every number below was produced by running something on a real Windows 11 machine,
+not estimated:
 
 | What | Measured |
 | --- | --- |
 | Installed software | 391 registry entries, 340 distinct names, 96 programs, plus 186 Store packages (88 not framework or system) |
 | COM type libraries registered | 393 |
-| Callable members Office exposes | 38,727 |
+| What Excel, Word and PowerPoint can be told to do | 22,358 commands a script can call (methods plus property reads and writes) |
 | Time to identify the focused window and its process | 0.16 ms |
 | Walking and summing a 395.9 MB program (1,777 files) | 448 ms |
 | How wrong Windows' own reported program size was | 527,781 bytes |
@@ -70,7 +80,7 @@ Six parts. A request passes through them in this order.
 
 ## Next step
 
-**Phase 0** — enumerate installed programs and their COM capabilities into a SQLite
+**The rest of Phase 0** — store the discovered programs and commands in a SQLite
 database, plus one capability written as a worker process rather than a blocking
 function.
 
