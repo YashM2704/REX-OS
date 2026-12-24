@@ -132,10 +132,8 @@ def owner(library, programs):
     return best[1] if best else None
 
 
-def main():
-    sys.stdout.reconfigure(encoding="utf-8")
-    start = time.perf_counter()
-    programs = desktop_programs()[0]
+def scan():
+    """Read every library. Return (loaded, failed, no_file, unreadable)."""
     libraries, no_file = registered_libraries()
     loaded, failed, unreadable = {}, [], 0
     for library in libraries:
@@ -146,11 +144,20 @@ def main():
             # A path may end in a resource number, as in "updater.exe\6".
             file = re.sub(r"\\\d+$", "", library.path)
             failed.append((library, error.strerror if os.path.exists(file) else "file is missing"))
+    return loaded, failed, no_file, unreadable
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    start = time.perf_counter()
+    programs = desktop_programs()[0]
+    loaded, failed, no_file, unreadable = scan()
     seconds = time.perf_counter() - start
 
-    print(f"Registered library IDs   {len({x.guid for x in libraries}) + len(no_file):>7}")
+    guids = {x.guid for x in loaded} | {x.guid for x, _ in failed}
+    print(f"Registered library IDs   {len(guids) + len(no_file):>7}")
     print(f"  with no library file   {len(no_file):>7}")
-    print(f"Library versions found   {len(libraries):>7}")
+    print(f"Library versions found   {len(loaded) + len(failed):>7}")
     print(f"  loaded                 {len(loaded):>7}")
     print(f"  did not load           {len(failed):>7}")
     for reason, n in Counter(reason for _, reason in failed).most_common():

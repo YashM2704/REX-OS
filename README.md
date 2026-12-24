@@ -15,18 +15,21 @@ turns out to be a small part of the job.
 
 **Early build. Discovery works. The rest is specified, not built.**
 
-What runs today is the first part of Phase 0. Both commands only read; they change
-nothing:
+What runs today is the first part of Phase 0. These commands only read from
+Windows. The only file they write is REX's own database:
 
 - `python -m rex.discover` lists the installed programs and Store apps.
 - `python -m rex.typelibs` lists the commands those programs say they accept, and
   which program each one belongs to. These commands are claimed by the programs.
   REX has not tested them yet.
+- `python -m rex.store` saves both lists in a local SQLite database, then reads the
+  file back and compares every row with the scan. The database stays on your
+  computer.
 
 Tests: `python -m unittest discover tests`
 
-Nothing else described below exists yet: no database, no assistant, no model, no
-character and no voice. That is stated plainly rather than hidden, because a project
+Nothing else described below exists yet: no assistant, no model, no character and no
+voice. That is stated plainly rather than hidden, because a project
 whose claim is "it tells you the truth about your computer" cannot start by
 overselling itself.
 
@@ -80,9 +83,8 @@ Six parts. A request passes through them in this order.
 
 ## Next step
 
-**The rest of Phase 0** — store the discovered programs and commands in a SQLite
-database, plus one capability written as a worker process rather than a blocking
-function.
+**The rest of Phase 0** — one capability, "how big is this program, really", written
+as a worker process rather than a blocking function.
 
 That last detail is the one architectural decision that cannot be retrofitted: if
 the first capability is a blocking function, adding concurrency later is a rewrite.
