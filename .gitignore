@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# REX local state - never commit a user's machine inventory
+*.db
+*.sqlite
+*.sqlite3
+/knowledge/
+/index/
+
+# Build and logs
+build/
+dist/
+*.log
+
+# Editor and OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+
+# Local planning - not published
+REX_SESSION_PROMPTS.md
