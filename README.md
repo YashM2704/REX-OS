@@ -25,7 +25,7 @@ something on a real Windows 11 machine, not estimated:
 
 | What | Measured |
 | --- | --- |
-| Installed programs found via the registry | 340 |
+| Installed software | 391 registry entries, 340 distinct names, 96 programs, plus 186 Store packages (88 not framework or system) |
 | COM type libraries registered | 393 |
 | Callable members Office exposes | 38,727 |
 | Time to identify the focused window and its process | 0.16 ms |
