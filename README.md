@@ -13,8 +13,7 @@ turns out to be a small part of the job.
 
 ## Status
 
-**Early build. Phase 0 and the first part of Phase 1 work. The rest is specified, not
-built.**
+**Early build. Phase 0 and Phase 1 work. The rest is specified, not built.**
 
 What runs today is below. These commands only read from Windows. The only file they
 write is REX's own database:
@@ -33,6 +32,10 @@ write is REX's own database:
   active window, its program, and the folder and selected files in File Explorer. It
   also shows how long you have been idle, and whether Windows says a program may
   interrupt you. It is read live, and nothing is recorded.
+- `python -m rex.refer --wait 5` works out which file "this file" means. The focused
+  window comes first, then the File Explorer selection. Only a source that gives a full
+  path can answer: File Explorer, or Word, Excel and PowerPoint themselves. A file name
+  in a window title is only a hint. If REX is not sure, it asks.
 
 The size job is the first entry in the capability registry, with the risk tier
 `read`. The gate that will enforce the tiers is not built yet.
@@ -41,8 +44,15 @@ Tests: `python -m unittest discover tests`
 
 Not tested yet in `rex.look`:
 
-- a File Explorer window with several tabs
+- a File Explorer window with several tabs (REX is written to ignore hidden tabs)
 - a Store app as the active window
+
+Known limits of "this file":
+
+- When a document is in a folder synced by OneDrive, Office reports a web address
+  instead of a path, so REX asks. This was tested with a made-up address only.
+- A file selected on the desktop is not read, so REX asks.
+- When REX asks, it lists the choices, but you cannot pick one yet.
 
 Known limits of "may REX interrupt now":
 
@@ -115,8 +125,8 @@ Six parts. A request passes through them in this order.
 
 ## Next step
 
-**The second part of Phase 1** — work out what "this file" means: the focused window
-first, then the File Explorer selection, then ask. REX never guesses.
+**Phase 2** — answer questions about a file: its size, its language and its structure.
+These need no model.
 
 Phase 0 settled the one architectural decision that cannot be retrofitted: the first
 capability is a worker, not a blocking function. Adding concurrency later is then

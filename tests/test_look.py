@@ -19,7 +19,7 @@ from rex import look
 
 NO_WRITES = """
 import sys
-from rex import look
+from rex import look, refer
 def stop_writes(event, args):
     if event == "open" and (set(str(args[1] or "")) & set("wax+") or (args[2] or 0) & 3):
         raise SystemExit(f"tried to write: {args}")
@@ -29,6 +29,7 @@ sys.addaudithook(stop_writes)
 if "--break-the-rule" in sys.argv:
     open("history.txt", "w")
 look.window(); look.explorer_tabs(); look.idle_seconds(); look.interrupt_state()
+refer.this_file(look.window(), look.explorer_tabs())
 """
 
 
