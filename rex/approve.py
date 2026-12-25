@@ -29,7 +29,7 @@ import win32event
 import win32gui
 import winerror
 
-SECONDS = 120       # no answer in this time means no
+SECONDS = 300       # no answer in this time means no
 SETTLE = 1.0        # keys in the first second are ignored: they were meant for another window
 WM_INPUT = 0x00FF
 RID_INPUT, KEYBOARD = 0x10000003, 1
@@ -345,7 +345,7 @@ class _Window:
                  "Press Esc, close the window or type anything else to say no.", 0, 0x404040),
                 ("Another window is over this one, so your keys don't count." if self.covered
                  else f"You typed: {self.typed.text.lower()}", 1, 0x000000),
-                (f"No answer in {left_time} seconds means no.", 0, 0x404040)):
+                (f"Time left: {left_time // 60}:{left_time % 60:02}. No answer means no.", 0, 0x404040)):
             if not text:
                 continue
             win32gui.SelectObject(dc, self.fonts[font])

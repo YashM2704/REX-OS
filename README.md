@@ -14,11 +14,12 @@ turns out to be a small part of the job.
 ## Status
 
 **Early build. Phase 0, Phase 1, most of Phase 2 and the first three tasks of Phase 3 work.
-The rest is specified, not built.**
+Bluetooth and light mode are built, but no real switch has been made yet. The rest is
+specified, not built.**
 
-What runs today is below. All but one only read from Windows, and the only files they
-write are REX's own database and throwaway test files. The exception is `rex.note`, which
-saves a file on your Desktop and starts Notepad, after you approve it:
+What runs today is below. Most of it only reads from Windows, and the only files it writes
+are REX's own database and throwaway test files. Three commands can change something, each
+time after you approve it: `rex.note`, `rex.bluetooth` and `rex.theme`.
 
 - `python -m rex.discover` lists the installed programs and Store apps.
 - `python -m rex.typelibs` lists the commands those programs say they accept, and
@@ -55,19 +56,24 @@ saves a file on your Desktop and starts Notepad, after you approve it:
   opens it in Notepad. It asks first, in the approval window. It can't replace a file: if
   the name exists already, nothing changes. REX reads the file back before it opens
   Notepad, and after that it never touches Notepad's window.
+- `python -m rex.bluetooth` says whether Bluetooth is on. With `on` or `off` it switches
+  it, after asking in the approval window, and then reads the state back.
+- `python -m rex.theme` says whether apps and Windows use light or dark mode. With `light`
+  or `dark` it switches both, after asking, and reads both values back.
 - `python -m rex.probe` tests every capability on this computer in a throwaway folder and
   saves which ones passed. A pass counts only for the same REX code and the same
   versions of Python, pywin32 and Windows. After a change in any of these, the
   capability counts as not tested.
 
-Eight jobs are in the capability registry. Seven have the risk tier `read`:
+Twelve jobs are in the capability registry. Nine have the risk tier `read`:
 `program_size`, `path_size`, `path_language`, `file_structure`, `recent_files`,
-`changed_files` and `largest_items`. Answers about files are shown and not saved. One has
-the risk tier `write`: `desktop_note`.
+`changed_files`, `largest_items`, `bluetooth_state` and `theme_state`. Answers about files
+are shown and not saved. Three have the risk tier `write`: `desktop_note`, `bluetooth_set`
+and `theme_set`.
 
 Before any change, REX opens a small window that shows exactly what will change and a random
 4-letter code, new for each question. You type the code and press Enter for that one
-change. Anything else means no, and nothing is remembered. You can try the window with
+change. Anything else means no, no answer in 5 minutes means no, and nothing is remembered. You can try the window with
 `python -m rex.approve`, which changes nothing. Jobs that delete things are always refused
 until Windows Hello is built.
 
@@ -106,6 +112,17 @@ Known limits of `rex.note`: its test uses a throwaway folder and never opens Not
 starts `notepad.exe` from the Windows folder, but Windows 11 may pass that on to the
 Notepad app from the Store. REX looks at window titles for a few seconds for one
 with the file's name, and keeps none of them. A title is a good sign, not proof.
+
+Known limits of `rex.bluetooth` and `rex.theme`:
+
+- The tests use made-up answers, because a test may not change a setting. So a real change
+  is tested only when you make one.
+- Windows offers its Bluetooth switch only through WinRT, so REX starts Windows PowerShell
+  for it. The commands are fixed text in `rex/powershell.py`. Before your approval only the
+  one that reads the state may run, and the guard compares its whole command line.
+- With more than one Bluetooth adapter, REX says it can't tell and changes nothing.
+- After a switch to light or dark, a program that ignores Windows' message keeps its old
+  colours until it restarts.
 
 Known limits of `rex.probe`:
 
@@ -215,8 +232,8 @@ Six parts. A request passes through them in this order.
 
 ## Next step
 
-**The rest of Phase 3** — more tasks, tested one at a time: changing a
-setting, and updating a program. Nothing will change the computer without
+**The rest of Phase 3** — more tasks, tested one at a time: installing
+and updating a program. Nothing will change the computer without
 your approval in the window.
 
 The last part of Phase 2, a summary of what a file does, is the first part that needs a

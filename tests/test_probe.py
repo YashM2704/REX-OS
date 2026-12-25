@@ -17,13 +17,25 @@ class Probe(unittest.TestCase):
         self.root = Path(temp.name)
 
     def test_every_capability_has_a_test(self):
-        self.assertEqual(set(probe.PROBES), set(CAPABILITIES))
+        settings = {"bluetooth_set", "theme_set"}    # their first real change is their test
+        self.assertEqual(set(probe.PROBES), set(CAPABILITIES) - settings)
+        for name in settings:
+            self.assertEqual((CAPABILITIES[name].risk, CAPABILITIES[name].files_only),
+                             ("write", False))
 
     def test_a_change_passes_its_real_test(self):
         self.assertIsNone(probe.test("desktop_note"))
         with mock.patch.dict(probe.PROBES, desktop_note=(
                 probe.PROBES["desktop_note"][0], lambda folder, r: False)):
             self.assertIn("wrong answer", probe.test("desktop_note"))
+
+    def test_a_computer_without_bluetooth(self):
+        for reason, right in (("Windows shows no Bluetooth on this computer", True),
+                              ("I can't tell whether Bluetooth is on", False)):
+            answer = [{"status": "no_answer", "reason": reason}]
+            with mock.patch.object(probe.worker, "start"), \
+                 mock.patch.object(probe.worker, "statuses", lambda process: iter(answer)):
+                self.assertEqual(probe.test("bluetooth_state") is None, right, reason)
 
     def test_right_wrong_and_missing(self):
         self.assertIsNone(probe.test("path_size"))

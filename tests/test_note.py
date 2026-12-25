@@ -131,7 +131,7 @@ class Notepad(unittest.TestCase):
         return answer
 
     def test_says_whether_notepad_opened(self):
-        self.assertIn("a new window has", self.open([set(), set(), {5}]))
+        self.assertIn("one of its windows now has", self.open([set(), set(), {5}]))
         self.assertIn("did not open", self.open([set()], error=OSError("no")))
         self.assertIn("exit code 1", self.open([set(), set()], exit_code=1))
         self.assertIn("did not see", self.open([set()] * 9, exit_code=0))

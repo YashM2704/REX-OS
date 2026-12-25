@@ -20,7 +20,7 @@ from unittest import mock
 import pythoncom
 from win32com.shell import shell
 
-from rex import recent, sandbox, store, worker
+from rex import bluetooth, recent, sandbox, store, theme, worker
 from rex.capabilities import CAPABILITIES
 from rex.discover import Program
 from rex.passed import fingerprint, has_passed, record
@@ -73,7 +73,15 @@ PROBES = {
     "desktop_note": (lambda folder: {"name": "WHO ARE YOU.txt", "text": "WHO ARE YOU"},
                      lambda folder, r: [(p.name, p.read_bytes()) for p in folder.iterdir()]
                      == [("WHO ARE YOU.txt", b"WHO ARE YOU")] and r["bytes"] == 11),
+    # These two read the real state and change nothing. REX can't know the right answer, only
+    # that it is one of the expected words.
+    "bluetooth_state": (lambda app: {}, lambda r: r["state"] in ("On", "Off")),
+    "theme_state": (lambda app: {}, lambda r: set(r) == {"apps", "windows"}
+                    and set(r.values()) <= {"light", "dark"}),
 }
+
+# Not every computer has these. Then saying so is the right answer, and REX's test passes.
+NOT_HERE = {"bluetooth_state": set(bluetooth.NOT_HERE.values()), "theme_state": {theme.NOT_SET}}
 
 
 def test(name):
@@ -95,6 +103,8 @@ def _test(name):
         database = make_sandbox(root)
         with mock.patch.dict(os.environ, {recent.SANDBOX: str(root / "Recent")}):
             *_, last = worker.statuses(worker.start(name, make_input(root / "app"), database))
+        if last["status"] == "no_answer" and last["reason"] in NOT_HERE.get(name, ()):
+            return None
         if last["status"] != "done":
             return f"{last['status']}: {last['reason']}"
         return None if is_right(last["result"]) else "it gave a wrong answer"
@@ -118,6 +128,7 @@ def main():
         for name, capability in CAPABILITIES.items():
             row = db.execute("SELECT passed, reason, tested_at FROM test_result"
                              " WHERE capability = ?", (name,)).fetchone()
+            waits = capability.risk != "read" and not capability.files_only
             if has_passed(db, name):
                 text = f"passed on {row[2]}"
             elif row is None:
@@ -126,7 +137,10 @@ def main():
                 text = f"not tested since something changed (last pass {row[2]})"
             else:
                 text = f"FAILED on {row[2]}: {row[1]}"
-            failed += not has_passed(db, name)
+            if waits and (row is None or row[0]) and not has_passed(db, name):
+                text += ". Its first real change is its test"
+            else:
+                failed += not has_passed(db, name)
             print(f"{name:<16}{capability.risk:<13}tier {capability.tier}   {text}")
     sys.exit(1 if failed else 0)
 

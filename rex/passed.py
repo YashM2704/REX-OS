@@ -33,6 +33,18 @@ def record(db, name, code, reason):
             name, code, reason is None, reason, datetime.now().isoformat(" ", "seconds")))
 
 
+def saved(db, name):
+    """The saved result as it is, to put it back with restore()."""
+    return db.execute("SELECT * FROM test_result WHERE capability = ?", (name,)).fetchone()
+
+
+def restore(db, name, row):
+    with db:
+        db.execute("DELETE FROM test_result WHERE capability = ?", (name,))
+        if row:
+            db.execute("INSERT INTO test_result VALUES (?, ?, ?, ?, ?)", row)
+
+
 def has_passed(db, name, code=None):
     """True only if this capability passed with exactly this code (by default, REX's now)."""
     return db.execute("SELECT 1 FROM test_result WHERE capability = ? AND fingerprint = ?"

@@ -1,0 +1,303 @@
+"""Run:  python -m unittest discover tests
+
+No test here changes a Windows setting. Only the command that reads the radio state really
+runs. Everything that would change something gets made-up answers.
+"""
+import _winapi
+import os
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest import mock
+
+from rex import approve, bluetooth, passed, powershell, sandbox, store, theme, worker
+from rex.capabilities import CAPABILITIES
+from rex.files import NoAnswer
+
+ANSWERS = ("On", "Off", "Disabled", "Unknown", "none", "several")
+READ = powershell.COMMANDS["read"]
+
+
+class PowerShell(unittest.TestCase):
+    def test_commands_are_fixed_and_differ_only_in_one_word(self):
+        self.assertEqual(set(powershell.COMMANDS), {"read", "On", "Off"})
+        on, off = powershell.COMMANDS["On"][-1], powershell.COMMANDS["Off"][-1]
+        self.assertEqual(on.replace("RadioState]::On)", "RadioState]::Off)"), off)
+        self.assertNotIn("SetStateAsync", READ[-1])
+        self.assertNotIn("RequestAccess", READ[-1])
+        for command in powershell.COMMANDS.values():
+            self.assertEqual(command[1:5],
+                             ("-NoProfile", "-NonInteractive", "-NoLogo", "-Command"))
+            self.assertTrue(os.path.isabs(command[0]) and os.path.isfile(command[0]))
+        with self.assertRaises(KeyError):
+            powershell.run("Get-Date")
+
+    def test_the_read_works_under_the_guard(self):
+        for limits in (sandbox.planning, sandbox.reading):
+            with limits():
+                self.assertIn(powershell.run("read"), ANSWERS)
+
+    def test_nothing_else_may_start_under_the_guard(self):
+        def refused(program, args, folder=None):
+            """Ask the guard only, so a mistake here could not start anything."""
+            with sandbox.planning():
+                with self.assertRaises(PermissionError):
+                    sandbox._guard("subprocess.Popen", (
+                        program, subprocess.list2cmdline(args), folder, None))
+                with self.assertRaises(PermissionError):
+                    sandbox._guard("_winapi.CreateProcess", (powershell.PATH, "", None))
+        path = powershell.PATH
+        refused(path, READ + ("-x",))
+        refused(path, READ[:-1])
+        refused(path, READ[:1] + READ[2:])
+        refused(path, READ[:-1] + (READ[-1] + "; exit",))
+        refused(path, READ[:-1] + (READ[-1].replace("'none'", "'On'"),))
+        refused(path, powershell.COMMANDS["On"])
+        refused(path, powershell.COMMANDS["Off"])
+        refused(path, READ, "C:\\")
+        refused(None, READ)
+        refused("powershell.exe", READ)
+        refused(path.replace("powershell.exe", "pwsh.exe"), READ)
+        refused(path.replace("system32", "elsewhere"), READ)
+        with sandbox.planning(), self.assertRaises(PermissionError):
+            _winapi.CreateProcess(path, "powershell -Command exit", None, None, False, 0,
+                                  None, None, subprocess.STARTUPINFO())
+
+    def test_not_even_the_read_while_files_are_written(self):
+        with sandbox.making(CAPABILITIES["desktop_note"], []), \
+             self.assertRaises(PermissionError):
+            powershell.run("read")
+
+    def test_it_is_stopped_after_the_time_limit(self):
+        started, real = [], subprocess.Popen
+
+        def popen(*args, **kwargs):
+            started.append(real(*args, **kwargs))
+            return started[-1]
+        with mock.patch.object(powershell, "SECONDS", 0.01), \
+             mock.patch.object(subprocess, "Popen", popen):
+            self.assertIsNone(powershell.run("read"))
+        self.assertIsNotNone(started[0].poll())
+
+
+class Setting(unittest.TestCase):
+    """Runs the worker's own steps, with a made-up answer from the approval window."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.database = Path(temp.name) / "rex.db"
+        store.connect(self.database).close()
+        self.patch(passed, "DATABASE", self.database)
+        self.shown = self.tested = None
+
+    def patch(self, *args):
+        patch = mock.patch.object(*args)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def change(self, name, task, yes=True, while_asking=lambda: None):
+        def ask(lines, tested):
+            self.shown, self.tested = lines, tested
+            while_asking()
+            return yes
+        with mock.patch.object(approve, "ask", ask):
+            return worker.change(CAPABILITIES[name], None, task, lambda *a, **k: None)
+
+    def passed(self, name):
+        with closing(store.connect(self.database)) as db:
+            return passed.has_passed(db, name)
+
+
+class Bluetooth(Setting):
+    def setUp(self):
+        super().setUp()
+        self.state, self.says, self.works, self.ran = "Off", "set", True, []
+
+        def run(name):
+            self.ran.append(name)
+            if name == "read":
+                return self.state
+            if self.works:
+                self.state = name
+            return self.says
+        self.patch(powershell, "run", run)
+        self.patch(bluetooth, "apps_may_control", lambda: True)
+        self.patch(bluetooth.time, "sleep", lambda seconds: None)
+
+    def switch(self, state="on", **options):
+        return self.change("bluetooth_set", {"state": state}, **options)
+
+    def test_on_and_back(self):
+        self.assertEqual(self.switch(), {"old": "Off", "new": "On"})
+        self.assertEqual(self.shown, ("Turn Bluetooth on", "Bluetooth: Off now, On after"))
+        self.assertFalse(self.tested)
+        self.assertTrue(self.passed("bluetooth_set"))
+        self.assertEqual(self.switch("off"), {"old": "On", "new": "Off"})
+        self.assertTrue(self.tested)
+        self.assertIn("Bluetooth keyboard", self.shown[-1])
+
+    def test_nothing_changes(self):
+        def switched():
+            self.state = "On"
+        for reason, state, options, before in [
+                ("did not approve", "on", {"yes": False}, {}),
+                ("already Off", "off", {}, {}),
+                ("only be on or off", "On; exit", {}, {}),
+                ("while I was asking", "on", {"while_asking": switched}, {}),
+                ("can't tell", "on", {}, {"state": None}),
+                ("can't tell", "on", {}, {"state": "Unknown"}),
+                ("can't tell", "on", {}, {"state": "On\r\nOff"}),
+                ("no Bluetooth", "on", {}, {"state": "none"}),
+                ("more than one", "on", {}, {"state": "several"}),
+                ("disabled", "on", {}, {"state": "Disabled"})]:
+            with self.subTest(reason):
+                self.state, self.ran = "Off", []
+                vars(self).update(before)
+                with self.assertRaisesRegex(NoAnswer, reason):
+                    self.switch(state, **options)
+                self.assertEqual(set(self.ran) - {"read"}, set())
+
+    def test_windows_does_not_let_apps_control_it(self):
+        with mock.patch.object(bluetooth, "apps_may_control", lambda: False):
+            with self.assertRaisesRegex(NoAnswer, "does not let apps"):
+                self.switch()
+        self.assertEqual(self.ran, [])
+        self.works = False
+        for self.says, reason in (("denied", "does not let apps"),
+                                  ("refused", "don't know why. It is still Off")):
+            with self.assertRaisesRegex(NoAnswer, reason):
+                self.switch()
+        self.assertFalse(self.passed("bluetooth_set"))
+
+    def test_a_change_that_did_nothing_is_a_failure(self):
+        self.switch()
+        self.works = False
+        for self.says in ("set", None):
+            with self.assertRaisesRegex(worker.PartlyMade,
+                                        "says: On. It was On before.*rex.bluetooth on"):
+                self.switch("off")
+            self.assertFalse(self.passed("bluetooth_set"))
+
+    def saved(self):
+        with closing(store.connect(self.database)) as db:
+            return passed.saved(db, "bluetooth_set")
+
+    def test_no_answer_after_the_yes_leaves_the_saved_result_alone(self):
+        old = ("bluetooth_set", "old code", 0, "a real reason", "2026-01-01 00:00:00")
+        good = ("bluetooth_set", passed.fingerprint(), 1, None, "2026-01-01 00:00:00")
+        for row in (None, old, good):
+            with closing(store.connect(self.database)) as db:
+                passed.restore(db, "bluetooth_set", row)
+            self.state = "Off"
+            with self.assertRaisesRegex(NoAnswer, "while I was asking"):
+                self.switch(while_asking=lambda: vars(self).update(state="On"))
+            self.assertEqual(self.saved(), row)
+
+    def test_a_locked_database_does_not_hide_the_reason(self):
+        self.works, self.says = False, "denied"
+        with mock.patch.object(passed, "restore", side_effect=sqlite3.OperationalError("locked")):
+            with self.assertRaisesRegex(NoAnswer, "does not let apps"):
+                self.switch()
+
+    def test_privacy_setting(self):
+        for value, allowed in (("Allow", True), ("Deny", False)):
+            registry = Registry({"Value": (value, 1)})
+            with mock.patch.object(bluetooth, "winreg", registry):
+                self.assertIs(REAL_CHECK(), allowed)
+            self.assertEqual(registry.written, [])
+
+
+REAL_CHECK = bluetooth.apps_may_control
+
+
+class Registry:
+    """A made-up registry key, so no test touches the real one."""
+    HKEY_LOCAL_MACHINE = HKEY_CURRENT_USER = KEY_SET_VALUE = 0
+    REG_DWORD = 4
+
+    def __init__(self, values):
+        self.values, self.written, self.stuck = values, [], ()
+
+    def OpenKey(self, *args):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+    def QueryValueEx(self, key, name):
+        if name not in self.values:
+            raise FileNotFoundError(name)
+        return self.values[name]
+
+    def SetValueEx(self, key, name, _, kind, value):
+        self.written.append((name, value))
+        if name not in self.stuck:
+            self.values[name] = (value, kind)
+
+
+APPS, WINDOWS = theme.NAMES.values()
+
+
+class Theme(Setting):
+    def setUp(self):
+        super().setUp()
+        self.registry = Registry({APPS: (0, 4), WINDOWS: (0, 4)})
+        self.told = []
+        self.patch(theme, "winreg", self.registry)
+        self.patch(theme, "tell_windows", lambda: self.told.append(1))
+
+    def switch(self, apps="light", windows="light", **options):
+        return self.change("theme_set", {"apps": apps, "windows": windows}, **options)
+
+    def test_light_and_back(self):
+        r = self.switch()
+        self.assertEqual((r["old"], r["new"]), ({"apps": "dark", "windows": "dark"},
+                                                {"apps": "light", "windows": "light"}))
+        self.assertEqual(self.registry.values, {APPS: (1, 4), WINDOWS: (1, 4)})
+        self.assertEqual(self.shown[1:], (f"{APPS}: 0 (dark) now, 1 (light) after",
+                                          f"{WINDOWS}: 0 (dark) now, 1 (light) after"))
+        self.assertEqual(self.told, [1])
+        self.assertTrue(self.passed("theme_set"))
+        self.switch("dark", "dark")
+        self.assertEqual(self.registry.values, {APPS: (0, 4), WINDOWS: (0, 4)})
+
+    def test_mixed_values_can_be_put_back(self):
+        self.registry.values[WINDOWS] = (1, 4)
+        old = self.switch()["old"]
+        self.switch(**old)
+        self.assertEqual(self.registry.values, {APPS: (0, 4), WINDOWS: (1, 4)})
+
+    def test_nothing_changes(self):
+        def switched():
+            self.registry.values[APPS] = (1, 4)
+        for reason, task, options, values in [
+                ("did not approve", {}, {"yes": False}, {}),
+                ("already", {"apps": "dark", "windows": "dark"}, {}, {}),
+                ("only be light or dark", {"apps": "blue"}, {}, {}),
+                ("while I was asking", {}, {"while_asking": switched}, {}),
+                ("can't tell", {}, {}, {APPS: (7, 4)}),
+                ("can't tell", {}, {}, {WINDOWS: ("1", 1)}),
+                ("can't tell", {}, {}, None)]:
+            with self.subTest(reason):
+                self.registry.values = {} if values is None else {
+                    APPS: (0, 4), WINDOWS: (0, 4), **values}
+                with self.assertRaisesRegex(NoAnswer, reason):
+                    self.switch(**task, **options)
+                self.assertEqual((self.registry.written, self.told), ([], []))
+
+    def test_a_value_that_does_not_stick_is_a_failure(self):
+        self.registry.stuck = (WINDOWS,)
+        with self.assertRaisesRegex(worker.PartlyMade, "may be made.*should be.*rex.theme dark dark"):
+            self.switch()
+        self.assertFalse(self.passed("theme_set"))
+
+
+if __name__ == "__main__":
+    unittest.main()

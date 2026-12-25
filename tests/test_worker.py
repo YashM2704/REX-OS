@@ -19,6 +19,9 @@ from rex.files import measure_folder
 from rex.discover import Program
 
 
+WRITES = ("desktop_note", "bluetooth_set", "theme_set")
+
+
 class Worker(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -97,7 +100,7 @@ class Worker(unittest.TestCase):
             Capability("x", "", {}, "", 1, None)
         with closing(store.connect(self.db)) as db:
             self.assertEqual(db.execute("SELECT name, risk FROM capability ORDER BY name").fetchall(),
-                             [(name, "write" if name == "desktop_note" else "read")
+                             [(name, "write" if name in WRITES else "read")
                               for name in sorted(CAPABILITIES)])
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute("INSERT INTO capability VALUES ('x', '', '{}', NULL, 1)")

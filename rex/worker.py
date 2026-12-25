@@ -51,6 +51,22 @@ def statuses(process):
                "reason": f"the worker stopped with exit code {code}{warning}"}
 
 
+def run(capability, task_input):
+    """For the commands people type: do one job, and return its result or stop with a reason."""
+    from rex import store  # here, because the worker process itself does not need it
+
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+    store.connect().close()  # makes sure the database exists
+    for status in statuses(start(capability, task_input, store.DATABASE)):
+        if status["status"] == "waiting":
+            print("REX is asking you in its own window.", flush=True)
+        elif "message" in status:
+            print(status["message"])
+    if status["status"] != "done":
+        sys.exit(status["reason"])
+    return status["result"]
+
+
 def check_input(schema, task_input):
     if not isinstance(task_input, dict) or set(task_input) != set(schema["required"]):
         raise ValueError(f"input must have exactly these fields: {schema['required']}")
@@ -100,6 +116,7 @@ def change(capability, db, task_input, send):
     # The record of tests comes from REX's own database, not from the one named by the caller.
     with closing(sqlite3.connect(passed.DATABASE.as_uri() + "?mode=ro", uri=True)) as records:
         tested = passed.has_passed(records, capability.name, code)
+        old_result = passed.saved(records, capability.name)
     if capability.files_only and not tested:
         raise NoAnswer("This has not passed its test on this computer, so I won't use it on"
                        " your files. Run: python -m rex.probe")
@@ -139,8 +156,14 @@ def change(capability, db, task_input, send):
                     raise NoAnswer(f"I could not use my database, so I changed nothing: {error}")
             try:
                 result = json.loads(json.dumps(planned.apply()))
-            except NoAnswer:
-                raise           # it changed nothing, and says why
+            except NoAnswer:    # it changed nothing, and says why
+                if not capability.files_only:
+                    try:
+                        with closing(sqlite3.connect(passed.DATABASE)) as records:
+                            passed.restore(records, capability.name, old_result)
+                    except sqlite3.Error as error:
+                        send("progress", message=f"I could not save the test result: {error}")
+                raise
             except BaseException as error:
                 failure = f"{type(error).__name__}: {error}"
     if not capability.files_only:  # its real changes, each checked by apply, are its tests

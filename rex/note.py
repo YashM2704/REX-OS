@@ -92,7 +92,7 @@ def open_in_notepad(notepad, path):
     end = time.monotonic() + SECONDS
     while time.monotonic() < end:
         if _windows_showing(name) - before:
-            return "Notepad started, and a new window has this file's name in its title."
+            return "Notepad started, and one of its windows now has this file's name in its title."
         if process.poll():
             return f"Notepad did not open: it stopped with exit code {process.returncode}." \
                    " The file is saved."
@@ -104,19 +104,11 @@ def open_in_notepad(notepad, path):
 
 
 def main():
-    from rex import store, worker  # here, because the worker itself imports this file
+    from rex import worker  # here, because the worker itself imports this file
 
-    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     if len(sys.argv) != 3:
         sys.exit(__doc__)
-    store.connect().close()  # makes sure the database exists; nothing about files goes in
-    task = {"name": sys.argv[1], "text": sys.argv[2]}
-    for status in worker.statuses(worker.start("desktop_note", task, store.DATABASE)):
-        if status["status"] == "waiting":
-            print("REX is asking you in its own window.")
-    if status["status"] != "done":
-        sys.exit(status["reason"])
-    r = status["result"]
+    r = worker.run("desktop_note", {"name": sys.argv[1], "text": sys.argv[2]})
     print(f"Saved: {r['path']}\nRead back: {r['bytes']} bytes, all correct.\n{r['notepad']}")
 
 

@@ -25,7 +25,7 @@ import win32con
 import win32job
 import win32security
 
-from rex import files
+from rex import files, powershell
 
 SECONDS = 60            # a test that takes longer has failed
 LABEL = 0x10            # LABEL_SECURITY_INFORMATION
@@ -40,7 +40,9 @@ _FORBIDDEN = ("winreg.CreateKey", "winreg.SetValue", "winreg.Delete", "winreg.Sa
 _LOADING = ("ctypes.dlopen", "ctypes.dlsym")
 _OPEN_WRITES = 0x1 | 0x2 | 0x8 | 0x40 | 0x100 | 0x200  # 0x40: deleted when closed
 
-_limits = None          # None, or (a function: may this path be written?, forbidden events)
+_limits = None          # None, or (a function: may this path be written?, forbidden events,
+                        #           may the one command that reads the radio state run?)
+_starting = threading.local()   # .ok: this thread just passed the check below
 
 
 def _real(path):
@@ -52,10 +54,29 @@ def inside(path, folder):
     return _real(path).startswith(os.path.normcase(folder) + os.sep)
 
 
+def _is_state_read(event, args):
+    """Is this the fixed command that reads the radio state, word for word?
+
+    Python reports the whole command line only for subprocess.Popen. The step below it,
+    _winapi.CreateProcess, reports it wrongly, so that one is allowed only right after.
+    """
+    if event == "subprocess.Popen":
+        program, line, folder = args[:3]
+        _starting.ok = (program == powershell.PATH and line == powershell.READ_LINE
+                        and folder is None)
+        return _starting.ok
+    if event == "_winapi.CreateProcess":
+        ok, _starting.ok = getattr(_starting, "ok", False), False
+        return ok and args[0] == powershell.PATH
+    return False
+
+
 def _guard(event, args):
     if _limits is None:
         return
-    may_write, forbidden = _limits
+    may_write, forbidden, may_read_state = _limits
+    if may_read_state and _is_state_read(event, args):
+        return
     if event == "open":
         mode, flags = args[1], args[2] or 0
         writes = set(mode) & set("wax+") if mode else flags & _OPEN_WRITES
@@ -85,13 +106,13 @@ def _limited(limits):
 
 
 def reading():
-    """For a job that only reads: no writes and no programs."""
-    return _limited((lambda path: False, _FORBIDDEN))
+    """For a job that only reads: no writes, and no program except the radio state read."""
+    return _limited((lambda path: False, _FORBIDDEN, True))
 
 
 def planning():
-    """While a change is planned and shown, nothing may be written yet."""
-    return _limited((lambda path: False, _FORBIDDEN + _LOADING))
+    """While a change is planned and shown: the same, and nothing may be loaded either."""
+    return _limited((lambda path: False, _FORBIDDEN + _LOADING, True))
 
 
 def making(capability, real_paths):
@@ -103,7 +124,7 @@ def making(capability, real_paths):
     if not capability.files_only:
         return _limited(None)
     declared = {os.path.normcase(path) for path in real_paths}
-    return _limited((lambda path: _real(path) in declared, _FORBIDDEN + _LOADING))
+    return _limited((lambda path: _real(path) in declared, _FORBIDDEN + _LOADING, False))
 
 
 def _label_low(folder):
@@ -154,7 +175,7 @@ def _child():
             send("planned", paths)
             sys.stdin.readline()
             declared = {_real(path) for path in paths}
-            with _limited((lambda path: _real(path) in declared, _FORBIDDEN + _LOADING)):
+            with _limited((lambda path: _real(path) in declared, _FORBIDDEN + _LOADING, False)):
                 send("done", json.loads(json.dumps(planned.apply())))
                 threading.Event().wait()  # stay limited until the parent ends this process
     except BaseException as error:

@@ -7,11 +7,13 @@ import os
 from dataclasses import dataclass
 from typing import Callable
 
-from rex import files, note, recent, space
+from rex import bluetooth, files, note, recent, space, theme
 from rex.files import NoAnswer, measure_folder
 
 RISKS = ("read", "write", "destructive")
 DAY = {"type": "string", "description": "year-month-day, for example 2026-12-14"}
+NO_INPUT = {"type": "object", "properties": {}, "required": [],
+            "additionalProperties": False}
 PATH_INPUT = {"type": "object", "properties": {"path": {"type": "string"}},
               "required": ["path"], "additionalProperties": False}
 
@@ -106,4 +108,27 @@ CAPABILITIES = {c.name: c for c in [
                           "text": {"type": "string"}},
                       "required": ["name", "text"], "additionalProperties": False},
         risk="write", tier=1, run=note.desktop_note, files_only=True),
+    Capability(
+        name="bluetooth_state",
+        description="Say whether Bluetooth is on.",
+        input_schema=NO_INPUT, risk="read", tier=1, run=bluetooth.bluetooth_state),
+    Capability(
+        name="bluetooth_set",
+        description="Turn Bluetooth on or off.",
+        input_schema={"type": "object", "properties": {
+                          "state": {"type": "string", "description": "on or off"}},
+                      "required": ["state"], "additionalProperties": False},
+        risk="write", tier=1, run=bluetooth.bluetooth_set),
+    Capability(
+        name="theme_state",
+        description="Say whether apps and Windows use light or dark mode.",
+        input_schema=NO_INPUT, risk="read", tier=1, run=theme.theme_state),
+    Capability(
+        name="theme_set",
+        description="Switch apps and Windows to light or dark mode.",
+        input_schema={"type": "object", "properties": {
+                          "apps": {"type": "string", "description": "light or dark"},
+                          "windows": {"type": "string", "description": "light or dark"}},
+                      "required": ["apps", "windows"], "additionalProperties": False},
+        risk="write", tier=1, run=theme.theme_set),
 ]}
