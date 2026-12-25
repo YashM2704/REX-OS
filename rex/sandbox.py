@@ -55,15 +55,17 @@ def inside(path, folder):
 
 
 def _is_state_read(event, args):
-    """Is this the fixed command that reads the radio state, word for word?
+    """Is this the fixed command that reads the radio state, word for word, and with the
+    fixed environment?
 
     Python reports the whole command line only for subprocess.Popen. The step below it,
     _winapi.CreateProcess, reports it wrongly, so that one is allowed only right after.
     """
     if event == "subprocess.Popen":
-        program, line, folder = args[:3]
+        program, line, folder, environment = args
         _starting.ok = (program == powershell.PATH and line == powershell.READ_LINE
-                        and folder is None)
+                        and folder is None
+                        and environment == dict(powershell.ENVIRONMENT))
         return _starting.ok
     if event == "_winapi.CreateProcess":
         ok, _starting.ok = getattr(_starting, "ok", False), False

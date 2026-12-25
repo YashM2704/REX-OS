@@ -12,6 +12,10 @@ from rex import files
 SECONDS = 20        # PowerShell is stopped if it takes longer. It normally needs under one
 PATH = os.path.join(files.known_folder("System"), "WindowsPowerShell", "v1.0", "powershell.exe")
 
+# All the environment variables PowerShell gets. It needs only this one. Others could change
+# what it does: COR_ENABLE_PROFILING and COR_PROFILER_PATH, for example, make it load a DLL.
+ENVIRONMENT = (("SystemRoot", files.known_folder("Windows")),)
+
 # Answers one word: On, Off, Disabled or Unknown (Windows' own words), none or several.
 _READ = (
     "$ErrorActionPreference = 'Stop'; "
@@ -77,11 +81,9 @@ READ_LINE = subprocess.list2cmdline(COMMANDS["read"])
 
 def run(name):
     """Run one of COMMANDS. Return the word it printed, or None if anything went wrong."""
-    # Without PSModulePath, PowerShell works out its own list of module folders.
-    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
     try:
         process = subprocess.Popen(
-            COMMANDS[name], executable=PATH, env=env, stdin=subprocess.PIPE,
+            COMMANDS[name], executable=PATH, env=dict(ENVIRONMENT), stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             creationflags=subprocess.CREATE_NO_WINDOW)
     except FileNotFoundError:

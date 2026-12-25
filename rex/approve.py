@@ -29,10 +29,16 @@ import win32event
 import win32gui
 import winerror
 
+from rex.files import NoAnswer
+
 SECONDS = 300       # no answer in this time means no
-SETTLE = 1.0        # keys in the first second are ignored: they were meant for another window
+SETTLE = 1.0        # keys in the first second don't count: they were meant for another window.
+                    # After such a key, none counts until the keyboard was quiet this long
 WM_INPUT = 0x00FF
 RID_INPUT, KEYBOARD = 0x10000003, 1
+TOO_SOON = "Too soon. Wait a second, then type the code again."
+NOT_VISIBLE = ("This window is not fully visible, so your keys don't count. Press Esc and start"
+               " again.")
 CODE_LETTERS = "BCDFGHJKMNPQRTVWXZ"    # no vowels, so a code is never a word. No L, S or Y,
                                         # which look like other characters
 WIDTH = 620         # in units of 1/96 inch, like all sizes here
@@ -114,6 +120,7 @@ class Typed:
     def __init__(self, code):
         self.code = code
         self.text, self.answer, self.refused, self.held = "", None, 0, set()
+        self.reason = "The window was closed"   # why it was a no. Never the code or the keys
 
     def key(self, keyboard, code, down, known):
         if not keyboard or keyboard not in known:
@@ -126,10 +133,10 @@ class Typed:
             return
         self.held.add(code)
         if code == win32con.VK_ESCAPE:
-            self.answer = False
+            self.answer, self.reason = False, "You pressed Esc"
         elif code == win32con.VK_RETURN:
             if self.text:
-                self.answer = self.text == self.code
+                self.answer, self.reason = self.text == self.code, "The code was not right"
         elif code == win32con.VK_BACK:
             self.text = self.text[:-1]
         elif code not in self.IGNORED:
@@ -163,6 +170,7 @@ class _Window:
         self.typed = Typed(new_code())
         self.start = self.front_since = time.monotonic()
         self.covered = False    # is another window over this one?
+        self.note = ""          # why the last key did not count, if it did not
         self.raised = 0
         self.place = None       # where the window is; it can't be moved after that
         self.change = "\n\n".join(visible(line) for line in lines)
@@ -228,15 +236,17 @@ class _Window:
         shown = None
         while self.typed.answer is None and time.monotonic() - self.start < SECONDS:
             if win32gui.PumpWaitingMessages():
-                break
+                return False
             if not win32gui.IsWindow(self.hwnd):
-                break
+                return False
             self._watch_for_cover()
             now = int(time.monotonic() - self.start)
             if now != shown:
                 shown = now
                 win32gui.InvalidateRect(self.hwnd, None, True)
             time.sleep(0.01)
+        if self.typed.answer is None:
+            self.typed.reason = "Time ran out"
         return self.typed.answer is True
 
     def _listen(self, on):
@@ -261,7 +271,7 @@ class _Window:
         elif message in (win32con.WM_SETREDRAW, win32con.WM_SETTEXT):
             return 0                        # nor stop it painting, nor change its title
         elif message == win32con.WM_CLOSE:
-            self.typed.answer = False
+            self.typed.answer, self.typed.reason = False, "The window was closed"
             return 0
         elif message == win32con.WM_PAINT:
             dc, paint = win32gui.BeginPaint(hwnd)
@@ -274,16 +284,26 @@ class _Window:
         key = read_key(lparam)
         if key is None or win32gui.GetForegroundWindow() != hwnd:
             return
-        now = time.monotonic()
+        now, known = time.monotonic(), keyboards()
         if now - self.start >= SECONDS:
-            self.typed.answer = False
+            self.typed.answer, self.typed.reason = False, "Time ran out"
             return
-        if now - self.front_since < SETTLE:  # these keys were meant for another window
+        keyboard, code, down = key
+        early = now - self.front_since < SETTLE
+        # A release always counts, or the key would seem to be held down. So does Esc: a no
+        # is always safe.
+        if (down and code != win32con.VK_ESCAPE and keyboard in known
+                and (early or not self.in_full_view())):
+            if code not in Typed.IGNORED:
+                # Drop the rest of this typing too, or a code without its first letter
+                # would look like a wrong one.
+                self.typed.text, self.front_since = "", now
+                self.note = TOO_SOON if early or self.window_above() else NOT_VISIBLE
+                win32gui.InvalidateRect(hwnd, None, True)
             return
-        if not self.in_full_view():
-            self.typed.text = ""
-            return
-        self.typed.key(*key, keyboards())
+        self.typed.key(*key, known)
+        if self.typed.text:
+            self.note = ""
         win32gui.InvalidateRect(hwnd, None, True)
 
     def _watch_for_cover(self):
@@ -344,8 +364,9 @@ class _Window:
                 (f"To allow this one change, type {self.typed.code} and press Enter.\n"
                  "Press Esc, close the window or type anything else to say no.", 0, 0x404040),
                 ("Another window is over this one, so your keys don't count." if self.covered
-                 else f"You typed: {self.typed.text.lower()}", 1, 0x000000),
-                (f"Time left: {left_time // 60}:{left_time % 60:02}. No answer means no.", 0, 0x404040)):
+                 else self.note or f"You typed: {self.typed.text.lower()}", 1, 0x000000),
+                (f"Time left: {left_time // 60}:{left_time % 60:02}. No answer means no.", 0,
+                 0x404040)):
             if not text:
                 continue
             win32gui.SelectObject(dc, self.fonts[font])
@@ -361,27 +382,37 @@ class _Window:
 
 
 def ask(lines, tested):
-    """Show exactly what will change and wait. True only if the code is typed on a keyboard."""
-    with only_one_question():
-        return _Window(lines, tested).run()
+    """Show exactly what will change and wait. True only if the code is typed on a keyboard.
+
+    Every other ending raises NoAnswer, which says why it was a no.
+    """
+    with only_one("REX approval window"):
+        window = _Window(lines, tested)
+        if window.run():
+            return True
+        raise NoAnswer(f"{window.typed.reason}, so I changed nothing")
 
 
 @contextmanager
-def only_one_question():
+def only_one(name):
     """Two windows at once could make you say yes to the wrong one."""
-    lock = win32event.CreateMutex(None, False, "Local\\REX approval window")
+    lock = win32event.CreateMutex(None, False, f"Local\\{name}")
     try:
         if win32api.GetLastError() == winerror.ERROR_ALREADY_EXISTS:
-            raise RuntimeError("REX is already asking about another change. Answer that first")
+            raise RuntimeError("REX is already asking about or making another change. Finish"
+                               " that first")
         yield
     finally:
         win32api.CloseHandle(lock)
 
 
 def main():
-    yes = ask([r"Nothing. This is only a try-out of the window.",
-               r"File: C:\made up\example.txt"], tested=False)
-    print("You said yes." if yes else "That counts as no.")
+    try:
+        ask(["Nothing. This is only a try-out of the window.",
+             r"File: C:\made up\example.txt"], tested=False)
+        print("That was the right code. This try-out changes nothing.")
+    except NoAnswer as answer:
+        print(answer)
 
 
 if __name__ == "__main__":

@@ -67,12 +67,14 @@ def bluetooth_set(db, task_input, report):
                 return {"old": old, "new": now}
             if now == old and said == "denied":
                 raise NoAnswer(DENIED)
-            if now == old and said == "refused":
+            if now == old and said in ("refused", "other"):
                 raise NoAnswer("Windows did not switch Bluetooth, and I don't know why. It is"
                                f" still {old}")
             time.sleep(1)
-        raise OSError(f"Bluetooth should be {want}, but Windows says: {now}. It was {old}"
-                      f" before. To put it back: python -m rex.bluetooth {old.lower()}")
+        if now == old:
+            raise OSError(f"Bluetooth should be {want}, but Windows still says {old}")
+        raise OSError(f"I can't tell whether Bluetooth is on. It was {old} before."
+                      f" To put it back: python -m rex.bluetooth {old.lower()}")
 
     lines = [f"Turn Bluetooth {task_input['state']}", f"Bluetooth: {old} now, {want} after"]
     if want == "Off":

@@ -8,6 +8,7 @@ which can't reach the user's files.
 If the process dies without a last status, the caller sees "crashed". REX does not
 restart a crashed worker, so a crash cannot repeat in a loop.
 """
+import hashlib
 import json
 import os
 import sqlite3
@@ -109,6 +110,13 @@ def save_test(name, code, failure):
 
 def change(capability, db, task_input, send):
     """Show one change, wait for the typed code, then make exactly that change."""
+    # One at a time, from the plan to the saved result, so two can't mix up their results.
+    database = os.path.normcase(os.path.realpath(passed.DATABASE))
+    with approve.only_one("REX change " + hashlib.sha256(database.encode()).hexdigest()):
+        return _change(capability, db, task_input, send)
+
+
+def _change(capability, db, task_input, send):
     if capability.risk != "write":
         raise NoAnswer("I can't do anything destructive yet. That needs Windows Hello, which"
                        " is not built")
@@ -116,7 +124,6 @@ def change(capability, db, task_input, send):
     # The record of tests comes from REX's own database, not from the one named by the caller.
     with closing(sqlite3.connect(passed.DATABASE.as_uri() + "?mode=ro", uri=True)) as records:
         tested = passed.has_passed(records, capability.name, code)
-        old_result = passed.saved(records, capability.name)
     if capability.files_only and not tested:
         raise NoAnswer("This has not passed its test on this computer, so I won't use it on"
                        " your files. Run: python -m rex.probe")
@@ -151,6 +158,8 @@ def change(capability, db, task_input, send):
         with sandbox.making(capability, [real for real, *_ in before]):
             if not capability.files_only:
                 try:    # saved first, so a crash in the middle does not leave an old pass
+                    with closing(sqlite3.connect(passed.DATABASE)) as records:
+                        old_result = passed.saved(records, capability.name)
                     save_test(capability.name, code, "the change did not finish")
                 except sqlite3.Error as error:
                     raise NoAnswer(f"I could not use my database, so I changed nothing: {error}")

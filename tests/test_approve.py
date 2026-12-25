@@ -55,6 +55,65 @@ class Keys(unittest.TestCase):
         for keys in [(ENTER,), RIGHT]:
             self.assertIsNone(typed(*keys).answer)
 
+    def test_a_no_says_why_but_not_the_code(self):
+        for keys, reason in [((Y, E, S, ENTER), "not right"), ((ESC,), "pressed Esc")]:
+            t = typed(*keys)
+            self.assertIn(reason, t.reason)
+            self.assertNotIn(CODE, t.reason)
+
+    def test_keys_that_come_too_soon(self):
+        """The window's own code with a made-up clock and made-up keys. No window opens."""
+        clock = [100.0]
+        with mock.patch.object(approve.time, "monotonic", lambda: clock[0]), \
+             mock.patch.object(approve, "keyboards", lambda: {KEYBOARD}), \
+             mock.patch.multiple(win32gui, GetForegroundWindow=lambda: 5,
+                                 InvalidateRect=lambda *a: None):
+            window = approve._Window(("x",), True)
+            window.hwnd, window.typed = 5, Typed(CODE)
+            window.in_full_view = lambda: True
+
+            def press(*keys, wait=0.2, keyboard=KEYBOARD):
+                for key in keys:
+                    clock[0] += wait
+                    for down in (True, False):
+                        with mock.patch.object(approve, "read_key",
+                                               lambda _: (keyboard, key, down)):
+                            window._input(5, 0)
+            press(SHIFT)
+            self.assertEqual(window.note, "")
+            press(*RIGHT, keyboard=None)        # a program can't make you wait
+            self.assertEqual(window.note, "")
+            clock[0] = 100.0
+            press(*RIGHT, ENTER, wait=0.9)      # only K came in the first second
+            self.assertEqual(window.note, approve.TOO_SOON)
+            self.assertEqual((window.typed.text, window.typed.answer), ("", None))
+            press(*RIGHT, ENTER, wait=1.1)      # after a pause the code counts
+            self.assertEqual(window.note, "")
+            self.assertIs(window.typed.answer, True)
+
+            # K goes down, something covers the window, and K comes up while it is covered.
+            window.typed, view = Typed(CODE), [True]
+            window.in_full_view = lambda: view[0]
+            window.window_above = lambda: not view[0]
+            clock[0] += 2
+            for down in (True, False):
+                with mock.patch.object(approve, "read_key", lambda _: (KEYBOARD, K, down)):
+                    window._input(5, 0)
+                view[0], window.typed.text, window.front_since = False, "", clock[0]
+            view[0] = True
+            press(*RIGHT, ENTER, wait=1.1)
+            self.assertIs(window.typed.answer, True)
+
+            # The window is partly off the screen, with nothing over it.
+            window.typed, view[0] = Typed(CODE), False
+            window.window_above = lambda: False
+            press(K, wait=1.1)
+            self.assertEqual((window.note, window.typed.text), (approve.NOT_VISIBLE, ""))
+
+            window.front_since = clock[0]
+            press(ESC, wait=0.1)                # a no counts at any time
+            self.assertIs(window.typed.answer, False)
+
     def test_each_question_has_a_new_code(self):
         codes = {approve._Window(("x",), True).typed.code for _ in range(50)}
         self.assertGreater(len(codes), 40)
@@ -337,8 +396,9 @@ class RealWindow(Base):
         self.assertFalse(self.file.exists(), attack)
         print(f"  refused: {attack}")
 
-    def finish(self):
+    def finish(self, reason="The window was closed"):
         last = list(self.reports)[-1]
+        self.assertEqual(last["reason"], f"{reason}, so I changed nothing")
         text = self.process.stderr.read()
         self.assertEqual(last["status"], "no_answer")
         self.assertFalse(self.file.exists())
@@ -500,7 +560,7 @@ class RealWindow(Base):
     def test_no_answer_means_no(self):
         start = time.monotonic()
         self.open("3")
-        self.finish()
+        self.finish("Time ran out")
         self.assertLess(time.monotonic() - start, 8)
 
     def test_a_change_too_long_to_show_is_refused(self):

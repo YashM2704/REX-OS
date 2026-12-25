@@ -41,15 +41,24 @@ class PowerShell(unittest.TestCase):
                 self.assertIn(powershell.run("read"), ANSWERS)
 
     def test_nothing_else_may_start_under_the_guard(self):
-        def refused(program, args, folder=None):
+        right = dict(powershell.ENVIRONMENT)
+        self.assertEqual(set(right), {"SystemRoot"})
+
+        def refused(program, args, folder=None, env=right):
             """Ask the guard only, so a mistake here could not start anything."""
             with sandbox.planning():
                 with self.assertRaises(PermissionError):
                     sandbox._guard("subprocess.Popen", (
-                        program, subprocess.list2cmdline(args), folder, None))
+                        program, subprocess.list2cmdline(args), folder, env))
                 with self.assertRaises(PermissionError):
                     sandbox._guard("_winapi.CreateProcess", (powershell.PATH, "", None))
         path = powershell.PATH
+        with sandbox.planning():    # exactly right: allowed, once
+            sandbox._guard("subprocess.Popen", (path, powershell.READ_LINE, None, dict(right)))
+            sandbox._guard("_winapi.CreateProcess", (path, "", None))
+        for env in (None, {}, {**right, "COR_ENABLE_PROFILING": "1"},
+                    {**right, "COR_PROFILER_PATH": "C:\\x.dll"}, {"SystemRoot": "C:\\x"}):
+            refused(path, READ, env=env)
         refused(path, READ + ("-x",))
         refused(path, READ[:-1])
         refused(path, READ[:1] + READ[2:])
@@ -70,6 +79,13 @@ class PowerShell(unittest.TestCase):
         with sandbox.making(CAPABILITIES["desktop_note"], []), \
              self.assertRaises(PermissionError):
             powershell.run("read")
+
+    def test_it_starts_with_only_the_fixed_environment(self):
+        with mock.patch.dict(os.environ, COR_ENABLE_PROFILING="1", PSModulePath="C:\\x"), \
+             mock.patch.object(subprocess, "Popen", side_effect=FileNotFoundError) as popen:
+            for name in powershell.COMMANDS:
+                self.assertIsNone(powershell.run(name))
+                self.assertEqual(popen.call_args.kwargs["env"], dict(powershell.ENVIRONMENT))
 
     def test_it_is_stopped_after_the_time_limit(self):
         started, real = [], subprocess.Popen
@@ -168,7 +184,8 @@ class Bluetooth(Setting):
         self.assertEqual(self.ran, [])
         self.works = False
         for self.says, reason in (("denied", "does not let apps"),
-                                  ("refused", "don't know why. It is still Off")):
+                                  ("refused", "don't know why. It is still Off"),
+                                  ("other", "don't know why. It is still Off")):
             with self.assertRaisesRegex(NoAnswer, reason):
                 self.switch()
         self.assertFalse(self.passed("bluetooth_set"))
@@ -178,9 +195,26 @@ class Bluetooth(Setting):
         self.works = False
         for self.says in ("set", None):
             with self.assertRaisesRegex(worker.PartlyMade,
-                                        "says: On. It was On before.*rex.bluetooth on"):
+                                        "should be Off, but Windows still says On$"):
                 self.switch("off")
             self.assertFalse(self.passed("bluetooth_set"))
+
+    def test_a_state_it_can_not_read_afterwards(self):
+        real = powershell.run
+
+        def run(name):
+            answer = real(name)
+            return None if name == "read" and "On" in self.ran else answer
+        with mock.patch.object(powershell, "run", run):
+            with self.assertRaisesRegex(worker.PartlyMade, "can't tell.*rex.bluetooth off"):
+                self.switch()
+
+    def test_only_one_change_at_a_time(self):
+        def second():
+            with self.assertRaisesRegex(RuntimeError, "Finish that first"):
+                worker.change(CAPABILITIES["bluetooth_set"], None, {"state": "on"}, print)
+        self.assertEqual(self.switch(while_asking=second)["new"], "On")
+        self.assertTrue(self.passed("bluetooth_set"))
 
     def saved(self):
         with closing(store.connect(self.database)) as db:

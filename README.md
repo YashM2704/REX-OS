@@ -13,9 +13,9 @@ turns out to be a small part of the job.
 
 ## Status
 
-**Early build. Phase 0, Phase 1, most of Phase 2 and the first three tasks of Phase 3 work.
-Bluetooth and light mode are built, but no real switch has been made yet. The rest is
-specified, not built.**
+**Early build. Phase 0, Phase 1, most of Phase 2 and tasks 1, 2, 4 and 5 of Phase 3 work.
+Task 3 (install and update programs) is not built. The rest is specified, not built.** The
+Bluetooth and light mode switches were checked on screen, in both directions.
 
 What runs today is below. Most of it only reads from Windows, and the only files it writes
 are REX's own database and throwaway test files. Three commands can change something, each
@@ -73,7 +73,9 @@ and `theme_set`.
 
 Before any change, REX opens a small window that shows exactly what will change and a random
 4-letter code, new for each question. You type the code and press Enter for that one
-change. Anything else means no, no answer in 5 minutes means no, and nothing is remembered. You can try the window with
+change. Anything else means no, no answer in 5 minutes means no, and nothing is remembered.
+REX says why it was a no. Keys in the first second after the window comes to the front don't
+count, except Esc, and the window tells you to type the code again. You can try the window with
 `python -m rex.approve`, which changes nothing. Jobs that delete things are always refused
 until Windows Hello is built.
 
@@ -119,7 +121,8 @@ Known limits of `rex.bluetooth` and `rex.theme`:
   is tested only when you make one.
 - Windows offers its Bluetooth switch only through WinRT, so REX starts Windows PowerShell
   for it. The commands are fixed text in `rex/powershell.py`. Before your approval only the
-  one that reads the state may run, and the guard compares its whole command line.
+  one that reads the state may run, and the guard compares its whole command line and its
+  environment, which is one fixed variable.
 - With more than one Bluetooth adapter, REX says it can't tell and changes nothing.
 - After a switch to light or dark, a program that ignores Windows' message keeps its old
   colours until it restarts.
