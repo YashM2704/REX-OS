@@ -20,7 +20,7 @@ from unittest import mock
 import pythoncom
 from win32com.shell import shell
 
-from rex import bluetooth, recent, sandbox, store, theme, update, worker
+from rex import bluetooth, package, recent, sandbox, store, theme, update, worker
 from rex.capabilities import CAPABILITIES
 from rex.discover import Program
 from rex.passed import fingerprint, has_passed, record
@@ -73,18 +73,20 @@ PROBES = {
     "desktop_note": (lambda folder: {"name": "WHO ARE YOU.txt", "text": "WHO ARE YOU"},
                      lambda folder, r: [(p.name, p.read_bytes()) for p in folder.iterdir()]
                      == [("WHO ARE YOU.txt", b"WHO ARE YOU")] and r["bytes"] == 11),
-    # These three read the real state and change nothing. REX can't know the right answer, only
+    # These four read the real state and change nothing. REX can't know the right answer, only
     # that it is one of the expected words.
     "bluetooth_state": (lambda app: {}, lambda r: r["state"] in ("On", "Off")),
     "theme_state": (lambda app: {}, lambda r: set(r) == {"apps", "windows"}
                     and set(r.values()) <= {"light", "dark"}),
     "program_version": (lambda app: {"program": "epic"},
                         lambda r: r["package"][:1].isdigit() and r["launcher"][:1].isdigit()),
+    "package_version": (lambda app: {"package": "orthix"},
+                        lambda r: r["version"] == package.PACKAGES["orthix"]),
 }
 
 # Not every computer has these. Then saying so is the right answer, and REX's test passes.
 NOT_HERE = {"bluetooth_state": set(bluetooth.NOT_HERE.values()), "theme_state": {theme.NOT_SET},
-            "program_version": update.NOT_HERE}
+            "program_version": update.NOT_HERE, "package_version": package.NOT_HERE}
 
 
 def test(name):

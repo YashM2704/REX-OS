@@ -17,7 +17,8 @@ class Probe(unittest.TestCase):
         self.root = Path(temp.name)
 
     def test_every_capability_has_a_test(self):
-        settings = {"bluetooth_set", "theme_set", "program_update"}    # their first real change is their test
+        # their first real change is their test:
+        settings = {"bluetooth_set", "theme_set", "program_update", "package_install"}
         self.assertEqual(set(probe.PROBES), set(CAPABILITIES) - settings)
         for name in settings:
             self.assertEqual((CAPABILITIES[name].risk, CAPABILITIES[name].files_only),

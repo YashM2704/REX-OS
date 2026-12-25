@@ -405,6 +405,17 @@ class RealWindow(Base):
         self.assertFalse(self.file.exists())
         return text
 
+    def test_a_long_text_gets_a_wider_window(self):
+        widths = []
+        for lines in (1, 12):
+            window = approve._Window([("a long line " * 14).strip()] * lines, True)
+            window.typed = NoKeyCounts(CODE)
+            with mock.patch.object(approve, "SECONDS", 1):
+                self.assertFalse(window.run())
+            widths.append(window.width / window.scale)
+        self.assertEqual(widths[0], approve.WIDTHS[0])
+        self.assertGreater(widths[1], widths[0])
+
     def test_every_attack_is_refused(self):
         hwnd = self.open()
         self.assertEqual(self.windows_inside(hwnd), [])

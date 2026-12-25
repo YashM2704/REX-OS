@@ -106,7 +106,7 @@ class Update(unittest.TestCase):
         for part in ("installs nothing", "1.3.128.0", "20.1.3", "contacts the internet"):
             self.assertIn(part, first)
         for part in ("1.3.128.0 now, 1.3.210.0 after", "20.1.3 now", URL, SHA, "upgrade",
-                     "may update itself", "can't undo"):
+                     "may also replace the launcher itself", "may update itself again", "can't undo"):
             self.assertIn(part, second)
         self.assertTrue(self.passed())
 
@@ -188,7 +188,9 @@ class Update(unittest.TestCase):
     def test_a_result_is_told_even_if_the_test_can_not_be_saved(self):
         with mock.patch.object(passed, "fingerprint", side_effect=["code", PermissionError()]):
             self.assertEqual(self.run_update()["new"], NEW)
-        self.assertIn("could not check", self.messages[-1])
+        self.assertIn("did not save this", self.messages[-1])
+        with closing(store.connect(self.database)) as db:   # and no false "it failed" either
+            self.assertIsNone(passed.saved(db, "program_update"))
 
     def test_terms_are_shown_and_never_accepted(self):
         for code in winget.TERMS:
@@ -291,7 +293,7 @@ class Real(unittest.TestCase):
 
     def test_environment_is_fixed(self):
         with mock.patch.dict("os.environ", COR_PROFILER_PATH="x", TEMP="C:\\x"):
-            environment = winget._environment()
+            environment = winget.environment()
         self.assertNotIn("COR_PROFILER_PATH", environment)
         self.assertRegex(environment["SystemDrive"], "^[A-Z]:$")
         for name in ("SystemRoot", "ProgramData", "ProgramFiles", "ProgramFiles(x86)",

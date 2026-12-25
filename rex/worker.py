@@ -150,10 +150,12 @@ def _change(capability, db, task_input, send):
         same = passed.fingerprint() == code
     except Exception:   # the change itself worked, so its result must still be told
         same = False
-        send("progress", message="I could not check REX's own files, so I did not save that"
-                                 " this worked")
     if same:
         _save_test(capability, code, None, send)
+    elif not capability.files_only:
+        _restore(capability, old_result, send)
+        send("progress", message="It worked, but REX's own files changed meanwhile or can't be"
+                                 " read, so I did not save this as a passed test")
     return result
 
 

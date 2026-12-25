@@ -158,8 +158,9 @@ def program_update(db, task_input, report):
 
         return Change((
             f"Update the installer package of {program.name}: {old} now, {new} after",
-            f"The launcher itself is {before['launcher']} now. winget updates the installer"
-            " package. The launcher may update itself the next time it starts",
+            f"The launcher itself is {before['launcher']} now. winget installs the new installer"
+            " package, and it may also replace the launcher itself. The launcher may update"
+            " itself again when it starts",
             f"winget downloads: {found['url']}",
             f"SHA-256 of that file, checked by winget: {found['sha256']}",
             "Command: " + subprocess.list2cmdline(
@@ -187,8 +188,8 @@ def main():
         print(f"Read back, {r['name']}:\n"
               f"  installer package: {r['old']['package']} before, {r['new']['package']} now\n"
               f"  launcher itself:   {r['old']['launcher']} before, {r['new']['launcher']} now\n"
-              "winget updated the installer package. The launcher may update itself the next"
-              " time it starts.")
+              "winget installs the new installer package, and it may also replace the launcher"
+              " itself.\nThe launcher may update itself again when it starts.")
         if r["restart"]:
             print("Windows has to restart to finish. I did not restart it.")
     else:

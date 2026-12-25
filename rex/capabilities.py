@@ -7,7 +7,7 @@ import os
 from dataclasses import dataclass
 from typing import Callable
 
-from rex import bluetooth, files, note, recent, space, theme, update
+from rex import bluetooth, files, note, package, recent, space, theme, update
 from rex.files import NoAnswer, measure_folder
 
 RISKS = ("read", "write", "destructive")
@@ -18,6 +18,10 @@ PROGRAM_INPUT = {"type": "object", "properties": {
                      "program": {"type": "string",
                                  "description": f"one of: {', '.join(update.PROGRAMS)}"}},
                  "required": ["program"], "additionalProperties": False}
+PACKAGE_INPUT = {"type": "object", "properties": {
+                     "package": {"type": "string",
+                                 "description": f"one of: {', '.join(package.PACKAGES)}"}},
+                 "required": ["package"], "additionalProperties": False}
 PATH_INPUT = {"type": "object", "properties": {"path": {"type": "string"}},
               "required": ["path"], "additionalProperties": False}
 
@@ -143,4 +147,12 @@ CAPABILITIES = {c.name: c for c in [
         name="program_update",
         description="Update a program with winget.",
         input_schema=PROGRAM_INPUT, risk="write", tier=1, run=update.program_update),
+    Capability(
+        name="package_version",
+        description="Say which version of a Python package is in its test environment.",
+        input_schema=PACKAGE_INPUT, risk="read", tier=1, run=package.package_version),
+    Capability(
+        name="package_install",
+        description="Install a Python package from PyPI in its own test environment.",
+        input_schema=PACKAGE_INPUT, risk="write", tier=1, run=package.package_install),
 ]}

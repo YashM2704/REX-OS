@@ -41,7 +41,8 @@ NOT_VISIBLE = ("This window is not fully visible, so your keys don't count. Pres
                " again.")
 CODE_LETTERS = "BCDFGHJKMNPQRTVWXZ"    # no vowels, so a code is never a word. No L, S or Y,
                                         # which look like other characters
-WIDTH = 620         # in units of 1/96 inch, like all sizes here
+WIDTHS = 620, 900, 1200     # it uses the first in which everything fits on the screen. In
+                            # units of 1/96 inch, like all sizes here
 
 # Everything is looked up here, once: the guard in sandbox.py is on while the window is open.
 _user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -212,15 +213,19 @@ class _Window:
             font.lfFaceName, font.lfWeight = "Segoe UI", weight
             font.lfHeight = -round(size * self.scale)
             self.fonts.append(win32gui.CreateFontIndirect(font))
-        dc = win32gui.GetDC(self.hwnd)
-        height = self.draw(dc, only_measure=True)
-        win32gui.ReleaseDC(self.hwnd, dc)
         screen = win32api.MonitorFromPoint((0, 0), win32con.MONITOR_DEFAULTTOPRIMARY)
         left, top, right, bottom = win32api.GetMonitorInfo(screen)["Work"]
-        box = wintypes.RECT(0, 0, round(WIDTH * self.scale), height)
-        _AdjustWindowRectEx(ctypes.byref(box), style, False, 0)
-        width, height = box.right - box.left, box.bottom - box.top
-        if height > bottom - top or width > right - left:
+        for units in WIDTHS:
+            self.width = round(units * self.scale)
+            dc = win32gui.GetDC(self.hwnd)
+            height = self.draw(dc, only_measure=True)
+            win32gui.ReleaseDC(self.hwnd, dc)
+            box = wintypes.RECT(0, 0, self.width, height)
+            _AdjustWindowRectEx(ctypes.byref(box), style, False, 0)
+            width, height = box.right - box.left, box.bottom - box.top
+            if height <= bottom - top and width <= right - left:
+                break
+        else:
             raise ValueError("the change is too long to show in full, so REX can't ask about it")
         win32gui.SetWindowPos(self.hwnd, win32con.HWND_TOPMOST, (left + right - width) // 2,
                               (top + bottom - height) // 3, width, height,
@@ -354,7 +359,7 @@ class _Window:
     def draw(self, dc, only_measure=False):
         """Paint from this process's memory. There is no text that a message could replace."""
         margin = round(20 * self.scale)
-        y, right = margin, round(WIDTH * self.scale) - margin
+        y, right = margin, self.width - margin
         left_time = max(0, SECONDS - int(time.monotonic() - self.start))
         flags = win32con.DT_WORDBREAK | win32con.DT_EDITCONTROL | win32con.DT_NOPREFIX
         win32gui.SetBkMode(dc, win32con.TRANSPARENT)

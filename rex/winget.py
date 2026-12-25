@@ -54,7 +54,7 @@ def path():
     raise NoAnswer("winget is not on this computer")
 
 
-def _environment():
+def environment():
     """Fixed names with the folders Windows gives. Nothing comes from REX's own environment.
 
     Without SystemDrive, Windows writes a folder really named "%SystemDrive%".
@@ -85,7 +85,7 @@ def update_command(package, version=None):
 def _start(command):
     try:
         return subprocess.Popen(
-            command, executable=command[0], env=_environment(),
+            command, executable=command[0], env=environment(),
             cwd=files.known_folder("System"), stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             creationflags=subprocess.CREATE_NO_WINDOW)
@@ -149,14 +149,23 @@ def read_answer(text, package, version):
 
 def update(package, version, still_working):
     """Download and install exactly this version. Return (exit code, winget's words)."""
-    process = _start(update_command(package, version))
-    end = time.monotonic() + UPDATE_SECONDS
+    return wait(_start(update_command(package, version)), "winget", UPDATE_SECONDS,
+                still_working)
+
+
+class StillRunning(OSError):
+    """REX stopped waiting, but the installer goes on."""
+
+
+def wait(process, name, seconds, still_working):
+    """Wait for an installer and never stop it halfway. Return (exit code, its words)."""
+    end = time.monotonic() + seconds
     while True:
         try:
             output, _ = process.communicate(timeout=30)
             return process.returncode & 0xFFFFFFFF, _clean(output)
         except subprocess.TimeoutExpired:
             if time.monotonic() > end:
-                raise OSError("winget is still running after 30 minutes. I stopped waiting,"
-                              " but I did not stop winget")
+                raise StillRunning(f"{name} is still running after {seconds // 60} minutes. I"
+                                   f" stopped waiting, but I did not stop {name}")
             still_working()
