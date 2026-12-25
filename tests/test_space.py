@@ -137,6 +137,33 @@ class Space(unittest.TestCase):
         r = self.here(lstat=lstat)
         big = r["folders"][0]
         self.assertEqual((big["bytes"], big["shared"], r["links_unknown"]), (5700, 5700, 1))
+        text = StringIO()
+        with redirect_stdout(text):
+            space.show(r)
+        self.assertIn("may free nothing", text.getvalue())
+
+    def test_asked_through_a_link_and_install_paths_that_are_no_use(self):
+        _winapi.CreateJunction(str(self.root), str(self.base / "link"))
+        with closing(store.connect(self.db)) as db:
+            store.save(db, [Program("HKLM", n, n, "1", "", path, False) for n, path in [
+                ("good", str(self.root / "small")), ("drive only", str(self.root)[:2]),
+                ("relative", "app")]], {}, [])
+        r = self.ask(self.base / "link")
+        self.assertEqual([p["names"] for p in r["programs"]], [["good"]])
+        self.assertEqual(r["programs_not_found"], 0)
+
+    def test_install_path_that_is_a_file(self):
+        real, blocked = os.listdir, "\\\\?\\" + str(self.root / "big")
+
+        def listdir(path):
+            if path == blocked:
+                raise PermissionError(13, "Access is denied")
+            return real(path)
+        with closing(store.connect(self.db)) as db:
+            store.save(db, [Program("HKLM", "f", "f", "1", "",
+                                    str(self.root / "big/linked.bin"), False)], {}, [])
+        r = self.here(listdir=listdir)
+        self.assertEqual((r["programs"], r["total"]["missed"]), ([], 1))
 
     def test_words_when_windows_counts_less_and_before_the_first_scan(self):
         with closing(store.connect(self.db)) as db, db:

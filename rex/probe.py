@@ -1,0 +1,125 @@
+"""Test every capability on this computer, and remember which ones passed.
+
+Each test gives the real worker a throwaway folder with a known answer. Your own files,
+windows and settings are not used.
+
+A pass is tied to a fingerprint of REX's code and the versions of Python, pywin32 and
+Windows, including its monthly updates. If any of them changes, the pass no longer counts.
+
+Run:  python -m rex.probe           test everything and save the results
+      python -m rex.probe --show    only show what is saved
+"""
+import os
+import sys
+import tempfile
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+from unittest import mock
+
+import pythoncom
+from win32com.shell import shell
+
+from rex import recent, store, worker
+from rex.capabilities import CAPABILITIES
+from rex.discover import Program
+from rex.passed import fingerprint, has_passed, record
+
+WEEK = {"first_day": "2020-01-06", "last_day": "2020-01-12"}
+INSIDE = datetime(2020, 1, 8, 12).timestamp()
+
+
+def make_sandbox(root):
+    """A folder "app" with 3 files: 300 + 40 bytes, and code.py. Returns the database path."""
+    app = root / "app"
+    (app / "sub").mkdir(parents=True)
+    (app / "big.bin").write_bytes(b"x" * 300)
+    (app / "sub" / "small.bin").write_bytes(b"x" * 40)
+    (app / "code.py").write_bytes(b"import os\nclass A:\n    async def f(self): await g()\n")
+    os.utime(app / "big.bin", (INSIDE, INSIDE))
+    (root / "Recent").mkdir()
+    link = pythoncom.CoCreateInstance(shell.CLSID_ShellLink, None,
+                                      pythoncom.CLSCTX_INPROC_SERVER, shell.IID_IShellLink)
+    link.SetPath(str(app / "big.bin"))
+    link.QueryInterface(pythoncom.IID_IPersistFile).Save(str(root / "Recent" / "big.lnk"), True)
+    os.utime(root / "Recent" / "big.lnk", (INSIDE, INSIDE))
+    with closing(store.connect(root / "test.db")) as db:
+        store.save(db, [Program("test", "app", "App", "1", "", str(app), False)], {}, [])
+    return root / "test.db"
+
+
+CODE = len(b"import os\nclass A:\n    async def f(self): await g()\n")
+
+# capability: (its input, given the app folder; is this result right?)
+PROBES = {
+    "program_size": (lambda app: {"program_id": 1},
+                     lambda r: (r["bytes"], r["files"]) == (340 + CODE, 3)),
+    "path_size": (lambda app: {"path": str(app)},
+                  lambda r: (r["bytes"], r["files"]) == (340 + CODE, 3)),
+    "path_language": (lambda app: {"path": str(app)},
+                      lambda r: r["languages"] == {"Python": {"bytes": CODE, "files": 1}}),
+    "file_structure": (lambda app: {"path": str(app / "code.py")},
+                       lambda r: (r["classes"], r["functions"], r["modules"], r["awaits"])
+                       == (["A"], ["f"], ["os"], 1)),
+    "recent_files": (lambda app: WEEK,
+                     lambda r: [Path(f["path"]).name for f in r["files"]] == ["big.bin"]),
+    "changed_files": (lambda app: {"folder": str(app), **WEEK},
+                      lambda r: [Path(f["path"]).name for f in r["files"]] == ["big.bin"]),
+    "largest_items": (lambda app: {"folder": str(app)},
+                      lambda r: (r["total"]["bytes"], r["files"][0]["bytes"],
+                                 r["folders"][0]["bytes"]) == (340 + CODE, 300, 40)),
+}
+
+
+def test(name):
+    """Return None if the capability passed on this computer, or else the reason."""
+    if name not in PROBES:
+        return "it has no test"
+    try:
+        return _test(name)
+    except Exception as error:  # a test that breaks is a failure, never an old pass
+        return f"the test stopped: {type(error).__name__}: {error}"
+
+
+def _test(name):
+    make_input, is_right = PROBES[name]
+    with tempfile.TemporaryDirectory(prefix="REX test ") as temp:
+        root = Path(temp).resolve()
+        database = make_sandbox(root)
+        with mock.patch.dict(os.environ, {recent.SANDBOX: str(root / "Recent")}):
+            *_, last = worker.statuses(worker.start(name, make_input(root / "app"), database))
+        if last["status"] != "done":
+            return f"{last['status']}: {last['reason']}"
+        return None if is_right(last["result"]) else "it gave a wrong answer"
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+    if "--show" not in sys.argv:
+        code = fingerprint()
+        results = {name: test(name) for name in CAPABILITIES}
+        if fingerprint() != code:
+            sys.exit("REX's code changed during the test. Nothing was saved. Run it again.")
+        with closing(store.connect()) as db:
+            for name, reason in results.items():
+                record(db, name, code, reason)
+    failed = 0
+    with closing(store.connect()) as db:  # a new connection, so this reads the file itself
+        for name, capability in CAPABILITIES.items():
+            row = db.execute("SELECT passed, reason, tested_at FROM test_result"
+                             " WHERE capability = ?", (name,)).fetchone()
+            if has_passed(db, name):
+                text = f"passed on {row[2]}"
+            elif row is None:
+                text = "not tested"
+            elif row[0]:
+                text = f"not tested since something changed (last pass {row[2]})"
+            else:
+                text = f"FAILED on {row[2]}: {row[1]}"
+            failed += not has_passed(db, name)
+            print(f"{name:<16}{capability.risk:<13}tier {capability.tier}   {text}")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

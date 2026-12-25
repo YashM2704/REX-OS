@@ -50,6 +50,10 @@ write is REX's own database:
   programs. For each folder it also shows how much is shared, which means the same file
   has another name outside that folder (a hard link). Deleting the folder would not free
   that part. REX has no way to delete anything here.
+- `python -m rex.probe` tests every capability on this computer in a throwaway folder and
+  saves which ones passed. A pass counts only for the same REX code and the same
+  versions of Python, pywin32 and Windows. After a change in any of these, the
+  capability counts as not tested.
 
 Seven jobs are in the capability registry, all with the risk tier `read`:
 `program_size`, `path_size`, `path_language`, `file_structure`, `recent_files`,
@@ -62,6 +66,11 @@ Not tested yet in `rex.look`:
 
 - a File Explorer window with several tabs (REX is written to ignore hidden tabs)
 - a Store app as the active window
+
+Known limits of `rex.probe`:
+
+- It tests REX's logic on made-up files. Windows Search and your real Recent list are not
+  part of it, so a pass does not prove that those two work.
 
 Known limits of "recent files":
 
@@ -166,8 +175,9 @@ Six parts. A request passes through them in this order.
 
 ## Next step
 
-**The rest of Phase 3** — more tasks, tested one at a time: saving a text file, changing a setting, and updating a program. Nothing will
-change the computer without a typed yes.
+**The rest of Phase 3** — more tasks, tested one at a time: saving a text file,
+changing a setting, and updating a program. Nothing will change the computer without a
+typed yes.
 
 The last part of Phase 2, a summary of what a file does, is the first part that needs a
 language model. None is chosen yet.

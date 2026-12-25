@@ -54,6 +54,14 @@ CREATE TABLE IF NOT EXISTS capability (
     input_schema TEXT NOT NULL,
     risk TEXT NOT NULL CHECK (risk IN ('read', 'write', 'destructive')),
     tier INTEGER NOT NULL CHECK (tier IN (1, 2, 3)));
+
+-- Did each capability pass its test on this computer? Only for the code in fingerprint.
+CREATE TABLE IF NOT EXISTS test_result (
+    capability TEXT PRIMARY KEY,
+    fingerprint TEXT NOT NULL,
+    passed INTEGER NOT NULL CHECK (passed IN (0, 1)),
+    reason TEXT,                        -- why it failed
+    tested_at TEXT NOT NULL);
 """
 
 # A new version or folder makes the old measurement wrong, so it is cleared.

@@ -21,6 +21,7 @@ from rex import files
 from rex.files import NAME_SURROGATE, NoAnswer, full_path, long_path
 
 MOST = 10
+FOLDER = 0x10
 ONLINE_ONLY = 0x400000          # the file is in the cloud and takes no space here
 SMALL = 4096                    # Windows does not compress files this small
 
@@ -67,12 +68,14 @@ class Tree:
                 entries = []
                 for folder in outermost(known, short(self.paths[i])):
                     try:
-                        is_link = os.lstat(folder).st_reparse_tag & NAME_SURROGATE
+                        info = os.lstat(long_path(folder))
+                        usable = (info.st_file_attributes & FOLDER
+                                  and not info.st_reparse_tag & NAME_SURROGATE)
                     except FileNotFoundError:
-                        continue  # removed since the last scan
+                        usable = False  # it is not there any more
                     except OSError:
-                        is_link = False  # it is there; reading it will show if we may
-                    if not is_link:
+                        usable = True   # it is there; reading it will show if we may
+                    if usable:
                         self._add_folder(long_path(folder), i)
             for name in entries:
                 path = os.path.join(self.paths[i], name)
@@ -83,7 +86,7 @@ class Tree:
                     continue
                 if info.st_reparse_tag & NAME_SURROGATE:
                     continue
-                if info.st_file_attributes & 0x10:  # a folder
+                if info.st_file_attributes & FOLDER:
                     self._add_folder(path, i)
                     continue
                 if info.st_file_attributes & ONLINE_ONLY:
@@ -165,9 +168,12 @@ def largest_items(db, task_input, report):
     root = task_input["folder"]
     if not os.path.isabs(root):
         raise NoAnswer("I need the full path, starting with the drive letter")
+    root = os.path.realpath(root)  # a link or a short name leads to the same real folder
+    # An installer may leave a value that is not a full path. That can't be used.
     # realpath gives the full name for short forms such as C:\PROGRA~1.
-    installed = [(name, os.path.realpath(folder), part) for name, folder, part in db.execute(
-        "SELECT name, install_path, is_component FROM program WHERE install_path <> ''")]
+    installed = [(name, os.path.realpath(full), part) for name, folder, part in db.execute(
+        "SELECT name, install_path, is_component FROM program WHERE install_path <> ''")
+        if os.path.isabs(full := os.path.expandvars(folder))]
     scanned = db.execute("SELECT count(*) FROM program").fetchone()[0] > 0
     tree = Tree(long_path(root), report, {folder for _, folder, _ in installed})
     top = [i for i, parent in enumerate(tree.parents) if parent == 0]
@@ -186,7 +192,7 @@ def largest_items(db, task_input, report):
 
     where = {os.path.normcase(short(path)): i for i, path in enumerate(tree.paths)}
     programs, not_found = {}, 0
-    inside_root = os.path.normcase(os.path.realpath(root)).rstrip("\\") + "\\"
+    inside_root = os.path.normcase(root).rstrip("\\") + "\\"
     for name, folder, part in installed:
         i = where.get(os.path.normcase(folder))
         if part:
@@ -244,10 +250,12 @@ def show(r, names=True):
         print("\nNo program has registered an install folder here")
     if r["programs_not_found"]:
         print(f"  Registered here, but I did not find the folder: {r['programs_not_found']:,}"
-              " (removed or moved since the last python -m rex.store)")
+              " (it may have been removed or moved)")
     print("\nBiggest files")
     for number, f in enumerate(r["files"], 1):
-        more = f"  ({f['names']} names: free only when all are deleted)" if f["names"] > 1 else ""
+        more = ("" if f["names"] == 1 else
+                f"  ({f['names']} names: free only when all are deleted)" if f["names"] else
+                "  (Windows did not say how many names it has, so deleting it may free nothing)")
         print(f"  {gb(f['bytes']):>11}  {f['path'] if names else f'number {number}'}{more}")
 
     print("\nShared: the same files also have a name outside that folder, so deleting the"
