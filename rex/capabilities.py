@@ -7,10 +7,11 @@ import os
 from dataclasses import dataclass
 from typing import Callable
 
-from rex import files
+from rex import files, recent
 from rex.files import NoAnswer, measure_folder
 
 RISKS = ("read", "write", "destructive")
+DAY = {"type": "string", "description": "year-month-day, for example 2026-12-14"}
 PATH_INPUT = {"type": "object", "properties": {"path": {"type": "string"}},
               "required": ["path"], "additionalProperties": False}
 
@@ -21,11 +22,14 @@ class Capability:
     description: str
     input_schema: dict
     risk: str
+    tier: int       # 1 direct command, 2 buttons and text boxes, 3 screenshots
     run: Callable  # run(db, input, report) returns a result, or raises NoAnswer
 
     def __post_init__(self):
         if self.risk not in RISKS:
             raise ValueError(f"{self.name}: risk must be one of {RISKS}")
+        if self.tier not in (1, 2, 3):
+            raise ValueError(f"{self.name}: tier must be 1, 2 or 3")
 
 
 def program_size(db, task_input, report):
@@ -56,18 +60,32 @@ CAPABILITIES = {c.name: c for c in [
         description="Measure how big an installed program's folder really is.",
         input_schema={"type": "object", "properties": {"program_id": {"type": "integer"}},
                       "required": ["program_id"], "additionalProperties": False},
-        risk="read",
+        risk="read", tier=1,
         run=program_size),
     Capability(
         name="path_size",
         description="Measure how big a file or folder really is.",
-        input_schema=PATH_INPUT, risk="read", run=files.path_size),
+        input_schema=PATH_INPUT, risk="read", tier=1, run=files.path_size),
     Capability(
         name="path_language",
         description="Say which programming languages a file or folder is written in.",
-        input_schema=PATH_INPUT, risk="read", run=files.path_language),
+        input_schema=PATH_INPUT, risk="read", tier=1, run=files.path_language),
     Capability(
         name="file_structure",
         description="List the classes, functions, imported modules and awaits in a code file.",
-        input_schema=PATH_INPUT, risk="read", run=files.file_structure),
+        input_schema=PATH_INPUT, risk="read", tier=1, run=files.file_structure),
+    Capability(
+        name="recent_files",
+        description="List files last opened or changed between two days, from Windows' own lists.",
+        input_schema={"type": "object", "properties": {"first_day": DAY, "last_day": DAY},
+                      "required": ["first_day", "last_day"], "additionalProperties": False},
+        risk="read", tier=1, run=recent.recent_files),
+    Capability(
+        name="changed_files",
+        description="List files in a folder or drive last changed between two days. Slow.",
+        input_schema={"type": "object", "properties": {"folder": {"type": "string"},
+                                                       "first_day": DAY, "last_day": DAY},
+                      "required": ["folder", "first_day", "last_day"],
+                      "additionalProperties": False},
+        risk="read", tier=1, run=recent.changed_files),
 ]}

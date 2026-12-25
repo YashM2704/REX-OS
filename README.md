@@ -13,8 +13,8 @@ turns out to be a small part of the job.
 
 ## Status
 
-**Early build. Phase 0, Phase 1 and most of Phase 2 work. The rest is specified, not
-built.**
+**Early build. Phase 0, Phase 1, most of Phase 2 and the first task of Phase 3 work. The
+rest is specified, not built.**
 
 What runs today is below. These commands only read from Windows. The only file they
 write is REX's own database:
@@ -43,9 +43,12 @@ write is REX's own database:
 - `python -m rex.about structure PATH` lists the classes, functions, imported modules and
   awaits in one Python, JavaScript or TypeScript file. The code is read, never run.
   With `--wait 5` instead of a path, each of the three answers about "this file".
+- `python -m rex.recent last-week` lists the files you opened or changed last week, from
+  two lists Windows already keeps: the Recent folder and Windows Search. `last-7-days`
+  works too. Add `--search D:` to read a whole drive or folder instead.
 
-Four jobs are in the capability registry, all with the risk tier `read`:
-`program_size`, `path_size`, `path_language` and `file_structure`. Answers about files are
+Six jobs are in the capability registry, all with the risk tier `read`: `program_size`,
+`path_size`, `path_language`, `file_structure`, `recent_files` and `changed_files`. Answers about files are
 shown and not saved. The gate that will enforce the tiers is not built yet.
 
 Tests: `python -m unittest discover tests`
@@ -54,6 +57,16 @@ Not tested yet in `rex.look`:
 
 - a File Explorer window with several tabs (REX is written to ignore hidden tabs)
 - a Store app as the active window
+
+Known limits of "recent files":
+
+- Windows keeps only the last time a file was opened or changed. A file you used last
+  week and again today is not listed under last week.
+- Not every program adds to the Recent folder, and Windows Search does not cover every
+  drive.
+- `--search` skips folders that programs fill, such as `node_modules` and `.git`, and
+  says how many it skipped. It trusts the dates in Windows' folder listings, which can be
+  out of date for a file with several names on disk (hard links).
 
 Known limits of "structure":
 
@@ -140,8 +153,12 @@ Six parts. A request passes through them in this order.
 
 ## Next step
 
-**The rest of Phase 2** — a summary of what a file does. This is the first part that
-needs a language model, and none is chosen yet.
+**The rest of Phase 3** — more tasks, tested one at a time: what takes the most space on
+a drive, saving a text file, changing a setting, and updating a program. Nothing will
+change the computer without a typed yes.
+
+The last part of Phase 2, a summary of what a file does, is the first part that needs a
+language model. None is chosen yet.
 
 Phase 0 settled the one architectural decision that cannot be retrofitted: the first
 capability is a worker, not a blocking function. Adding concurrency later is then

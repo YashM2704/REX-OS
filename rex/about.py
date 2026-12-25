@@ -5,11 +5,10 @@ Run:  python -m rex.about size C:\\path\\to\\file.py
       python -m rex.about structure --wait 5      about "this file": switch window first
 Add --raw to see each status the worker sends. The answer is shown and not saved.
 """
-import os
 import sys
 import time
 
-from rex import look, refer, store, worker
+from rex import files, look, refer, store, worker
 
 QUESTIONS = {"size": "path_size", "language": "path_language", "structure": "file_structure"}
 
@@ -46,7 +45,7 @@ def main():
         sys.exit(__doc__)
     question, rest = words[0], words[1:]
     if rest and rest[0] != "--wait":
-        path = os.path.abspath(" ".join(rest))
+        path = files.full_path(" ".join(rest))
     else:
         time.sleep(float(rest[1]) if len(rest) > 1 else 0)
         found = refer.this_file(look.window(), look.explorer_tabs())

@@ -17,17 +17,7 @@ from win32com.client import Dispatch
 
 from rex import look
 
-NO_WRITES = """
-import sys
-from rex import look, refer
-def stop_writes(event, args):
-    if event == "open" and (set(str(args[1] or "")) & set("wax+") or (args[2] or 0) & 3):
-        raise SystemExit(f"tried to write: {args}")
-    if event in ("sqlite3.connect", "os.mkdir", "os.rename", "winreg.SetValue"):
-        raise SystemExit(f"not allowed: {event}")
-sys.addaudithook(stop_writes)
-if "--break-the-rule" in sys.argv:
-    open("history.txt", "w")
+LOOK_AT_EVERYTHING = """
 look.window(); look.explorer_tabs(); look.idle_seconds(); look.interrupt_state()
 refer.this_file(look.window(), look.explorer_tabs())
 """
@@ -51,12 +41,12 @@ class Look(unittest.TestCase):
             self.assertEqual(look.idle_seconds(), 2.0)
 
     def test_keeps_no_history(self):
-        root = Path(look.__file__).resolve().parent.parent
-        for extra, works in [([], True), (["--break-the-rule"], False)]:
+        guard = Path(__file__).with_name("no_writes.py")
+        env = {**os.environ, "PYTHONPATH": str(Path(look.__file__).resolve().parent.parent)}
+        for code, works in [(LOOK_AT_EVERYTHING, True), ("open('history.txt', 'w')", False)]:
             with tempfile.TemporaryDirectory() as folder:
-                run = subprocess.run([sys.executable, "-c", NO_WRITES, *extra], cwd=folder,
-                                     env={**os.environ, "PYTHONPATH": str(root)},
-                                     capture_output=True, text=True)
+                run = subprocess.run([sys.executable, "-B", guard, "from rex import look, refer",
+                                      code], cwd=folder, env=env, capture_output=True, text=True)
                 self.assertEqual(run.returncode == 0, works, run.stderr)
                 self.assertEqual(os.listdir(folder), [])
 

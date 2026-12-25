@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS capability (
     name TEXT PRIMARY KEY,
     description TEXT NOT NULL,
     input_schema TEXT NOT NULL,
-    risk TEXT NOT NULL CHECK (risk IN ('read', 'write', 'destructive')));
+    risk TEXT NOT NULL CHECK (risk IN ('read', 'write', 'destructive')),
+    tier INTEGER NOT NULL CHECK (tier IN (1, 2, 3)));
 """
 
 # A new version or folder makes the old measurement wrong, so it is cleared.
@@ -86,13 +87,16 @@ def connect(path=DATABASE):
     path.parent.mkdir(exist_ok=True)
     db = sqlite3.connect(path)
     db.execute("PRAGMA foreign_keys = ON")
+    columns = [row[1] for row in db.execute("PRAGMA table_info(capability)")]
+    if columns and "tier" not in columns:  # an older REX made it; it is only a copy
+        db.execute("DROP TABLE capability")
     db.executescript(SCHEMA)
-    current = {(c.name, c.description, json.dumps(c.input_schema), c.risk)
+    current = {(c.name, c.description, json.dumps(c.input_schema), c.risk, c.tier)
                for c in CAPABILITIES.values()}
     if current != set(db.execute("SELECT * FROM capability")):  # no write when nothing changed
         with db:
             db.execute("DELETE FROM capability")
-            db.executemany("INSERT INTO capability VALUES (?, ?, ?, ?)", current)
+            db.executemany("INSERT INTO capability VALUES (?, ?, ?, ?, ?)", current)
     return db
 
 

@@ -31,15 +31,28 @@ class NoAnswer(Exception):
     """REX looked and does not know. The message is what the user is told."""
 
 
+def full_path(text):
+    """What the user typed, as a full path. "D:" means the whole drive.
+
+    Windows itself reads "D:" as "the current folder on D:", which is not what people mean.
+    """
+    text = text.strip().strip('"')
+    return text.upper() + "\\" if re.fullmatch("[A-Za-z]:", text) else os.path.abspath(text)
+
+
+def long_path(folder):
+    """The same folder, written so that Windows opens paths longer than 260 characters."""
+    folder = os.path.abspath(folder)
+    return folder if folder.startswith("\\\\") else "\\\\?\\" + folder
+
+
 def walk(folder, counts):
     """Yield (name, info) for every file. Links are not followed.
 
     A file with several names (hard links) is given once. counts collects the number of
     folders and of items Windows would not let us read.
     """
-    root = os.path.abspath(folder)
-    if not root.startswith("\\\\"):
-        root = "\\\\?\\" + root  # lets Windows open paths longer than 260 characters
+    root = long_path(folder)
     seen, waiting = set(), [root]
     while waiting:
         current = waiting.pop()

@@ -89,12 +89,12 @@ class Worker(unittest.TestCase):
 
     def test_every_capability_declares_its_risk(self):
         with self.assertRaises(ValueError):
-            Capability("x", "", {}, "", None)
+            Capability("x", "", {}, "", 1, None)
         with closing(store.connect(self.db)) as db:
             self.assertEqual(db.execute("SELECT name, risk FROM capability ORDER BY name").fetchall(),
                              [(name, "read") for name in sorted(CAPABILITIES)])
             with self.assertRaises(sqlite3.IntegrityError):
-                db.execute("INSERT INTO capability VALUES ('x', '', '{}', NULL)")
+                db.execute("INSERT INTO capability VALUES ('x', '', '{}', NULL, 1)")
 
     def test_size_is_saved_and_checked(self):
         self.programs(App=self.app)
