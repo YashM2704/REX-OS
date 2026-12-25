@@ -290,15 +290,16 @@ class _Window:
             return
         keyboard, code, down = key
         early = now - self.front_since < SETTLE
+        hidden = down and not self.in_full_view()
         # A release always counts, or the key would seem to be held down. So does Esc: a no
         # is always safe.
         if (down and code != win32con.VK_ESCAPE and keyboard in known
-                and (early or not self.in_full_view())):
+                and (early or hidden)):
             if code not in Typed.IGNORED:
                 # Drop the rest of this typing too, or a code without its first letter
                 # would look like a wrong one.
                 self.typed.text, self.front_since = "", now
-                self.note = TOO_SOON if early or self.window_above() else NOT_VISIBLE
+                self.note = NOT_VISIBLE if hidden and not self.window_above() else TOO_SOON
                 win32gui.InvalidateRect(hwnd, None, True)
             return
         self.typed.key(*key, known)

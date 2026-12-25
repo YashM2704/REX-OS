@@ -48,6 +48,8 @@ class Change:
     apply: Callable     # makes the change, checks it and returns the result. Takes no input
     paths: tuple = ()   # every file it will touch
     notepad: bool = False   # afterwards, open the one file in Notepad. The worker does it
+    then: Callable = None   # then(result) plans the next Change, which gets its own window
+                            # and code. Not for changes that are tested without a yes
 
 
 def full_path(text):

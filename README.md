@@ -14,12 +14,13 @@ turns out to be a small part of the job.
 ## Status
 
 **Early build. Phase 0, Phase 1, most of Phase 2 and tasks 1, 2, 4 and 5 of Phase 3 work.
-Task 3 (install and update programs) is not built. The rest is specified, not built.** The
+Of task 3, the Epic update is built but has not made a real update yet, and installing a
+Python package is not built. The rest is specified, not built.** The
 Bluetooth and light mode switches were checked on screen, in both directions.
 
 What runs today is below. Most of it only reads from Windows, and the only files it writes
-are REX's own database and throwaway test files. Three commands can change something, each
-time after you approve it: `rex.note`, `rex.bluetooth` and `rex.theme`.
+are REX's own database and throwaway test files. Four commands can change something, each
+time after you approve it: `rex.note`, `rex.bluetooth`, `rex.theme` and `rex.update`.
 
 - `python -m rex.discover` lists the installed programs and Store apps.
 - `python -m rex.typelibs` lists the commands those programs say they accept, and
@@ -60,16 +61,20 @@ time after you approve it: `rex.note`, `rex.bluetooth` and `rex.theme`.
   it, after asking in the approval window, and then reads the state back.
 - `python -m rex.theme` says whether apps and Windows use light or dark mode. With `light`
   or `dark` it switches both, after asking, and reads both values back.
+- `python -m rex.update` says which version of Epic Games Launcher is installed. With
+  `epic` it updates it through winget, Windows' package manager. It asks twice, each with
+  its own code: before winget looks up the newest version, and before it downloads and
+  installs anything.
 - `python -m rex.probe` tests every capability on this computer in a throwaway folder and
   saves which ones passed. A pass counts only for the same REX code and the same
   versions of Python, pywin32 and Windows. After a change in any of these, the
   capability counts as not tested.
 
-Twelve jobs are in the capability registry. Nine have the risk tier `read`:
+Fourteen jobs are in the capability registry. Ten have the risk tier `read`:
 `program_size`, `path_size`, `path_language`, `file_structure`, `recent_files`,
-`changed_files`, `largest_items`, `bluetooth_state` and `theme_state`. Answers about files
-are shown and not saved. Three have the risk tier `write`: `desktop_note`, `bluetooth_set`
-and `theme_set`.
+`changed_files`, `largest_items`, `bluetooth_state`, `theme_state` and `program_version`.
+Answers about files are shown and not saved. Four have the risk tier `write`:
+`desktop_note`, `bluetooth_set`, `theme_set` and `program_update`.
 
 Before any change, REX opens a small window that shows exactly what will change and a random
 4-letter code, new for each question. You type the code and press Enter for that one
@@ -126,6 +131,17 @@ Known limits of `rex.bluetooth` and `rex.theme`:
 - With more than one Bluetooth adapter, REX says it can't tell and changes nothing.
 - After a switch to light or dark, a program that ignores Windows' message keeps its old
   colours until it restarts.
+
+Known limits of `rex.update`:
+
+- It has only been tested with made-up answers from winget. No real update was made yet.
+- It never accepts terms for you. If winget needs that, REX stops, shows winget's text and
+  gives you the command to run yourself.
+- winget updates the installer package that Windows lists. The launcher itself has its own
+  version number and may update itself the next time it starts.
+- Epic must not be running. REX asks you to close it and never closes it itself.
+- REX can't undo an update. It reads winget's English answers only, and stops at anything
+  it does not expect.
 
 Known limits of `rex.probe`:
 

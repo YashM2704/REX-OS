@@ -233,7 +233,8 @@ class Bluetooth(Setting):
 
     def test_a_locked_database_does_not_hide_the_reason(self):
         self.works, self.says = False, "denied"
-        with mock.patch.object(passed, "restore", side_effect=sqlite3.OperationalError("locked")):
+        with mock.patch.object(passed, "saved", side_effect=[None, "changed"]), \
+             mock.patch.object(passed, "restore", side_effect=sqlite3.OperationalError("locked")):
             with self.assertRaisesRegex(NoAnswer, "does not let apps"):
                 self.switch()
 

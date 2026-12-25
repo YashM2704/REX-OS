@@ -108,6 +108,7 @@ class Keys(unittest.TestCase):
             window.typed, view[0] = Typed(CODE), False
             window.window_above = lambda: False
             press(K, wait=1.1)
+            press(Q, wait=0.1)
             self.assertEqual((window.note, window.typed.text), (approve.NOT_VISIBLE, ""))
 
             window.front_since = clock[0]

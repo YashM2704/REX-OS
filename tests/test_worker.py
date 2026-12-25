@@ -19,7 +19,7 @@ from rex.files import measure_folder
 from rex.discover import Program
 
 
-WRITES = ("desktop_note", "bluetooth_set", "theme_set")
+WRITES = ("desktop_note", "bluetooth_set", "theme_set", "program_update")
 
 
 class Worker(unittest.TestCase):

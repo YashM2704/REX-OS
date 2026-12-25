@@ -124,19 +124,73 @@ def _change(capability, db, task_input, send):
     # The record of tests comes from REX's own database, not from the one named by the caller.
     with closing(sqlite3.connect(passed.DATABASE.as_uri() + "?mode=ro", uri=True)) as records:
         tested = passed.has_passed(records, capability.name, code)
+        old_result = passed.saved(records, capability.name)
     if capability.files_only and not tested:
         raise NoAnswer("This has not passed its test on this computer, so I won't use it on"
                        " your files. Run: python -m rex.probe")
+
+    def plan():
+        return capability.run(db, task_input, lambda **f: send("progress", **f))
+    try:
+        while True:     # usually once. Each step has its own window and its own code
+            planned, result = _one_step(capability, plan, code, tested, send)
+            if not planned.then:
+                break
+            _restore(capability, old_result, send)  # the last step is the real change
+
+            def plan(planned=planned, result=result):
+                return planned.then(result)
+    except NoAnswer:    # it changed nothing, so the saved result stays as it was
+        _restore(capability, old_result, send)
+        raise
+    except PartlyMade as error:
+        _save_test(capability, code, str(error), send)
+        raise
+    try:                # its real changes, each checked by apply, are its tests
+        same = passed.fingerprint() == code
+    except Exception:   # the change itself worked, so its result must still be told
+        same = False
+        send("progress", message="I could not check REX's own files, so I did not save that"
+                                 " this worked")
+    if same:
+        _save_test(capability, code, None, send)
+    return result
+
+
+def _restore(capability, old_result, send):
+    if capability.files_only:
+        return
+    try:
+        with closing(sqlite3.connect(passed.DATABASE)) as records:
+            if passed.saved(records, capability.name) != old_result:
+                passed.restore(records, capability.name, old_result)
+    except sqlite3.Error as error:
+        send("progress", message=f"I could not save the test result: {error}")
+
+
+def _save_test(capability, code, failure, send):
+    if capability.files_only:
+        return          # rex.probe tests these
+    try:
+        save_test(capability.name, code, failure)
+    except sqlite3.Error as error:
+        send("progress", message=f"I could not save the test result: {error}")
+
+
+def _one_step(capability, plan, code, tested, send):
+    """Plan, show, wait for the code, and make one change. Return it and its result."""
     threads = threading.active_count()
     failure = None
     with sandbox.planning():  # the limits stay on until the code has been typed
-        planned = capability.run(db, task_input, lambda **f: send("progress", **f))
+        planned = plan()
         if threading.active_count() > threads:
             raise ValueError("this change left something running while it was only planning")
         if not planned.lines or not all(line.strip() for line in planned.lines):
             raise ValueError("this change does not say what it will do")
         if capability.files_only and not planned.paths:
             raise ValueError("this change does not say which files it will touch")
+        if capability.files_only and planned.then:
+            raise ValueError("a change to files can have only one step")
         lines = (*planned.lines, *_file_lines(planned.paths))
         if planned.notepad:
             if len(planned.paths) != 1:
@@ -158,35 +212,21 @@ def _change(capability, db, task_input, send):
         with sandbox.making(capability, [real for real, *_ in before]):
             if not capability.files_only:
                 try:    # saved first, so a crash in the middle does not leave an old pass
-                    with closing(sqlite3.connect(passed.DATABASE)) as records:
-                        old_result = passed.saved(records, capability.name)
                     save_test(capability.name, code, "the change did not finish")
                 except sqlite3.Error as error:
                     raise NoAnswer(f"I could not use my database, so I changed nothing: {error}")
             try:
                 result = json.loads(json.dumps(planned.apply()))
-            except NoAnswer:    # it changed nothing, and says why
-                if not capability.files_only:
-                    try:
-                        with closing(sqlite3.connect(passed.DATABASE)) as records:
-                            passed.restore(records, capability.name, old_result)
-                    except sqlite3.Error as error:
-                        send("progress", message=f"I could not save the test result: {error}")
-                raise
+            except NoAnswer:
+                raise           # it changed nothing, and says why
             except BaseException as error:
                 failure = f"{type(error).__name__}: {error}"
-    if not capability.files_only:  # its real changes, each checked by apply, are its tests
-        try:
-            if failure or passed.fingerprint() == code:
-                save_test(capability.name, code, failure)
-        except Exception as error:
-            send("progress", message=f"I could not save the test result: {error}")
     if failure:
         where = f" Look at: {', '.join(planned.paths)}." if planned.paths else ""
         raise PartlyMade(f"{MAYBE}{where} {failure}")
     if planned.notepad:         # only now: the file was read back and is right
         result["notepad"] = note.open_in_notepad(notepad, planned.paths[0])
-    return result
+    return planned, result
 
 
 def main():
