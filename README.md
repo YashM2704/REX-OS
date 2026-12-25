@@ -13,11 +13,12 @@ turns out to be a small part of the job.
 
 ## Status
 
-**Early build. Phase 0, Phase 1, most of Phase 2 and the first two tasks of Phase 3 work.
+**Early build. Phase 0, Phase 1, most of Phase 2 and the first three tasks of Phase 3 work.
 The rest is specified, not built.**
 
-What runs today is below. These commands only read from Windows. The only file they
-write is REX's own database:
+What runs today is below. All but one only read from Windows, and the only files they
+write are REX's own database and throwaway test files. The exception is `rex.note`, which
+saves a file on your Desktop and starts Notepad, after you approve it:
 
 - `python -m rex.discover` lists the installed programs and Store apps.
 - `python -m rex.typelibs` lists the commands those programs say they accept, and
@@ -50,21 +51,25 @@ write is REX's own database:
   programs. For each folder it also shows how much is shared, which means the same file
   has another name outside that folder (a hard link). Deleting the folder would not free
   that part. REX has no way to delete anything here.
+- `python -m rex.note "NAME.txt" "TEXT"` saves a small text file on your Desktop and then
+  opens it in Notepad. It asks first, in the approval window. It can't replace a file: if
+  the name exists already, nothing changes. REX reads the file back before it opens
+  Notepad, and after that it never touches Notepad's window.
 - `python -m rex.probe` tests every capability on this computer in a throwaway folder and
   saves which ones passed. A pass counts only for the same REX code and the same
   versions of Python, pywin32 and Windows. After a change in any of these, the
   capability counts as not tested.
 
-Seven jobs are in the capability registry, all with the risk tier `read`:
+Eight jobs are in the capability registry. Seven have the risk tier `read`:
 `program_size`, `path_size`, `path_language`, `file_structure`, `recent_files`,
-`changed_files` and `largest_items`. Answers about files are
-shown and not saved.
+`changed_files` and `largest_items`. Answers about files are shown and not saved. One has
+the risk tier `write`: `desktop_note`.
 
 Before any change, REX opens a small window that shows exactly what will change and a random
 4-letter code, new for each question. You type the code and press Enter for that one
-change. Anything else means no, and nothing is remembered. No job that changes anything
-exists yet, but you can try the window with `python -m rex.approve`. Jobs that
-delete things are always refused until Windows Hello is built.
+change. Anything else means no, and nothing is remembered. You can try the window with
+`python -m rex.approve`, which changes nothing. Jobs that delete things are always refused
+until Windows Hello is built.
 
 Tests: `python -m unittest discover tests`
 
@@ -96,6 +101,11 @@ It blocks Python's network use, but not network use by a Windows component.
 
 A change to a setting, Bluetooth or a program is never tested this way. Its first real
 change, made with your yes and then read back, counts as its test.
+
+Known limits of `rex.note`: its test uses a throwaway folder and never opens Notepad. REX
+starts `notepad.exe` from the Windows folder, but Windows 11 may pass that on to the
+Notepad app from the Store. REX looks at window titles for a few seconds for one
+with the file's name, and keeps none of them. A title is a good sign, not proof.
 
 Known limits of `rex.probe`:
 
@@ -205,8 +215,8 @@ Six parts. A request passes through them in this order.
 
 ## Next step
 
-**The rest of Phase 3** — more tasks, tested one at a time: saving a text file,
-changing a setting, and updating a program. Nothing will change the computer without
+**The rest of Phase 3** — more tasks, tested one at a time: changing a
+setting, and updating a program. Nothing will change the computer without
 your approval in the window.
 
 The last part of Phase 2, a summary of what a file does, is the first part that needs a

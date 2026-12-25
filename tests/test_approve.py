@@ -25,9 +25,10 @@ import win32process
 import rex
 from rex import approve, look, passed, sandbox, store, worker
 from rex.approve import Typed
-from rex.capabilities import Capability, Change
+from rex.capabilities import Capability
 
 sys.path.insert(0, str(Path(__file__).parent))
+import demo_worker  # noqa: E402
 import sandbox_acts  # noqa: E402
 from demo_worker import CODE, NoKeyCounts  # noqa: E402
 
@@ -155,6 +156,8 @@ class Gate(Base):
                          {"worker.py", "sandbox.py"})
         self.assertEqual({n for n, text in code.items() if "test_change(" in text},
                          {"sandbox.py", "probe.py"})
+        self.assertEqual({n for n, text in code.items() if ".open_in_notepad(" in text},
+                         {"worker.py"})
 
     def test_a_change_must_plan_without_writing_and_say_everything(self):
         for name in ("demo_two_files", "demo_no_paths"):
@@ -191,6 +194,23 @@ class Gate(Base):
             _, last, _ = self.ask(name, "yes")
             self.assertEqual(last["status"], status)
             self.assertIn("may be made", last["reason"])
+
+    def test_a_setting_that_crashes_loses_its_pass(self):
+        self.set_passed("demo_dies")
+        self.assertIn("tested: True", self.ask("demo_dies", "yes")[2])
+        self.file.unlink()
+        self.assertIn("tested: False", self.ask("demo_dies", "no")[2])
+
+    def test_a_link_changed_after_the_yes_is_not_followed(self):
+        shown, other, link = self.root / "shown", self.root / "other", self.root / "link"
+        for folder in (shown, other):
+            folder.mkdir()
+        _winapi.CreateJunction(str(other), str(link))   # it led to "shown" in the window
+        with sandbox.making(demo_worker.NOTE, [str(shown / "a.txt")]):
+            with self.assertRaises(PermissionError):
+                (link / "a.txt").write_text("x")
+            (shown / "a.txt").write_text("x")
+        self.assertEqual(list(other.iterdir()), [])
 
     def test_a_setting_that_fails_loses_its_pass(self):
         self.set_passed("demo_breaks")

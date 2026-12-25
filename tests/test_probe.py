@@ -19,6 +19,12 @@ class Probe(unittest.TestCase):
     def test_every_capability_has_a_test(self):
         self.assertEqual(set(probe.PROBES), set(CAPABILITIES))
 
+    def test_a_change_passes_its_real_test(self):
+        self.assertIsNone(probe.test("desktop_note"))
+        with mock.patch.dict(probe.PROBES, desktop_note=(
+                probe.PROBES["desktop_note"][0], lambda folder, r: False)):
+            self.assertIn("wrong answer", probe.test("desktop_note"))
+
     def test_right_wrong_and_missing(self):
         self.assertIsNone(probe.test("path_size"))
         make_input, _ = probe.PROBES["path_size"]

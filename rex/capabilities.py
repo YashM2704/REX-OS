@@ -7,26 +7,13 @@ import os
 from dataclasses import dataclass
 from typing import Callable
 
-from rex import files, recent, space
+from rex import files, note, recent, space
 from rex.files import NoAnswer, measure_folder
 
 RISKS = ("read", "write", "destructive")
 DAY = {"type": "string", "description": "year-month-day, for example 2026-12-14"}
 PATH_INPUT = {"type": "object", "properties": {"path": {"type": "string"}},
               "required": ["path"], "additionalProperties": False}
-
-
-@dataclass(frozen=True)
-class Change:
-    """One change, worked out but not made yet. The worker shows lines, then calls apply.
-
-    Rule: every apply must read the result back afterwards, and raise an error if it is not
-    exactly what the lines said. The first real change of a setting counts as its test, so
-    without this check a change that did nothing would be recorded as passed.
-    """
-    lines: tuple        # exactly what will change, in words the user can check
-    apply: Callable     # makes the change, checks it and returns the result. Takes no input
-    paths: tuple = ()   # every file it will touch
 
 
 @dataclass(frozen=True)
@@ -110,4 +97,13 @@ CAPABILITIES = {c.name: c for c in [
         input_schema={"type": "object", "properties": {"folder": {"type": "string"}},
                       "required": ["folder"], "additionalProperties": False},
         risk="read", tier=1, run=space.largest_items),
+    Capability(
+        name="desktop_note",
+        description="Save a new text file on the Desktop and open it in Notepad."
+                    " Never replaces a file.",
+        input_schema={"type": "object", "properties": {
+                          "name": {"type": "string", "description": "a file name ending in .txt"},
+                          "text": {"type": "string"}},
+                      "required": ["name", "text"], "additionalProperties": False},
+        risk="write", tier=1, run=note.desktop_note, files_only=True),
 ]}

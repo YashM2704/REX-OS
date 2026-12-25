@@ -10,6 +10,10 @@ import stat
 import time
 import warnings
 from collections import Counter
+from dataclasses import dataclass
+from typing import Callable
+
+from win32com.shell import shell
 
 PROGRESS_SECONDS = 0.5
 NAME_SURROGATE = 0x20000000  # set on links that point to another place
@@ -31,6 +35,21 @@ class NoAnswer(Exception):
     """REX looked and does not know. The message is what the user is told."""
 
 
+@dataclass(frozen=True)
+class Change:
+    """One change, worked out but not made yet. The worker shows lines, then calls apply.
+
+    Rule: every apply must read the result back afterwards, and raise an error if it is not
+    exactly what the lines said. The first real change of a setting counts as its test, so
+    without this check a change that did nothing would be recorded as passed.
+    An apply may raise NoAnswer only if it has changed nothing.
+    """
+    lines: tuple        # exactly what will change, in words the user can check
+    apply: Callable     # makes the change, checks it and returns the result. Takes no input
+    paths: tuple = ()   # every file it will touch
+    notepad: bool = False   # afterwards, open the one file in Notepad. The worker does it
+
+
 def full_path(text):
     """What the user typed, as a full path. "D:" means the whole drive.
 
@@ -38,6 +57,11 @@ def full_path(text):
     """
     text = text.strip().strip('"')
     return text.upper() + "\\" if re.fullmatch("[A-Za-z]:", text) else os.path.abspath(text)
+
+
+def known_folder(name):
+    """Ask Windows where one of its own folders is, for example "Desktop". It can be moved."""
+    return shell.SHGetKnownFolderPath(getattr(shell, f"FOLDERID_{name}"), 0, None)
 
 
 def long_path(folder):

@@ -69,6 +69,10 @@ PROBES = {
     "largest_items": (lambda app: {"folder": str(app)},
                       lambda r: (r["total"]["bytes"], r["files"][0]["bytes"],
                                  r["folders"][0]["bytes"]) == (340 + CODE, 300, 40)),
+    # The test never opens Notepad: only worker.change does that, after a typed code.
+    "desktop_note": (lambda folder: {"name": "WHO ARE YOU.txt", "text": "WHO ARE YOU"},
+                     lambda folder, r: [(p.name, p.read_bytes()) for p in folder.iterdir()]
+                     == [("WHO ARE YOU.txt", b"WHO ARE YOU")] and r["bytes"] == 11),
 }
 
 

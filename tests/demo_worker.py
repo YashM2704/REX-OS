@@ -16,7 +16,8 @@ from pathlib import Path
 
 from rex import approve, passed, sandbox, worker
 from rex.approve import Typed
-from rex.capabilities import CAPABILITIES, Capability, Change
+from rex.capabilities import CAPABILITIES, Capability
+from rex.files import Change
 
 # Found now, because Python looks for it by writing a file, and planning may not write.
 TEMP = os.path.realpath(tempfile.gettempdir())

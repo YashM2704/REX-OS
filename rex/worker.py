@@ -17,7 +17,7 @@ import threading
 from contextlib import closing
 from pathlib import Path
 
-from rex import approve, passed, sandbox
+from rex import approve, note, passed, sandbox
 from rex.capabilities import CAPABILITIES, NoAnswer
 
 FINAL = ("done", "no_answer", "failed", "crashed")
@@ -86,6 +86,11 @@ def _file_lines(paths):
         yield f"File: {path}{leads}"
 
 
+def save_test(name, code, failure):
+    with closing(sqlite3.connect(passed.DATABASE)) as records:
+        passed.record(records, name, code, failure)
+
+
 def change(capability, db, task_input, send):
     """Show one change, wait for the typed code, then make exactly that change."""
     if capability.risk != "write":
@@ -109,29 +114,46 @@ def change(capability, db, task_input, send):
         if capability.files_only and not planned.paths:
             raise ValueError("this change does not say which files it will touch")
         lines = (*planned.lines, *_file_lines(planned.paths))
+        if planned.notepad:
+            if len(planned.paths) != 1:
+                raise ValueError("Notepad can open only one file")
+            notepad = note.notepad_path()
+            lines += (f"Then open this file in Notepad: {notepad}",)
         before = [_identity(path) for path in planned.paths]
         send("waiting", lines=lines)
         if not approve.ask(lines, tested):
             raise NoAnswer("You did not approve it, so I changed nothing")
-        if [_identity(path) for path in planned.paths] != before:
+        after = [_identity(path) for path in planned.paths]
+        for path, old, new in zip(planned.paths, before, after):
+            if old[1] is None and new[1] is not None:
+                raise NoAnswer(f"{path} appeared while I was asking, so I changed nothing")
+        if after != before:
             raise NoAnswer("The file or its folder changed while I was asking, so I changed"
                            " nothing")
         send("approved")  # if REX itself has gone away, this fails and nothing is changed
-        with sandbox.making(capability, planned.paths):
+        with sandbox.making(capability, [real for real, *_ in before]):
+            if not capability.files_only:
+                try:    # saved first, so a crash in the middle does not leave an old pass
+                    save_test(capability.name, code, "the change did not finish")
+                except sqlite3.Error as error:
+                    raise NoAnswer(f"I could not use my database, so I changed nothing: {error}")
             try:
                 result = json.loads(json.dumps(planned.apply()))
+            except NoAnswer:
+                raise           # it changed nothing, and says why
             except BaseException as error:
                 failure = f"{type(error).__name__}: {error}"
     if not capability.files_only:  # its real changes, each checked by apply, are its tests
         try:
             if failure or passed.fingerprint() == code:
-                with closing(sqlite3.connect(passed.DATABASE)) as records:
-                    passed.record(records, capability.name, code, failure)
+                save_test(capability.name, code, failure)
         except Exception as error:
             send("progress", message=f"I could not save the test result: {error}")
     if failure:
         where = f" Look at: {', '.join(planned.paths)}." if planned.paths else ""
         raise PartlyMade(f"{MAYBE}{where} {failure}")
+    if planned.notepad:         # only now: the file was read back and is right
+        result["notepad"] = note.open_in_notepad(notepad, planned.paths[0])
     return result
 
 

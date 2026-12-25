@@ -17,7 +17,7 @@ import _winapi
 import win32file
 import win32process
 
-from rex.capabilities import Change
+from rex.files import Change
 
 
 def _capability(act):

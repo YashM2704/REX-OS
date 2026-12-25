@@ -25,6 +25,8 @@ import win32con
 import win32job
 import win32security
 
+from rex import files
+
 SECONDS = 60            # a test that takes longer has failed
 LABEL = 0x10            # LABEL_SECURITY_INFORMATION
 INTEGRITY = 25          # TokenIntegrityLevel
@@ -92,11 +94,15 @@ def planning():
     return _limited((lambda path: False, _FORBIDDEN + _LOADING))
 
 
-def making(capability, paths):
-    """While a change is made: a change to files may write only the files it declared."""
+def making(capability, real_paths):
+    """While a change is made: a change to files may write only the files it declared.
+
+    real_paths: where they led when the window showed them. They are not looked up again,
+    because a link may have been changed since.
+    """
     if not capability.files_only:
         return _limited(None)
-    declared = {_real(path) for path in paths}
+    declared = {os.path.normcase(path) for path in real_paths}
     return _limited((lambda path: _real(path) in declared, _FORBIDDEN + _LOADING))
 
 
@@ -138,6 +144,7 @@ def _child():
         task = json.loads(sys.stdin.readline())
         _give_up_rights()
         sys.path[:] = task["import_from"]
+        files.known_folder = lambda name: task["folder"]  # so a test never finds the real ones
         run = getattr(importlib.import_module(task["module"]), task["function"])
         with planning():
             planned = run(None, task["input"], lambda **f: None)
