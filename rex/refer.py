@@ -131,7 +131,7 @@ def this_file(now, tabs, ask_office=office_document):
 
 
 def main():
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     if "--wait" in sys.argv:
         time.sleep(float(sys.argv[sys.argv.index("--wait") + 1]))
     result = this_file(look.window(), look.explorer_tabs())

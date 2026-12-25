@@ -5,6 +5,8 @@ These start real worker processes on throwaway folders.
 import _winapi
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import closing
@@ -58,11 +60,14 @@ class Worker(unittest.TestCase):
         self.assertEqual(self.ask("Inside")[-1]["result"]["shared_with"], [])
 
     def test_killed_worker_is_reported_as_crashed(self):
-        self.programs(App=self.app)
-        process = worker.start("program_size", {"program_id": 1}, self.db)
+        # A stand-in that says "started" and then waits, so it cannot finish before the kill.
+        process = subprocess.Popen(
+            [sys.executable, "-c", "import time; print('{\"status\": \"started\"}', flush=True);"
+             " time.sleep(60)"], stdout=subprocess.PIPE, encoding="utf-8")
+        reports = worker.statuses(process)
+        self.assertEqual(next(reports)["status"], "started")
         process.kill()
-        # It may be killed before or after "started", but never reports success.
-        self.assertEqual(list(worker.statuses(process))[-1]["status"], "crashed")
+        self.assertEqual([r["status"] for r in reports], ["crashed"])
 
     def test_bad_tasks_fail_with_a_reason(self):
         self.programs(App=self.app)

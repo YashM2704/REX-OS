@@ -141,7 +141,7 @@ def differences(db, programs, loaded, failed):
 
 
 def main():
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     start = time.perf_counter()
     desktop, _, missing = discover.desktop_programs()
     programs = desktop + discover.store_apps()

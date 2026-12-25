@@ -96,7 +96,7 @@ def store_apps():
 
 
 def main():
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     desktop, skipped, missing = desktop_programs()
     store = store_apps()
     print(f"{'source':<12}{'entries':>8}{'names':>8}{'programs':>10}{'parts':>7}{'has path':>10}")

@@ -13,8 +13,8 @@ turns out to be a small part of the job.
 
 ## Status
 
-**Early build. Phase 0, Phase 1, most of Phase 2 and the first task of Phase 3 work. The
-rest is specified, not built.**
+**Early build. Phase 0, Phase 1, most of Phase 2 and the first two tasks of Phase 3 work.
+The rest is specified, not built.**
 
 What runs today is below. These commands only read from Windows. The only file they
 write is REX's own database:
@@ -46,9 +46,14 @@ write is REX's own database:
 - `python -m rex.recent last-week` lists the files you opened or changed last week, from
   two lists Windows already keeps: the Recent folder and Windows Search. `last-7-days`
   works too. Add `--search D:` to read a whole drive or folder instead.
+- `python -m rex.space D:` shows what takes the most space: folders, files and installed
+  programs. For each folder it also shows how much is shared, which means the same file
+  has another name outside that folder (a hard link). Deleting the folder would not free
+  that part. REX has no way to delete anything here.
 
-Six jobs are in the capability registry, all with the risk tier `read`: `program_size`,
-`path_size`, `path_language`, `file_structure`, `recent_files` and `changed_files`. Answers about files are
+Seven jobs are in the capability registry, all with the risk tier `read`:
+`program_size`, `path_size`, `path_language`, `file_structure`, `recent_files`,
+`changed_files` and `largest_items`. Answers about files are
 shown and not saved. The gate that will enforce the tiers is not built yet.
 
 Tests: `python -m unittest discover tests`
@@ -67,6 +72,14 @@ Known limits of "recent files":
 - `--search` skips folders that programs fill, such as `node_modules` and `.git`, and
   says how many it skipped. It trusts the dates in Windows' folder listings, which can be
   out of date for a file with several names on disk (hard links).
+
+Known limits of "what takes the most space":
+
+- "Would free" is REX's own calculation. A test deletes a sandbox folder and checks that
+  REX's next count is lower by exactly that much. It does not measure whether Windows'
+  free space grew by the same amount.
+- Folders that Windows does not let REX read are marked "at least".
+- A whole drive takes a while. A 447,385-file drive took between 34 and 57 seconds.
 
 Known limits of "structure":
 
@@ -153,8 +166,7 @@ Six parts. A request passes through them in this order.
 
 ## Next step
 
-**The rest of Phase 3** — more tasks, tested one at a time: what takes the most space on
-a drive, saving a text file, changing a setting, and updating a program. Nothing will
+**The rest of Phase 3** — more tasks, tested one at a time: saving a text file, changing a setting, and updating a program. Nothing will
 change the computer without a typed yes.
 
 The last part of Phase 2, a summary of what a file does, is the first part that needs a

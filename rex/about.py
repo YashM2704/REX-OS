@@ -39,7 +39,7 @@ def show(question, r):
 
 
 def main():
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     words = [a for a in sys.argv[1:] if a != "--raw"]
     if not words or words[0] not in QUESTIONS:
         sys.exit(__doc__)

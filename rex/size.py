@@ -28,7 +28,7 @@ def save_size(path, program_id, size):
 
 
 def main():
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     words = " ".join(a for a in sys.argv[1:] if a != "--raw")
     if not words:
         sys.exit(__doc__)

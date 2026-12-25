@@ -148,7 +148,7 @@ def scan():
 
 
 def main():
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     start = time.perf_counter()
     programs = desktop_programs()[0]
     loaded, failed, no_file, unreadable = scan()

@@ -183,7 +183,7 @@ def changed_files(db, task_input, report):
 def main():
     from rex import store, worker  # here, because the worker itself imports this file
 
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     words = [a for a in sys.argv[1:] if a != "--all"]
     folder = None
     if "--search" in words:

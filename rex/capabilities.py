@@ -7,7 +7,7 @@ import os
 from dataclasses import dataclass
 from typing import Callable
 
-from rex import files, recent
+from rex import files, recent, space
 from rex.files import NoAnswer, measure_folder
 
 RISKS = ("read", "write", "destructive")
@@ -88,4 +88,10 @@ CAPABILITIES = {c.name: c for c in [
                       "required": ["folder", "first_day", "last_day"],
                       "additionalProperties": False},
         risk="read", tier=1, run=recent.changed_files),
+    Capability(
+        name="largest_items",
+        description="Say which folders, files and programs take the most space. Deletes nothing.",
+        input_schema={"type": "object", "properties": {"folder": {"type": "string"}},
+                      "required": ["folder"], "additionalProperties": False},
+        risk="read", tier=1, run=space.largest_items),
 ]}

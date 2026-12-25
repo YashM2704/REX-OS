@@ -103,7 +103,7 @@ def explorer_tabs():
                 shell.SID_STopLevelBrowser, shell.IID_IShellBrowser)
             showing = win32gui.FindWindowEx(hwnd, 0, "ShellTabWindowClass", None)
             tabs.append(ExplorerTab(hwnd, folder, selected, browser.GetWindow() == showing))
-        except (pythoncom.com_error, AttributeError):
+        except (pythoncom.com_error, win32gui.error, AttributeError):
             continue  # not a folder window, or it closed while we were reading it
     return tabs
 
@@ -124,7 +124,7 @@ def interrupt_state():
 
 
 def main():
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     if "--wait" in sys.argv:
         time.sleep(float(sys.argv[sys.argv.index("--wait") + 1]))
     # Read everything first, so printing does not change what REX sees.

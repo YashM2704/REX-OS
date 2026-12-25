@@ -17,7 +17,20 @@ from win32com.client import Dispatch
 
 from rex import look
 
+# A made-up desktop, so the result does not depend on what is really open.
+MADE_UP_DESKTOP = """
+import win32gui
+from unittest import mock
+from rex import look, refer
+hwnd = win32gui.CreateWindow("Static", "notes.txt - Editor", 0, 0, 0, 10, 10, 0, 0, 0, None)
+win32gui.GetForegroundWindow = lambda: hwnd
+tab = mock.MagicMock(HWND=hwnd)
+tab.Document.Folder.Self.Path = "C:\\\\made up"
+tab.Document.SelectedItems.return_value = [mock.Mock(Path="C:\\\\made up\\\\notes.txt")]
+look.Dispatch = lambda name: mock.Mock(Windows=lambda: [tab])
+"""
 LOOK_AT_EVERYTHING = """
+assert look.window().title == "notes.txt - Editor" and len(look.explorer_tabs()) == 1
 look.window(); look.explorer_tabs(); look.idle_seconds(); look.interrupt_state()
 refer.this_file(look.window(), look.explorer_tabs())
 """
@@ -35,6 +48,13 @@ class Look(unittest.TestCase):
         with mock.patch.object(win32gui, "GetForegroundWindow", return_value=0):
             self.assertIsNone(look.window())
 
+    def test_explorer_window_that_closes_while_we_read_it(self):
+        gone = win32gui.CreateWindow("Static", "", 0, 0, 0, 1, 1, 0, 0, 0, None)
+        win32gui.DestroyWindow(gone)
+        desktop = mock.Mock(Windows=lambda: [mock.MagicMock(HWND=gone)])
+        with mock.patch.object(look, "Dispatch", return_value=desktop):
+            self.assertEqual(look.explorer_tabs(), [])
+
     def test_idle_survives_the_clock_restart(self):
         with mock.patch.object(look.win32api, "GetTickCount", return_value=500), \
              mock.patch.object(look.win32api, "GetLastInputInfo", return_value=2**32 - 1500):
@@ -45,8 +65,7 @@ class Look(unittest.TestCase):
         env = {**os.environ, "PYTHONPATH": str(Path(look.__file__).resolve().parent.parent)}
         for code, works in [(LOOK_AT_EVERYTHING, True), ("open('history.txt', 'w')", False)]:
             with tempfile.TemporaryDirectory() as folder:
-                run = subprocess.run([sys.executable, "-B", guard, "from rex import look, refer",
-                                      code], cwd=folder, env=env, capture_output=True, text=True)
+                run = subprocess.run([sys.executable, "-B", guard, MADE_UP_DESKTOP, code], cwd=folder, env=env, capture_output=True, text=True)
                 self.assertEqual(run.returncode == 0, works, run.stderr)
                 self.assertEqual(os.listdir(folder), [])
 

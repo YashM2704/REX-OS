@@ -129,7 +129,7 @@ class Recent(unittest.TestCase):
         self.opened(self.file("private.txt"), "2026-12-15 10:00")
         self.file("changed.txt", "2026-12-15 10:00")
         ask = (f"r = recent.recent_files(None, {WEEK}, None);"
-               f"c = recent.changed_files(None, {WEEK | {'folder': str(self.work)}}, print);"
+               f"c = recent.changed_files(None, {WEEK | {'folder': str(self.work)}}, lambda **f: None);"
                "assert (r['total'], c['total']) == (1, 1)")
         guard = Path(__file__).with_name("no_writes.py")
         env = {**os.environ, "PYTHONPATH": str(Path(recent.__file__).resolve().parent.parent)}
