@@ -20,7 +20,7 @@ from unittest import mock
 import pythoncom
 from win32com.shell import shell
 
-from rex import recent, store, worker
+from rex import recent, sandbox, store, worker
 from rex.capabilities import CAPABILITIES
 from rex.discover import Program
 from rex.passed import fingerprint, has_passed, record
@@ -51,6 +51,7 @@ def make_sandbox(root):
 CODE = len(b"import os\nclass A:\n    async def f(self): await g()\n")
 
 # capability: (its input, given the app folder; is this result right?)
+# For a change to files: (its input, given a new empty folder; is this folder and result right?)
 PROBES = {
     "program_size": (lambda app: {"program_id": 1},
                      lambda r: (r["bytes"], r["files"]) == (340 + CODE, 3)),
@@ -83,6 +84,8 @@ def test(name):
 
 def _test(name):
     make_input, is_right = PROBES[name]
+    if CAPABILITIES[name].risk != "read":
+        return sandbox.test_change(CAPABILITIES[name], make_input, is_right)
     with tempfile.TemporaryDirectory(prefix="REX test ") as temp:
         root = Path(temp).resolve()
         database = make_sandbox(root)
@@ -97,7 +100,10 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     if "--show" not in sys.argv:
         code = fingerprint()
-        results = {name: test(name) for name in CAPABILITIES}
+        # A setting or an install is not tested here. Its first real change, made with a
+        # yes, is its test, and the worker records that.
+        results = {name: test(name) for name, c in CAPABILITIES.items()
+                   if c.risk == "read" or c.files_only}
         if fingerprint() != code:
             sys.exit("REX's code changed during the test. Nothing was saved. Run it again.")
         with closing(store.connect()) as db:

@@ -1,7 +1,7 @@
 """The capability registry: every job REX can do, with its input and its risk tier.
 
 A model may only pick a name from CAPABILITIES. It never writes a command.
-The tier is declared here. The gate that will enforce it is not built yet.
+The risk is declared here. The worker enforces it: see rex/worker.py.
 """
 import os
 from dataclasses import dataclass
@@ -17,13 +17,29 @@ PATH_INPUT = {"type": "object", "properties": {"path": {"type": "string"}},
 
 
 @dataclass(frozen=True)
+class Change:
+    """One change, worked out but not made yet. The worker shows lines, then calls apply.
+
+    Rule: every apply must read the result back afterwards, and raise an error if it is not
+    exactly what the lines said. The first real change of a setting counts as its test, so
+    without this check a change that did nothing would be recorded as passed.
+    """
+    lines: tuple        # exactly what will change, in words the user can check
+    apply: Callable     # makes the change, checks it and returns the result. Takes no input
+    paths: tuple = ()   # every file it will touch
+
+
+@dataclass(frozen=True)
 class Capability:
     name: str
     description: str
     input_schema: dict
     risk: str
     tier: int       # 1 direct command, 2 buttons and text boxes, 3 screenshots
-    run: Callable  # run(db, input, report) returns a result, or raises NoAnswer
+    run: Callable   # run(db, input, report) raises NoAnswer, or returns:
+                    #   for risk "read", the result; for the others, a Change
+    files_only: bool = False    # a "write" that touches only the files it names, so it
+                                # can be tested in a throwaway folder without a yes
 
     def __post_init__(self):
         if self.risk not in RISKS:

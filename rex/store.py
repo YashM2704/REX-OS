@@ -9,12 +9,10 @@ import sqlite3
 import sys
 import time
 from contextlib import closing
-from pathlib import Path
 
 from rex import discover, typelibs
 from rex.capabilities import CAPABILITIES
-
-DATABASE = Path(__file__).resolve().parent.parent / "knowledge" / "rex.db"
+from rex.passed import DATABASE
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS program (

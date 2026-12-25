@@ -6,6 +6,8 @@ from datetime import datetime
 from importlib.metadata import version
 from pathlib import Path
 
+DATABASE = Path(__file__).resolve().parent.parent / "knowledge" / "rex.db"
+
 
 def windows_version():
     """The full version. The last number (UBR) goes up with every monthly update."""
@@ -31,7 +33,7 @@ def record(db, name, code, reason):
             name, code, reason is None, reason, datetime.now().isoformat(" ", "seconds")))
 
 
-def has_passed(db, name):
-    """True only if this capability passed with exactly the code REX has now."""
+def has_passed(db, name, code=None):
+    """True only if this capability passed with exactly this code (by default, REX's now)."""
     return db.execute("SELECT 1 FROM test_result WHERE capability = ? AND fingerprint = ?"
-                      " AND passed = 1", (name, fingerprint())).fetchone() is not None
+                      " AND passed = 1", (name, code or fingerprint())).fetchone() is not None

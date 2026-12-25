@@ -58,7 +58,13 @@ write is REX's own database:
 Seven jobs are in the capability registry, all with the risk tier `read`:
 `program_size`, `path_size`, `path_language`, `file_structure`, `recent_files`,
 `changed_files` and `largest_items`. Answers about files are
-shown and not saved. The gate that will enforce the tiers is not built yet.
+shown and not saved.
+
+Before any change, REX opens a small window that shows exactly what will change and a random
+4-letter code, new for each question. You type the code and press Enter for that one
+change. Anything else means no, and nothing is remembered. No job that changes anything
+exists yet, but you can try the window with `python -m rex.approve`. Jobs that
+delete things are always refused until Windows Hello is built.
 
 Tests: `python -m unittest discover tests`
 
@@ -66,6 +72,30 @@ Not tested yet in `rex.look`:
 
 - a File Explorer window with several tabs (REX is written to ignore hidden tabs)
 - a Store app as the active window
+
+Known limits of the approval window:
+
+- It accepts only keys that Windows says came from a keyboard, not keys sent by a
+  program. So people who use the on-screen keyboard can't approve yet. Programs that
+  change what your keys do, and some remote-control programs, probably won't work either.
+- It protects against a program, or an AI model, that uses REX. It can't stop a harmful
+  program that runs under your account and changes REX itself, or that makes its own
+  changes without REX. A special driver could also imitate a keyboard.
+- Another program could paint on the window itself. While another window is over it, no key
+  counts, and it can't be moved. But REX can't see paint. Windows Hello would help here.
+- Automated tests show that fake key presses are refused. In them the window refuses every
+  key, real ones too, so a person has to test a real answer with `python -m rex.approve`.
+
+How a change to files is tested without a yes: `rex.probe` runs it on a throwaway folder,
+in a separate process that can't start another program. Windows runs that process at "low
+integrity", so it can't write to your normal files. It could still write where Windows
+marks folders for such programs, for example `AppData\LocalLow`. For Python code, REX's own
+guard blocks that too, but the guard does not see calls made through pywin32 or ctypes.
+The guard is there to catch mistakes in REX's own code, not code written to get around it.
+It blocks Python's network use, but not network use by a Windows component.
+
+A change to a setting, Bluetooth or a program is never tested this way. Its first real
+change, made with your yes and then read back, counts as its test.
 
 Known limits of `rex.probe`:
 
@@ -176,8 +206,8 @@ Six parts. A request passes through them in this order.
 ## Next step
 
 **The rest of Phase 3** — more tasks, tested one at a time: saving a text file,
-changing a setting, and updating a program. Nothing will change the computer without a
-typed yes.
+changing a setting, and updating a program. Nothing will change the computer without
+your approval in the window.
 
 The last part of Phase 2, a summary of what a file does, is the first part that needs a
 language model. None is chosen yet.

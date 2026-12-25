@@ -2,19 +2,26 @@
 
 The task arrives as one line of JSON. Every status goes back as one line of JSON:
     started, then progress (any number), then one of: done, no_answer, failed.
+A change also sends "waiting" while the approval window is open, and "approved" after a
+yes. Only this file calls Change.apply for a real change. Tests go through sandbox.py,
+which can't reach the user's files.
 If the process dies without a last status, the caller sees "crashed". REX does not
 restart a crashed worker, so a crash cannot repeat in a loop.
 """
 import json
+import os
 import sqlite3
 import subprocess
 import sys
+import threading
 from contextlib import closing
 from pathlib import Path
 
+from rex import approve, passed, sandbox
 from rex.capabilities import CAPABILITIES, NoAnswer
 
 FINAL = ("done", "no_answer", "failed", "crashed")
+MAYBE = "The change may be made, or partly made."
 TYPES = {"integer": int, "string": str}
 
 
@@ -31,14 +38,17 @@ def start(capability, task_input, database):
 
 def statuses(process):
     """Yield each status as it arrives. The last one is always one of FINAL."""
-    status = {}
+    status, approved = {}, False
     with process.stdout:
         for line in process.stdout:
             status = json.loads(line)
+            approved |= status["status"] == "approved"
             yield status
     code = process.wait()
     if status.get("status") not in FINAL:
-        yield {"status": "crashed", "reason": f"the worker stopped with exit code {code}"}
+        warning = f". {MAYBE}" if approved else ""
+        yield {"status": "crashed",
+               "reason": f"the worker stopped with exit code {code}{warning}"}
 
 
 def check_input(schema, task_input):
@@ -47,6 +57,82 @@ def check_input(schema, task_input):
     for name, value in task_input.items():
         if type(value) is not TYPES[schema["properties"][name]["type"]]:
             raise ValueError(f"{name} must be of type {schema['properties'][name]['type']}")
+
+
+class PartlyMade(Exception):
+    """Something went wrong after the yes, so the change may be made, or half made."""
+
+
+def _identity(path):
+    """Where a path really leads, and which file is there. None if there is no file yet."""
+    def look(p):
+        try:
+            info = os.stat(p)
+        except FileNotFoundError:
+            return None
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+    folder = look(os.path.dirname(path))
+    return os.path.realpath(path), look(path), folder and folder[:2]
+
+
+def _file_lines(paths):
+    """REX lists the files itself, so a capability can't leave one out of its own text."""
+    for path in paths:
+        if not os.path.isabs(path) or os.path.normpath(path) != path:
+            raise ValueError("this change does not give the full path of every file")
+        real = os.path.realpath(path)
+        leads = "" if os.path.normcase(real) == os.path.normcase(path) else (
+            f" (this path leads to {real})")
+        yield f"File: {path}{leads}"
+
+
+def change(capability, db, task_input, send):
+    """Show one change, wait for the typed code, then make exactly that change."""
+    if capability.risk != "write":
+        raise NoAnswer("I can't do anything destructive yet. That needs Windows Hello, which"
+                       " is not built")
+    code = passed.fingerprint()  # now, because the files may change while the window is open
+    # The record of tests comes from REX's own database, not from the one named by the caller.
+    with closing(sqlite3.connect(passed.DATABASE.as_uri() + "?mode=ro", uri=True)) as records:
+        tested = passed.has_passed(records, capability.name, code)
+    if capability.files_only and not tested:
+        raise NoAnswer("This has not passed its test on this computer, so I won't use it on"
+                       " your files. Run: python -m rex.probe")
+    threads = threading.active_count()
+    failure = None
+    with sandbox.planning():  # the limits stay on until the code has been typed
+        planned = capability.run(db, task_input, lambda **f: send("progress", **f))
+        if threading.active_count() > threads:
+            raise ValueError("this change left something running while it was only planning")
+        if not planned.lines or not all(line.strip() for line in planned.lines):
+            raise ValueError("this change does not say what it will do")
+        if capability.files_only and not planned.paths:
+            raise ValueError("this change does not say which files it will touch")
+        lines = (*planned.lines, *_file_lines(planned.paths))
+        before = [_identity(path) for path in planned.paths]
+        send("waiting", lines=lines)
+        if not approve.ask(lines, tested):
+            raise NoAnswer("You did not approve it, so I changed nothing")
+        if [_identity(path) for path in planned.paths] != before:
+            raise NoAnswer("The file or its folder changed while I was asking, so I changed"
+                           " nothing")
+        send("approved")  # if REX itself has gone away, this fails and nothing is changed
+        with sandbox.making(capability, planned.paths):
+            try:
+                result = json.loads(json.dumps(planned.apply()))
+            except BaseException as error:
+                failure = f"{type(error).__name__}: {error}"
+    if not capability.files_only:  # its real changes, each checked by apply, are its tests
+        try:
+            if failure or passed.fingerprint() == code:
+                with closing(sqlite3.connect(passed.DATABASE)) as records:
+                    passed.record(records, capability.name, code, failure)
+        except Exception as error:
+            send("progress", message=f"I could not save the test result: {error}")
+    if failure:
+        where = f" Look at: {', '.join(planned.paths)}." if planned.paths else ""
+        raise PartlyMade(f"{MAYBE}{where} {failure}")
+    return result
 
 
 def main():
@@ -61,12 +147,23 @@ def main():
         capability = CAPABILITIES[task["capability"]]
         check_input(capability.input_schema, task["input"])
         send("started", capability=capability.name, risk=capability.risk)
-        # mode=ro: SQLite refuses any write, so only the main process changes the database.
+        # A capability gets the database read-only (mode=ro), and may not open another file
+        # through it (ATTACH). The worker itself writes to the database in one case only:
+        # change() saves whether a real change of a setting worked, because that is its test.
         with closing(sqlite3.connect(Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True)) as db:
-            result = capability.run(db, task["input"], lambda **f: send("progress", **f))
+            db.set_authorizer(lambda action, *_: sqlite3.SQLITE_DENY
+                              if action == sqlite3.SQLITE_ATTACH else sqlite3.SQLITE_OK)
+            if capability.risk == "read":
+                with sandbox.reading():
+                    result = capability.run(db, task["input"],
+                                            lambda **f: send("progress", **f))
+            else:
+                result = change(capability, db, task["input"], send)
         send("done", result=result)
     except NoAnswer as answer:
         send("no_answer", reason=str(answer))
+    except PartlyMade as error:
+        send("failed", reason=str(error))
     except Exception as error:
         send("failed", reason=f"{type(error).__name__}: {error}")
 
