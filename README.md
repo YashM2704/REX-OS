@@ -13,9 +13,9 @@ turns out to be a small part of the job.
 
 ## Status
 
-**Early build. Phase 0, Phase 1, most of Phase 2 and tasks 1, 2, 4 and 5 of Phase 3 work.
-Of task 3, the Epic update works and has made one real update. Installing a Python package
-is built, but has not made a real install yet. The rest is specified, not built.** The
+**Early build. Phase 0, Phase 1, most of Phase 2 and the five tasks of Phase 3 work.
+Task 3 has made one real update (Epic Games Launcher) and one real install (the Python
+package orthix). The rest is specified, not built.** The
 Bluetooth and light mode switches were checked on screen, in both directions.
 
 What runs today is below. Most of it only reads from Windows, and the only files it writes
@@ -154,8 +154,8 @@ Known limits of `rex.update`:
 
 Known limits of `rex.package`:
 
-- It has only been tested with a made-up page and a made-up package. No real install was
-  made yet.
+- One real install was made, on one computer (26 December 2026): orthix 0.4.0. The refusals
+  and errors were only tested with a made-up page and made-up packages.
 - It installs one exact version of one package, without the packages it depends on. So the
   package may not work when you use it. REX never imports it to find out.
 - The author's name on PyPI is text that the uploader typed. REX also shows which PyPI
@@ -275,9 +275,10 @@ Six parts. A request passes through them in this order.
 
 ## Next step
 
-**The rest of Phase 3** — more tasks, tested one at a time: installing
-and updating a program. Nothing will change the computer without
-your approval in the window.
+**Phase 3.5: typing to REX.** This is specified, not built. A keyboard shortcut will open a
+small window where you type a request, and fixed rules will turn it into one of the jobs
+above. A typed request will never count as approval: every change will still need the code
+in the approval window.
 
 The last part of Phase 2, a summary of what a file does, is the first part that needs a
 language model. None is chosen yet.
