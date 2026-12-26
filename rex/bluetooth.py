@@ -83,15 +83,20 @@ def bluetooth_set(db, task_input, report):
     return Change(tuple(lines), apply)
 
 
+def show(r):
+    print(f"Bluetooth was {r['old']}. Read back: it is {r['new']} now." if "old" in r
+          else f"Bluetooth: {r['state']}")
+
+
 def main():
     from rex import worker  # here, because the worker itself imports this file
 
     if sys.argv[1:] == []:
-        print(f"Bluetooth: {worker.run('bluetooth_state', {})['state']}")
+        show(worker.run("bluetooth_state", {}))
     elif sys.argv[1:] in (["on"], ["off"]):
         r = worker.run("bluetooth_set", {"state": sys.argv[1]})
-        print(f"Bluetooth was {r['old']}. Read back: it is {r['new']} now.\n"
-              "Keep it, or put it back? To put it back, with a new code:\n"
+        show(r)
+        print("Keep it, or put it back? To put it back, with a new code:\n"
               f"  python -m rex.bluetooth {r['old'].lower()}")
     else:
         sys.exit(__doc__)

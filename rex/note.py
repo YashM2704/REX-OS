@@ -103,13 +103,16 @@ def open_in_notepad(notepad, path):
     return "I started Notepad, but I did not see a window with this file. The file is saved."
 
 
+def show(r):
+    print(f"Saved: {r['path']}\nRead back: {r['bytes']} bytes, all correct.\n{r['notepad']}")
+
+
 def main():
     from rex import worker  # here, because the worker itself imports this file
 
     if len(sys.argv) != 3:
         sys.exit(__doc__)
-    r = worker.run("desktop_note", {"name": sys.argv[1], "text": sys.argv[2]})
-    print(f"Saved: {r['path']}\nRead back: {r['bytes']} bytes, all correct.\n{r['notepad']}")
+    show(worker.run("desktop_note", {"name": sys.argv[1], "text": sys.argv[2]}))
 
 
 if __name__ == "__main__":

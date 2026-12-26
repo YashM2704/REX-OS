@@ -21,6 +21,7 @@ from win32com.client import Dispatch
 
 from rex import look
 
+FOLDER_SELECTED = "A folder is selected, not a file. Do you mean this folder?"
 OBJID_NATIVEOM = 0xFFFFFFF0  # "give me the program's own object for this window"
 
 # program: (class of the inner window that holds the document, how to reach the document)
@@ -124,7 +125,7 @@ def this_file(now, tabs, ask_office=office_document):
     if win32gui.IsIconic(chosen[0].hwnd):
         return Ask("The selection is in a minimised window. Do you mean this one?", options)
     if os.path.isdir(path):
-        return Ask("A folder is selected, not a file. Do you mean this folder?", options)
+        return Ask(FOLDER_SELECTED, options)
     if not (os.path.isabs(path) and os.path.isfile(path)):
         return Ask("The selected item is not a normal file on this computer. Which file?")
     return Answer(path, "the File Explorer selection")

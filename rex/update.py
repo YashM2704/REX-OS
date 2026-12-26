@@ -175,23 +175,27 @@ def program_update(db, task_input, report):
         lambda: winget.look_up(program.package), then=plan_update)
 
 
+def show(r):
+    if "old" not in r:
+        print(f"{r['name']}: installer package {r['package']}, launcher itself {r['launcher']}")
+        return
+    print(f"Read back, {r['name']}:\n"
+          f"  installer package: {r['old']['package']} before, {r['new']['package']} now\n"
+          f"  launcher itself:   {r['old']['launcher']} before, {r['new']['launcher']} now\n"
+          "winget installs the new installer package, and it may also replace the launcher"
+          " itself.\nThe launcher may update itself again when it starts.")
+    if r["restart"]:
+        print("Windows has to restart to finish. I did not restart it.")
+
+
 def main():
     from rex import worker  # here, because the worker itself imports this file
 
     if len(sys.argv) == 1:
         for program in PROGRAMS:
-            r = worker.run("program_version", {"program": program})
-            print(f"{r['name']}: installer package {r['package']},"
-                  f" launcher itself {r['launcher']}")
+            show(worker.run("program_version", {"program": program}))
     elif len(sys.argv) == 2 and sys.argv[1] in PROGRAMS:
-        r = worker.run("program_update", {"program": sys.argv[1]})
-        print(f"Read back, {r['name']}:\n"
-              f"  installer package: {r['old']['package']} before, {r['new']['package']} now\n"
-              f"  launcher itself:   {r['old']['launcher']} before, {r['new']['launcher']} now\n"
-              "winget installs the new installer package, and it may also replace the launcher"
-              " itself.\nThe launcher may update itself again when it starts.")
-        if r["restart"]:
-            print("Windows has to restart to finish. I did not restart it.")
+        show(worker.run("program_update", {"program": sys.argv[1]}))
     else:
         sys.exit(__doc__)
 

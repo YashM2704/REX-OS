@@ -385,19 +385,24 @@ def package_install(db, task_input, report):
         read_page, then=plan_install)
 
 
+def show(r):
+    if "commands" not in r:
+        print(f"{r['name']} {r['version']} is installed in {r['folder']}")
+        return
+    print(f"Read back from its metadata: {r['name']} {r['version']}\n"
+          f"  folder: {r['folder']}\n"
+          "I compared every file with the wheel. I did not import it, and I did not start\n"
+          "that environment's Python after the install. To undo it, delete that folder.")
+
+
 def main():
     from rex import worker  # here, because the worker itself imports this file
 
     if len(sys.argv) == 1:
         for package in PACKAGES:
-            r = worker.run("package_version", {"package": package})
-            print(f"{r['name']} {r['version']} is installed in {r['folder']}")
+            show(worker.run("package_version", {"package": package}))
     elif len(sys.argv) == 2 and sys.argv[1] in PACKAGES:
-        r = worker.run("package_install", {"package": sys.argv[1]})
-        print(f"Read back from its metadata: {r['name']} {r['version']}\n"
-              f"  folder: {r['folder']}\n"
-              "I compared every file with the wheel. I did not import it, and I did not start\n"
-              "that environment's Python after the install. To undo it, delete that folder.")
+        show(worker.run("package_install", {"package": sys.argv[1]}))
     else:
         sys.exit(__doc__)
 

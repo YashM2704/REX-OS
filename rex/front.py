@@ -1,0 +1,365 @@
+"""The box where you type a request to REX. A keyboard shortcut opens it.
+
+It runs only while you keep it running, and nothing here makes it start with Windows. Windows
+tells REX about the shortcut only. REX does not see your other keys.
+
+Your words are dropped when the box closes and never written anywhere, except text that you
+ask REX to save in a file. A typed request is never a yes: every change still opens the
+approval window, in a separate process that takes nothing from this box except the job.
+
+Run:  python -m rex.front       then press Ctrl+Alt+R in any program
+"""
+import contextlib
+import ctypes
+import io
+import queue
+import sys
+import threading
+import tkinter as tk
+from contextlib import closing
+from ctypes import wintypes
+from datetime import date
+
+import win32con
+import win32gui
+
+from rex import (about, bluetooth, files, look, note, package, recent, refer, router, size, space,
+                 store, theme, update, worker)
+from rex.capabilities import CAPABILITIES
+
+SHORTCUT = "Ctrl+Alt+R", win32con.MOD_CONTROL | win32con.MOD_ALT, ord("R")
+NO_REPEAT = 0x4000              # holding the keys down counts once
+TAKEN = 1409                    # Windows' error code: another program has this shortcut
+MOST_BUTTONS = 8
+# The taskbar, Alt+Tab and the Start menu. They come to the front on the way back to the box.
+SHELL = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "XamlExplorerHostIslandWindow",
+         "MultitaskingViewFrame", "TaskSwitcherWnd", "ForegroundStaging",
+         "Windows.UI.Core.CoreWindow"}
+WAIT_FOR_CHANGE = ("A change is still waiting or running, so I stay open to tell you how it ends."
+                   " To say no, use the approval window.")
+
+SHOW = {"path_size": lambda r: about.show("size", r),
+        "path_language": lambda r: about.show("language", r),
+        "file_structure": lambda r: about.show("structure", r),
+        "program_size": lambda r: size.show(r["name"], r),
+        "recent_files": recent.show, "changed_files": recent.show, "largest_items": space.show,
+        "desktop_note": note.show, "bluetooth_state": bluetooth.show,
+        "bluetooth_set": bluetooth.show, "theme_state": theme.show, "theme_set": theme.show,
+        "program_version": update.show, "program_update": update.show,
+        "package_version": package.show, "package_install": package.show}
+
+_user32 = ctypes.WinDLL("user32", use_last_error=True)
+_user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+_user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT,
+                                wintypes.UINT]
+_user32.PeekMessageW.argtypes = [*_user32.GetMessageW.argtypes, wintypes.UINT]
+_user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM,
+                                       wintypes.LPARAM]
+
+
+def result_text(name, result):
+    """The same words that the terminal command prints."""
+    with contextlib.redirect_stdout(io.StringIO()) as text:
+        SHOW[name](result)
+    if name == "bluetooth_set":
+        print_back = f"turn bluetooth {result['old'].lower()}"
+    elif name == "theme_set" and result["old"]["apps"] == result["old"]["windows"]:
+        print_back = f"switch to {result['old']['apps']} mode"
+    elif name == "theme_set":
+        old = result["old"]
+        return (f"{text.getvalue()}Keep it, or put it back? Apps and Windows were different, so"
+                f" use the terminal:\n  python -m rex.theme {old['apps']} {old['windows']}")
+    else:
+        return text.getvalue().rstrip()
+    return (f"{text.getvalue()}Keep it, or put it back? To put it back, with a new code, type:\n"
+            f"  {print_back}")
+
+
+class Look:
+    """The look-ups for one request. hwnd: the last window you were in, other than the box."""
+    def __init__(self, hwnd):
+        self.hwnd, self.found = hwnd, None
+
+    def today(self):
+        return date.today()
+
+    def folder(self, name):
+        return files.known_folder(name)
+
+    def programs(self, name):
+        with closing(store.connect()) as db:
+            if not db.execute("SELECT 1 FROM program").fetchone():
+                raise router.Unsure("I have not scanned this computer yet, so I don't know its"
+                                    " programs. Run: python -m rex.store")
+            return size.find(db, name)
+
+    def this(self, folder):
+        """What "this file" or "this folder" means. Read only when a request says it."""
+        if self.found is None:
+            now = look.window(self.hwnd) if self.hwnd else None
+            self.found = refer.this_file(now, look.explorer_tabs())
+        if isinstance(self.found, refer.Ask):
+            if folder and self.found.question == refer.FOLDER_SELECTED:
+                return self.found.options[0]        # you said "folder", so that is answered
+            raise router.Unsure(self.found.question, self.found.options)
+        if folder:
+            raise router.Unsure("A file is selected, not a folder. Do you mean this file?",
+                                (self.found.path,))
+        return self.found.path
+
+
+class Shortcut(threading.Thread):
+    """Asks Windows for one shortcut and waits for it. on_press gets the window in front."""
+    def __init__(self, on_press, shortcut=SHORTCUT):
+        super().__init__(daemon=True)
+        self.on_press, self.shortcut = on_press, shortcut
+        self.error, self.ready = None, threading.Event()
+
+    def begin(self):
+        """Raise OSError if Windows does not give the shortcut."""
+        self.start()
+        self.ready.wait()
+        if self.error:
+            name = self.shortcut[0]
+            raise OSError(f"Another program has the shortcut {name}. It may be REX itself, if you"
+                          " started it twice" if self.error == TAKEN else
+                          f"Windows did not give REX the shortcut {name} (error {self.error})")
+
+    def run(self):
+        name, keys, key = self.shortcut
+        message = wintypes.MSG()
+        _user32.PeekMessageW(ctypes.byref(message), None, 0, 0, 0)  # makes the message queue
+        if not _user32.RegisterHotKey(None, 1, keys | NO_REPEAT, key):
+            self.error = ctypes.get_last_error()
+            self.ready.set()
+            return
+        self.ready.set()
+        try:
+            while _user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+                if message.message == win32con.WM_HOTKEY:
+                    self.on_press(win32gui.GetForegroundWindow())
+        finally:
+            _user32.UnregisterHotKey(None, 1)
+
+    def stop(self):
+        if self.is_alive():
+            _user32.PostThreadMessageW(self.native_id, win32con.WM_QUIT, 0, 0)
+            self.join(5)
+
+
+class Box:
+    def __init__(self, root, start=worker.start, make_look=Look):
+        self.root, self.start, self.make_look = root, start, make_look
+        self.events = queue.Queue()     # from the shortcut and from the worker's thread
+        self.process = self.job = None
+        self.last_window = 0            # its number, not its title. Dropped when the box closes
+        self.number = 0                 # of the job that runs now. Older ones are ignored
+        self.on_stop, self.timer = lambda: None, None
+        root.title("REX")
+        root.report_callback_exception = self.error
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        root.bind("<Escape>", lambda _: self.close())
+        tk.Label(root, text="What should I do? Press Enter to send, Esc to close.",
+                 font=("Segoe UI", 10), anchor="w").pack(fill="x", padx=12, pady=(10, 2))
+        self.entry = tk.Text(root, height=3, width=80, wrap="word", font=("Segoe UI", 12),
+                             undo=False)
+        self.entry.pack(fill="x", padx=12)
+        self.entry.bind("<Return>", self.submit)    # Shift+Enter starts a new line
+        self.entry.bind("<Shift-Return>", lambda _: None)
+        self.buttons = tk.Frame(root)
+        self.buttons.pack(fill="x", padx=12, pady=4)
+        frame = tk.Frame(root)
+        frame.pack(fill="both", expand=True, padx=12)
+        bar = tk.Scrollbar(frame)
+        bar.pack(side="right", fill="y")
+        self.output = tk.Text(frame, height=16, width=80, wrap="word", font=("Consolas", 10),
+                              state="disabled", yscrollcommand=bar.set)
+        self.output.pack(fill="both", expand=True)
+        bar.config(command=self.output.yview)
+        tk.Button(root, text="Stop REX", command=self.stop).pack(anchor="e", padx=12, pady=8)
+        root.withdraw()
+
+    # --- what is on the screen
+
+    def say(self, text):
+        self.output.config(state="normal")
+        self.output.delete("1.0", "end")
+        self.output.insert("1.0", text)
+        self.output.config(state="disabled")
+
+    def offer(self, jobs):
+        for button in self.buttons.winfo_children():
+            button.destroy()
+        self.buttons.config(height=1)       # an empty frame does not shrink by itself
+        for job in jobs:
+            says = job.says if len(job.says) <= 300 else job.says[:300] + "..."
+            tk.Button(self.buttons, text=says, anchor="w", justify="left", wraplength=640,
+                      command=lambda job=job: self.run(job)).pack(fill="x", pady=1)
+
+    def lines(self, text):
+        return f"I understood: {self.job.says}\n{text}"
+
+    # --- opening and closing
+
+    def open(self, hwnd):
+        self.remember(hwnd)
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+        self.entry.focus_set()
+
+    def remember(self, hwnd):
+        """The last window you were in. Only its number is kept, and only until the box closes."""
+        try:
+            if hwnd and hwnd != self._own_window() and win32gui.GetClassName(hwnd) not in SHELL:
+                self.last_window = hwnd
+        except win32gui.error:
+            pass    # it closed just now
+
+    def _own_window(self):
+        return win32gui.GetAncestor(self.root.winfo_id(), win32con.GA_ROOT)
+
+    def changing(self):
+        return self.job is not None and CAPABILITIES[self.job.name].risk != "read"
+
+    def close(self):
+        """Drop your words and the answer. A job that only reads is stopped."""
+        if self.changing():
+            self.say(self.lines(WAIT_FOR_CHANGE))
+            return False
+        if self.process and self.process.poll() is None:
+            self.process.kill()     # REX started it, and it only reads
+        self.number += 1
+        self.process = self.job = None
+        self.last_window = 0
+        self.unlock()
+        self.entry.delete("1.0", "end")
+        self.say("")
+        self.offer(())
+        self.root.withdraw()
+        return True
+
+    def stop(self):
+        if self.close():
+            self.on_stop()
+            if self.timer:
+                self.root.after_cancel(self.timer)
+            self.root.update_idletasks()    # or Tk complains about work that it still had
+            self.root.destroy()
+
+    def error(self, kind, value, trace):
+        """Say what kind of error it was. Its text could hold your words, so it is not shown."""
+        if issubclass(kind, KeyboardInterrupt):
+            self.stop()
+            return
+        self.say(f"Something went wrong inside REX: {kind.__name__}")
+        if not self.changing():
+            self.process = self.job = None
+            self.unlock()
+
+    # --- one request
+
+    def unlock(self):
+        self.entry.config(state="normal")
+
+    def submit(self, event=None):
+        if not self.job:
+            self.offer(())
+            # A new Look for each request, so "this file" is what is selected now.
+            answer = router.route(self.entry.get("1.0", "end-1c"), self.make_look(self.last_window))
+            if isinstance(answer, router.Job):
+                self.run(answer)
+            elif isinstance(answer, router.Guess):
+                more = len(answer.jobs) - MOST_BUTTONS
+                self.say(answer.question
+                         + (f"\n\nThere are {more:,} more. For one of those, type its full path."
+                            if more > 0 else "")
+                         + ("\n\nPress a button above, or change your words."
+                            if answer.jobs else ""))
+                self.offer(answer.jobs[:MOST_BUTTONS])
+            else:
+                self.say(answer.reason)
+        return "break"          # so Enter does not also start a new line
+
+    def run(self, job):
+        """Start the worker. For a change, the worker asks you in the approval window."""
+        if self.job:
+            return
+        self.offer(())
+        self.number += 1
+        store.connect().close()         # makes sure the database exists. Nothing goes in
+        self.process = self.start(job.name, job.input, store.DATABASE)
+        self.job = job
+        self.entry.config(state="disabled")     # keys typed from now on go nowhere
+        self.say(self.lines("Working..."))
+        _user32.AllowSetForegroundWindow(self.process.pid)  # so the approval window can come up
+        threading.Thread(target=self._read, args=(self.process, self.number), daemon=True).start()
+
+    def _read(self, process, number):
+        try:
+            for status in worker.statuses(process):
+                self.events.put((number, status))
+        except Exception as error:      # its text could hold your words
+            self.events.put((number, {"status": "failed", "reason": type(error).__name__}))
+
+    def poll(self):
+        """Handle what the shortcut and the worker sent. Runs again every 50 milliseconds."""
+        try:
+            while not self.events.empty():
+                number, event = self.events.get()
+                if number is None:
+                    self.open(event)
+                elif number == self.number:
+                    self.status(event)
+            if self.root.winfo_viewable() and not self.job:
+                self.remember(win32gui.GetForegroundWindow())   # you may come back from it
+        finally:
+            self.timer = self.root.after(50, self.poll)
+
+    def status(self, status):
+        kind = status["status"]
+        if kind == "waiting":
+            self.say(self.lines("I am asking you in the approval window. Only the code that you"
+                                " type there is a yes."))
+        elif kind == "progress" and "message" in status:
+            self.output.config(state="normal")
+            self.output.insert("end", "\n" + status["message"])
+            self.output.see("end")
+            self.output.config(state="disabled")
+        elif kind == "progress" and "files" in status:
+            self.say(self.lines(f"{status['files']:,} files read so far"))
+        elif kind in worker.FINAL:
+            job, self.job, self.process = self.job, None, None
+            self.unlock()       # first, so an error below can't leave the box locked
+            if kind == "done":
+                text = result_text(job.name, status["result"])
+            elif kind == "no_answer":
+                text = status["reason"]
+            else:
+                text = f"The job {kind}. {status['reason']}"
+            self.say(f"I understood: {job.says}\n\n{text}")
+
+
+def main():
+    with contextlib.suppress(OSError, AttributeError):
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)      # sharp text on a scaled screen
+    threading.excepthook = lambda args: print(f"Error in REX: {args.exc_type.__name__}")
+    root = tk.Tk()
+    box = Box(root)
+    shortcut = Shortcut(lambda hwnd: box.events.put((None, hwnd)))
+    try:
+        shortcut.begin()
+    except OSError as error:
+        root.destroy()
+        sys.exit(str(error))
+    box.on_stop = shortcut.stop
+    print(f"REX is running. Press {SHORTCUT[0]} to open the box. To stop: the button in the box.")
+    box.poll()
+    try:
+        root.mainloop()
+    finally:
+        shortcut.stop()
+
+
+if __name__ == "__main__":
+    main()

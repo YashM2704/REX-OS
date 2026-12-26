@@ -180,6 +180,20 @@ def changed_files(db, task_input, report):
     return _answer(found, skipped=dict(skipped), notes=[], searched=task_input["folder"])
 
 
+def show(r, everything=False):
+    if "searched" in r:
+        print(f"Searched: {r['searched']}")
+    shown = r["files"] if everything else r["files"][:30]
+    for f in shown:
+        when = ", ".join(f"{what} {f[what]}" for what in ("opened", "changed") if what in f)
+        print(f"  {when}\n      {f['path']}")
+    print(f"Files found: {r['total']:,}. Shown: {len(shown):,}. Tier 1, nothing saved.")
+    for what, count in r["skipped"].items():
+        print(f"  Left out, {what}: {count:,}")
+    for note in r["notes"]:
+        print(f"  {note}")
+
+
 def main():
     from rex import store, worker  # here, because the worker itself imports this file
 
@@ -208,18 +222,7 @@ def main():
             print(f"  {status['files']:,} files read so far")
     if status["status"] != "done":
         sys.exit(status["reason"])
-    r = status["result"]
-    if folder:
-        print(f"Searched: {r['searched']}")
-    shown = r["files"] if "--all" in sys.argv else r["files"][:30]
-    for f in shown:
-        when = ", ".join(f"{what} {f[what]}" for what in ("opened", "changed") if what in f)
-        print(f"  {when}\n      {f['path']}")
-    print(f"Files found: {r['total']:,}. Shown: {len(shown):,}. Tier 1, nothing saved.")
-    for what, count in r["skipped"].items():
-        print(f"  Left out, {what}: {count:,}")
-    for note in r["notes"]:
-        print(f"  {note}")
+    show(status["result"], everything="--all" in sys.argv)
     if not folder:
         other = "last-7-days" if name == "last-week" else "last-week"
         a, b = period(other, date.today())

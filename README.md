@@ -15,13 +15,14 @@ turns out to be a small part of the job.
 
 **Early build. Phase 0, Phase 1, most of Phase 2 and the five tasks of Phase 3 work.
 Task 3 has made one real update (Epic Games Launcher) and one real install (the Python
-package orthix). The rest is specified, not built.** The
+package orthix). Part 1 of Phase 3.5, the box where you type a request, is built and
+tested, but has not made a real change yet. The rest is specified, not built.** The
 Bluetooth and light mode switches were checked on screen, in both directions.
 
 What runs today is below. Most of it only reads from Windows, and the only files it writes
 are REX's own database and throwaway test files. Five commands can change something, each
 time after you approve it: `rex.note`, `rex.bluetooth`, `rex.theme`, `rex.update` and
-`rex.package`.
+`rex.package`. The box, `rex.front`, can start the same five changes, with the same approval.
 
 - `python -m rex.discover` lists the installed programs and Store apps.
 - `python -m rex.typelibs` lists the commands those programs say they accept, and
@@ -70,6 +71,10 @@ time after you approve it: `rex.note`, `rex.bluetooth`, `rex.theme`, `rex.update
   a folder of its own. With `orthix` it installs version 0.4.0 from PyPI, the public
   collection of Python packages. It asks twice, each with its own code: before it reads the
   PyPI page, and before it downloads the package, looks inside and installs it.
+- `python -m rex.front` waits for Ctrl+Alt+R, which opens a small box. Type a request, such as
+  "is Bluetooth on" or "how big is 7-zip", and fixed rules turn it into one of REX's jobs. No
+  model is used. If REX isn't sure, it shows its best guess and asks. If no job fits, it says
+  so. It runs only while you keep it running, and does not start with Windows.
 - `python -m rex.probe` tests every capability on this computer in a throwaway folder and
   saves which ones passed. A pass counts only for the same REX code and the same
   versions of Python, pywin32 and Windows. After a change in any of these, the
@@ -167,6 +172,17 @@ Known limits of `rex.package`:
   Python after the install.
 - To undo an install, delete the folder yourself. REX never replaces it.
 
+Known limits of `rex.front`, the box:
+
+- The rules know the sentences that REX's author thought of. A sentence said in another way
+  becomes a question or "no job fits".
+- A request with "don't", "dont", "do not", "not" or "never" in it starts nothing, even if the
+  word is only in the text of a note. A mistyped one, such as "dotn", makes REX ask.
+- It does one job at a time.
+- Your words are dropped when the box closes and never written anywhere, except text that you
+  ask REX to save in a file. Python can't promise that the computer's memory is wiped.
+- A typed request is never a yes. Every change still needs the code in the approval window.
+
 Known limits of `rex.probe`:
 
 - It tests REX's logic on made-up files. Windows Search and your real Recent list are not
@@ -202,7 +218,7 @@ Known limits of "this file":
 - When a document is in a folder synced by OneDrive, Office reports a web address
   instead of a path, so REX asks. This was tested with a made-up address only.
 - A file selected on the desktop is not read, so REX asks.
-- When REX asks, it lists the choices, but you cannot pick one yet.
+- When REX asks, it lists the choices. You can pick one only in the box.
 
 Known limits of "may REX interrupt now":
 
@@ -275,10 +291,9 @@ Six parts. A request passes through them in this order.
 
 ## Next step
 
-**Phase 3.5: typing to REX.** This is specified, not built. A keyboard shortcut will open a
-small window where you type a request, and fixed rules will turn it into one of the jobs
-above. A typed request will never count as approval: every change will still need the code
-in the approval window.
+**Phase 3.5, part 2: a small model that runs on your computer.** This is specified, not built.
+It will be used only for sentences that the fixed rules don't understand. Two or three models
+will be tested on the same sentences first.
 
 The last part of Phase 2, a summary of what a file does, is the first part that needs a
 language model. None is chosen yet.

@@ -82,17 +82,23 @@ def theme_set(db, task_input, report):
         f" {want[which]} ({WORDS[want[which]]}) after" for which, name in NAMES.items())), apply)
 
 
+def show(r):
+    if "old" not in r:
+        print(f"Apps: {r['apps']}. Windows: {r['windows']}.")
+        return
+    print(f"Read back: apps {r['new']['apps']}, Windows {r['new']['windows']}.")
+    print("Some open programs may keep the old colours until you start them again.")
+
+
 def main():
     from rex import worker  # here, because the worker itself imports this file
 
     words = sys.argv[1:]
     if not words:
-        r = worker.run("theme_state", {})
-        print(f"Apps: {r['apps']}. Windows: {r['windows']}.")
+        show(worker.run("theme_state", {}))
     elif len(words) <= 2 and set(words) <= set(WORDS):
         r = worker.run("theme_set", {"apps": words[0], "windows": words[-1]})
-        print(f"Read back: apps {r['new']['apps']}, Windows {r['new']['windows']}.")
-        print("Some open programs may keep the old colours until you start them again.")
+        show(r)
         print("Keep it, or put it back? To put it back, with a new code:\n"
               f"  python -m rex.theme {r['old']['apps']} {r['old']['windows']}")
     else:

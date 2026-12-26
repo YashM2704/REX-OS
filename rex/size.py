@@ -27,6 +27,14 @@ def save_size(path, program_id, size):
         sys.exit(f"SAVE FAILED: wrote {size}, read back {saved}")
 
 
+def show(name, r):
+    least = "at least " if r["unreadable"] else ""
+    print(f"{name}: {least}{r['bytes']:,} bytes ({r['bytes'] / 2**20:,.1f} MB)"
+          f" in {r['files']:,} files\n  Folder: {r['folder']}")
+    if r["shared_with"]:
+        print(f"  This folder also holds {', '.join(r['shared_with'])}, so their size is in it")
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     words = " ".join(a for a in sys.argv[1:] if a != "--raw")
@@ -52,13 +60,11 @@ def main():
         sys.exit(f"{name}: the job {status['status']}. {status['reason']}")
     else:
         r = status["result"]
-        least = "at least " if r["unreadable"] else ""
-        print(f"{name}: {least}{r['bytes']:,} bytes ({r['bytes'] / 2**20:,.1f} MB)"
-              f" in {r['files']:,} files\n  Folder: {r['folder']}")
+        show(name, r)
         if r["unreadable"]:
             print(f"  Not saved: Windows did not let me read {r['unreadable']} items")
         elif r["shared_with"]:
-            print(f"  Not saved: this folder also holds {', '.join(r['shared_with'])}")
+            print("  Not saved, because the folder holds more than this program")
         else:
             save_size(store.DATABASE, program_id, r["bytes"])
             print("  Saved and checked")
