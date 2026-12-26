@@ -247,15 +247,17 @@ def _outside(folder):
 
 
 def _check_installed(folder, wheel, before, commands):
-    """Every file from the wheel is there, byte for byte, and pip added only its own.
+    """Every file from the wheel is there, byte for byte, with its commands and no others.
 
-    before: _outside() from before pip ran. pip may add the commands there, nothing else.
+    before: _outside() from before pip ran. pip must add the commands there, nothing else.
     """
     after = _outside(folder)
     added = {os.path.join("Scripts", f"{command}.exe") for command in commands}
     for path in before.keys() | after.keys():
         if before.get(path) != after.get(path) and (path in before or path not in added):
             raise OSError(f"a file changed that should not: {path}")
+    for path in sorted(added - after.keys()):
+        raise OSError(f"pip did not make a command that I announced: {path}")
     site = _site_packages(folder)
     with zipfile.ZipFile(io.BytesIO(wheel)) as archive:
         expected = {e.filename for e in archive.infolist() if not e.is_dir()}

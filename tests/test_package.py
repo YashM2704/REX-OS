@@ -262,6 +262,7 @@ class Package(unittest.TestCase):
                            (Pip(self, changes={"orthix/sub/a.py": "x = 2"}), "not the same"),
                            (Pip(self, changes={"orthix/sub/a.py": None}), "No such file"),
                            (Pip(self, changes={"evil.pth": "import x"}), "not in the wheel"),
+                           (Pip(self, changes={"../../Scripts/orthix.exe": None}), "did not make"),
                            (Pip(self, changes={"../../Scripts/python.exe": "x"}), "should not"),
                            (Pip(self, changes={"../../Scripts/more.exe": "x"}), "should not"),
                            (Pip(self, changes={"../../pyvenv.cfg": "x"}), "should not"),
