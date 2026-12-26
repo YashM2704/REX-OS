@@ -8,6 +8,7 @@ import ctypes
 import os
 import re
 import subprocess
+import tempfile
 import time
 from ctypes import wintypes
 
@@ -15,6 +16,7 @@ from rex import files
 from rex.files import NoAnswer
 
 LOOK_UP_SECONDS = 120
+CHECK_SECONDS = 30          # how often REX looks if an installer has ended
 UPDATE_SECONDS = 30 * 60    # after this REX stops waiting. It never stops an installer halfway
 FAMILY = "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe"
 
@@ -82,17 +84,17 @@ def update_command(package, version=None):
             *(["--version", version] if version else []), "--disable-interactivity"]
 
 
-def _start(command):
+def _start(command, name="winget", output=subprocess.PIPE, variables={}):
     try:
         return subprocess.Popen(
-            command, executable=command[0], env=environment(),
+            command, executable=command[0], env={**environment(), **variables},
             cwd=files.known_folder("System"), stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            stdout=output, stderr=subprocess.STDOUT,
             creationflags=subprocess.CREATE_NO_WINDOW)
     except OSError as error:
         if error.winerror is None:      # not from Windows: REX's own guard said no
             raise
-        raise NoAnswer(f"winget could not be started, so nothing was installed: {error}")
+        raise NoAnswer(f"{name} could not be started, so nothing was installed: {error}")
 
 
 def _clean(output):
@@ -149,23 +151,35 @@ def read_answer(text, package, version):
 
 def update(package, version, still_working):
     """Download and install exactly this version. Return (exit code, winget's words)."""
-    return wait(_start(update_command(package, version)), "winget", UPDATE_SECONDS,
-                still_working)
+    return install(update_command(package, version), "winget", UPDATE_SECONDS, still_working)
 
 
 class StillRunning(OSError):
     """REX stopped waiting, but the installer goes on."""
 
 
-def wait(process, name, seconds, still_working):
-    """Wait for an installer and never stop it halfway. Return (exit code, its words)."""
-    end = time.monotonic() + seconds
-    while True:
-        try:
-            output, _ = process.communicate(timeout=30)
-            return process.returncode & 0xFFFFFFFF, _clean(output)
-        except subprocess.TimeoutExpired:
-            if time.monotonic() > end:
-                raise StillRunning(f"{name} is still running after {seconds // 60} minutes. I"
-                                   f" stopped waiting, but I did not stop {name}")
-            still_working()
+def install(command, name, seconds, still_working, variables={}):
+    """Run an installer and never stop it halfway. Return (exit code, its words).
+
+    It writes its words to a file, not to a pipe. A pipe closes when REX ends, and an
+    installer that is still writing would break off. Windows deletes the file when both REX
+    and the installer have closed it.
+    """
+    try:
+        output = tempfile.TemporaryFile(dir=environment()["TEMP"])
+    except OSError as error:
+        raise NoAnswer(f"{name} could not be started, so nothing was installed: {error}")
+    with output:
+        process = _start(command, name, output, variables)
+        end = time.monotonic() + seconds
+        while True:
+            try:
+                process.wait(timeout=CHECK_SECONDS)
+                break
+            except subprocess.TimeoutExpired:
+                if time.monotonic() > end:
+                    raise StillRunning(f"{name} is still running after {seconds // 60} minutes."
+                                       f" I stopped waiting, but I did not stop {name}")
+                still_working()
+        output.seek(0)
+        return process.returncode & 0xFFFFFFFF, _clean(output.read())

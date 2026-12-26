@@ -49,6 +49,9 @@ class Process:
             raise subprocess.TimeoutExpired("winget", timeout)
         return self.output.encode(), None
 
+    def wait(self, timeout=None):       # for an installer, which writes to a file
+        self.file.write(self.communicate(timeout)[0])
+
     def kill(self):
         self.killed = True
 
@@ -64,9 +67,11 @@ class Update(unittest.TestCase):
         self.show = lambda: Process(SHOW)
         self.upgrade = self.installs
 
-        def start(command):
+        def start(command, name="winget", output=None, variables={}):
             self.commands.append(command)
-            return self.show() if command[1] == "show" else self.upgrade()
+            process = self.show() if command[1] == "show" else self.upgrade()
+            process.file = output
+            return process
         for patch in (mock.patch.object(passed, "DATABASE", self.database),
                       mock.patch.object(winget, "_start", start),
                       mock.patch.object(winget, "path", lambda: r"C:\W\winget.exe"),

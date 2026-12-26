@@ -211,12 +211,10 @@ def pip_command(folder):
             "-r", os.path.join(folder, "requirements.txt")]
 
 
-def _start_pip(folder):
+def _run_pip(folder, still_working):
     # --isolated still reads a pip.ini for the whole computer. This variable stops that too.
-    return subprocess.Popen(
-        pip_command(folder), env={**winget.environment(), "PIP_CONFIG_FILE": os.devnull},
-        cwd=files.known_folder("System"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
+    return winget.install(pip_command(folder), "pip", SECONDS, still_working,
+                          {"PIP_CONFIG_FILE": os.devnull})
 
 
 def _version(name, version):
@@ -351,8 +349,7 @@ def package_install(db, task_input, report):
                 list_.write(f"{name}=={version} --hash=sha256:{file['sha256']}\n")
             before = _outside(folder)
             tell("pip is installing...")
-            code, text = winget.wait(_start_pip(folder), "pip", SECONDS,
-                                     lambda: tell("Still working..."))
+            code, text = _run_pip(folder, lambda: tell("Still working..."))
             if code:
                 raise OSError(f"pip ended with code {code}. pip said:\n\n{text}")
             _check_installed(folder, wheel, before, commands)

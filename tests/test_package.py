@@ -42,16 +42,16 @@ class Pip:
     def __init__(self, test, code=0, changes=None):
         self.test, self.returncode, self.changes = test, code, changes or {}
 
-    def communicate(self, timeout=None):
+    def wait(self, timeout=None):
         site = Path(self.test.folder) / "Lib" / "site-packages"
         unpacked = {**GOOD, INFO + "RECORD": "pip's list", INFO + "INSTALLER": "pip",
-                    "orthix/__pycache__/a.pyc": "", **self.changes}
-        (Path(self.test.folder) / "Scripts" / "orthix.exe").write_bytes(b"made by pip")
+                    "orthix/__pycache__/a.pyc": "",
+                    "../../Scripts/orthix.exe": "made by pip", **self.changes}
         for name, text in unpacked.items():
             if text is not None:
                 (site / name).parent.mkdir(parents=True, exist_ok=True)
                 (site / name).write_bytes(text.encode())
-        return b"pip's words", None
+        self.output.write(b"pip's words")
 
 
 class Package(unittest.TestCase):
@@ -61,6 +61,7 @@ class Package(unittest.TestCase):
         self.root = Path(temp.name).resolve()
         self.folder = str(self.root / "REX" / "test-envs" / "orthix-0.4.0")
         self.database = self.root / "rex.db"
+        (self.root / "Temp").mkdir()
         store.connect(self.database).close()
         self.windows, self.messages, self.got, self.commands = [], [], [], []
         self.wheel = make_wheel(GOOD)
@@ -77,14 +78,15 @@ class Package(unittest.TestCase):
             self.got.append(url)
             return self.wheel if url == URL else json.dumps(self.page).encode()
 
-        def start_pip(folder):
-            self.commands.append(package.pip_command(folder))
-            self.requirements = (Path(folder) / "requirements.txt").read_text()
+        def start(command, name, output, variables):
+            self.commands.append(command)
+            self.requirements = Path(command[-1]).read_text()
+            self.pip.output = output
             return self.pip
         for patch in (mock.patch.object(passed, "DATABASE", self.database),
                       mock.patch.object(files, "known_folder", lambda name: str(self.root)),
                       mock.patch.object(package, "_get", get),
-                      mock.patch.object(package, "_start_pip", start_pip)):
+                      mock.patch.object(package.winget, "_start", start)):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -208,7 +210,7 @@ class Package(unittest.TestCase):
             self.install()
 
     def test_pip_takes_too_long(self):
-        with mock.patch.object(package.winget, "wait",
+        with mock.patch.object(package.winget, "install",
                                side_effect=package.winget.StillRunning("pip is still running")):
             with self.assertRaisesRegex(worker.PartlyMade, "When it has ended, delete"):
                 self.install()
@@ -295,7 +297,8 @@ class Real(unittest.TestCase):
     def test_pip_gets_no_settings_from_outside(self):
         with mock.patch.dict(os.environ, PIP_INDEX_URL="https://example.com"), \
                 mock.patch("subprocess.Popen") as popen:
-            package._start_pip(r"C:\no\such")
+            popen.return_value.returncode = 0
+            package._run_pip(r"C:\no\such", None)
         environment = popen.call_args.kwargs["env"]
         self.assertEqual([name for name in environment if name.startswith("PIP")],
                          ["PIP_CONFIG_FILE"])
