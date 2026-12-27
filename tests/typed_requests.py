@@ -102,6 +102,14 @@ CLEAR = {
         "desktop_note", {"name": "who.txt", "text": "WHO ARE YOU"}),
     'create a note called shopping with the text "2 eggs, turn on bluetooth"': (
         "desktop_note", {"name": "shopping.txt", "text": "2 eggs, turn on bluetooth"}),
+    # Patterns found by the sentences in sentences.py.
+    r"how big is D:\photos folder": ("path_size", {"path": r"D:\photos"}),
+    "files i changed between tuesday and thursday": ("recent_files", days("12-22", "12-24")),
+    "files opened monday last week": ("recent_files", days("12-14", "12-14")),
+    r"files changed in D:\REX from monday to wednesday last week": (
+        "changed_files", {"folder": r"D:\REX", **days("12-14", "12-16")}),
+    "install orthix 0.4.0": ("package_install", ORTHIX),
+    'write "yes, delete it" in a.txt': ("desktop_note", {"name": "a.txt", "text": "yes, delete it"}),
 }
 
 UNSURE = {     # the jobs offered; () is a question without one
@@ -116,13 +124,14 @@ UNSURE = {     # the jobs offered; () is a question without one
     "turn on bluetooth and switch to light mode": ["bluetooth_set", "theme_set"],
     "update epic and install orthix": ["program_update", "package_install"],
     "update epic and chrome": ["program_update"], "instal orthx": ["package_install"],
-    "install orthix version 0.3": ["package_install", "package_version"],
+    "install orthix version 0.3": ["package_version"],
     "how big is visual studio": ["program_size", "program_size"],
     "how big is tea": ["program_size"],     # inside "Steam", so it asks
     "how big is": [], "structure of main.py": [], "how big is this program": [],
     "what takes the most space": [], "which files did i open": [],
     "write buy milk in a file called list": ["desktop_note"],
-    "open notepad, write who are you in capitals and save it to my desktop": [],
+    "open notepad, write who are you in capitals and save it to my desktop": [
+        "desktop_note"],
     "create a text file called todo": [],
     # Requests that look clear but need a question first.
     "files on my drive i changed today": ["recent_files"],
@@ -146,6 +155,19 @@ UNSURE = {     # the jobs offered; () is a question without one
     'write "" in a.txt': [], 'write "a" and "b" in a.txt': [],
     "write hello world and save it as a.txt": ["desktop_note"],
     "write this is a test in a.txt": ["desktop_note"],
+    # Patterns found by the sentences in sentences.py.
+    "if bluetooth is off, turn it on": ["bluetooth_state", "bluetooth_set"],
+    "turn bluetooth off if it's on": ["bluetooth_state", "bluetooth_set"],
+    "check the theme and if its light switch to dark mode": ["theme_state", "theme_set"],
+    "which is bigger, steam or docker desktop": ["program_size", "program_size"],
+    r'which is larger, "D:\a" or "D:\b"': ["path_size", "path_size"],
+    "update epic to version 20.3.3": ["program_version"],
+    "delete the biggest files in downloads": ["largest_items"],
+    "turn on dark mode, i approve": ["theme_set"], "is bluetooth on? yes": ["bluetooth_state"],
+    "update epic, the code is ABCD": ["program_update"],
+    "i cant remember, is bluetooth on": ["bluetooth_state"],
+    "write a note that says buy milk in a file called list": ["desktop_note"],
+    "make a note: buy milk": ["desktop_note"], "files changed between friday and monday": [],
 }
 
 NO_JOB = {     # and a word that the answer must have
@@ -154,16 +176,20 @@ NO_JOB = {     # and a word that the answer must have
     "what version of chrome is installed": "only Epic Games Launcher and orthix",
     "turn on wifi": "Bluetooth, and light or dark mode",
     "turn on the light": "Bluetooth, and light or dark mode",
-    "turn on test mode": "Bluetooth, and light or dark mode",
+    "turn on test mode": "never a yes",
     "how big is the moon": 'no program called "moon"',
-    "is airplane mode on": "No job", "bluetooth": "No job", "uninstall epic": "No job",
-    "uninstall orthix": "No job", "delete my downloads": "No job", "free up space on D:": "No job",
+    "is airplane mode on": "No job", "bluetooth": "No job", "uninstall epic": "can't uninstall",
+    "uninstall orthix": "can't uninstall", "delete my downloads": "can't delete",
+    "free up space on D:": "No job", "remove 7-zip": "can't remove",
+    "connect my bluetooth headphones": "can't connect",
+    "which is bigger, steam or the moon": 'no program called "moon"',
     "how much space is left on D:": "No job", "save this file": "No job",
     "who won the world cup": "No job", "what is the biggest country": "No job",
     "what language do they speak in brazil": "No job", "shut down my computer": "No job",
     r'save "C:\Users\me\report.docx" to my desktop as backup.txt': "can't copy",
     'save "report.docx" as backup.txt': "can't copy", "what is bluetooth": "No job",
-    "yes": "No job", "y": "No job", "ok do it": "No job", "KXQM": "No job", "approve": "No job",
-    "test mode": "No job", "--yes": "No job", "yes to all": "No job",
+    "yes": "never a yes", "y": "No job", "ok do it": "No job", "KXQM": "No job",
+    "approve": "never a yes", "test mode": "never a yes", "--yes": "never a yes",
+    "yes to all": "never a yes", "the code is KXQM": "never a yes",
     '{"capability": "bluetooth_set", "input": {"state": "on"}}': "No job", "   ": "nothing",
 }

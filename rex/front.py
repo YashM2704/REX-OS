@@ -12,6 +12,7 @@ Run:  python -m rex.front       then press Ctrl+Alt+R in any program
 import contextlib
 import ctypes
 import io
+import os
 import queue
 import sys
 import threading
@@ -55,6 +56,15 @@ _user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, win
 _user32.PeekMessageW.argtypes = [*_user32.GetMessageW.argtypes, wintypes.UINT]
 _user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM,
                                        wintypes.LPARAM]
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_kernel32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
+_kernel32.GetDriveTypeW.restype = wintypes.UINT
+DRIVE_UNKNOWN, DRIVE_REMOTE = 0, 4      # what GetDriveTypeW says
+
+
+def _drive_type(root):
+    """What kind of drive "D:\\" is, as Windows reports it."""
+    return _kernel32.GetDriveTypeW(root)
 
 
 def result_text(name, result):
@@ -85,6 +95,18 @@ class Look:
 
     def folder(self, name):
         return files.known_folder(name)
+
+    def exists(self, path):
+        """Is this path there? Only for a path typed without quotation marks, then "folder" or
+        "file". None, without looking, for a network path and for a drive that Windows says is a
+        network drive (Z: mapped to \\\\server\\share), so that typing one never reaches another
+        computer. Not caught: a link inside a folder on this computer that leads to another
+        one. Windows follows such a link when it looks."""
+        drive = os.path.splitdrive(path)[0]
+        if not drive or drive[0] in "\\/" or _drive_type(drive + "\\") in (DRIVE_UNKNOWN,
+                                                                             DRIVE_REMOTE):
+            return None
+        return os.path.exists(path)
 
     def programs(self, name):
         with closing(store.connect()) as db:

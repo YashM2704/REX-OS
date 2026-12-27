@@ -33,6 +33,25 @@ class Look:
     def folder(self, name):
         return "C:\\Users\\x\\" + name
 
+    def exists(self, path):
+        return path in (r"D:\New folder", r"D:\notes", r"D:\photos")
+
+
+class Named(Look):
+    """Programs whose names hold words that REX also reads as orders."""
+    MORE = {8: "Microsoft Update Health Tools", 9: "Disk Cleanup Pro", 10: "Version Control Kit"}
+
+    def programs(self, name):
+        return super().programs(name) + [(i, full) for i, full in self.MORE.items()
+                                         if name.lower() in full.lower()]
+
+
+class Network(Look):
+    def exists(self, path):
+        if path.upper().startswith(("Z:", "\\\\")):
+            return None     # what the real look-up says for a network drive
+        return super().exists(path)
+
 
 class Unclear(Look):
     def this(self, folder):
@@ -89,6 +108,196 @@ class Router(unittest.TestCase):
             self.assertEqual(changes, ['"bluetoth" as "bluetooth"'])
         self.assertFalse(set(router.STOP_WORDS) & router.SPELLED)
 
+    def test_a_spelling_fix_is_one_slip_and_never_a_real_word(self):
+        for wrong, right in (("trun", "turn"), ("drak", "dark"), ("chnage", "change"),
+                             ("swich", "switch"), ("instal", "install"), ("orthx", "orthix"),
+                             ("bluetoth", "bluetooth"), ("bluetoeth", "bluetooth")):
+            words, changes = router._spell(router._words(wrong), None)
+            self.assertEqual(changes, [f'"{wrong}" as "{right}"'])
+        # Found by the sentences in sentences.py: these were "corrected" into a job's words.
+        for word in ("them", "night", "white", "think", "almost", "test", "needs"):
+            self.assertEqual(router._spell(router._words(word), None)[1], [], word)
+
+    def test_i_cant_is_about_you(self):
+        self.assertIsInstance(route("i cant remember, is bluetooth on", Look()), Guess)
+        self.assertIsInstance(route("I can't find it. Which files did i change today?", Look()),
+                              Guess)
+        for text in ("you cant turn on bluetooth", "it cant be on, turn on bluetooth",
+                     "cant turn on bluetooth", "i dont know, is bluetooth on",
+                     "i can not remember, is bluetooth on", "i won't, turn on bluetooth"):
+            self.assertIn("started nothing", route(text, Look()).reason, text)
+
+    def test_two_orders_if_checks_week_limits_and_folders_with_spaces(self):
+        on, off = ("bluetooth_set", {"state": "on"}), ("bluetooth_set", {"state": "off"})
+        state, dark = ("bluetooth_state", {}), ("theme_set", {"apps": "dark", "windows": "dark"})
+        week = ("recent_files", {"first_day": "2026-12-14", "last_day": "2026-12-20"})
+        for text, jobs in (
+                ("turn bluetooth off and turn on dark mode", [off, dark]),
+                ("switch to dark mode and turn bluetooth off", [off, dark]),
+                ("is bluetooth on? if so, turn it off", [state, off]),
+                ("is bluetooth on, if yes turn it off", [state, off]),
+                ("stop bluetooth if it is on", [state, off]),
+                ("enable bluetooth if it is off", [state, on]),
+                ("write a note called list.txt that says buy milk",
+                 [("desktop_note", {"name": "list.txt", "text": "buy milk"})]),
+                ("files changed last week except friday", [week]),
+                ("what did i work on last week before friday", [week]),
+                ("files changed this week after monday",
+                 [("recent_files", {"first_day": "2026-12-21", "last_day": "2026-12-26"})]),
+                ("files changed between friday and monday last week", [])):
+            with self.subTest(text):
+                answer = route(text, Look())
+                self.assertIsInstance(answer, Guess, answer)
+                self.assertEqual([(job.name, job.input) for job in answer.jobs], jobs, answer)
+        self.assertIn("started nothing", route("i cant let you turn on bluetooth", Look()).reason)
+        # A folder called "New folder", without quotation marks: REX looks which one is there.
+        for text, path in ((r"how big is D:\New folder", r"D:\New folder"),
+                           (r"how big is D:\notes folder", r"D:\notes"),
+                           (r"files changed in D:\New folder today", r"D:\New folder")):
+            answer = route(text, Look())
+            self.assertIsInstance(answer, Job, text)
+            self.assertEqual(answer.input.get("path", answer.input.get("folder")), path)
+        for text in (r"how big is D:\made up folder", r"how big is D:\other file"):
+            self.assertEqual(route(text, Look()), Guess(router.QUOTE_IT), text)
+
+    def test_theme_off_missing_apostrophes_word_forms_and_checks_with_a_reason(self):
+        def jobs(text):
+            answer = route(text, Look())
+            return [(j.name, j.input) for j in (answer,) if isinstance(answer, Job)] + [
+                (j.name, j.input) for j in getattr(answer, "jobs", ())]
+        light = ("theme_set", {"apps": "light", "windows": "light"})
+        for text in ("switch off the windows dark mode", "turn off my windows dark mode",
+                     "disable the windows dark theme", "please turn off the system dark mode"):
+            self.assertEqual(jobs(text), [light], text)
+        for text in (r"delete the biggest files in D:\photos backup",
+                     r"remove the biggest files in D:\made up folder"):
+            self.assertEqual(jobs(text), [], text)
+        for text, name, note in (
+                (r"write a note called todo.txt that says back up D:\games folder tomorrow",
+                 "todo.txt", r"back up D:\games folder tomorrow"),
+                (r"write a note called todo.txt that says clean up D:\games folder", "todo.txt",
+                 r"clean up D:\games folder"),
+                ('write a note called "my list" that says buy milk', "my list.txt", "buy milk")):
+            self.assertEqual(jobs(text), [("desktop_note", {"name": name, "text": note})], text)
+        for text in ("i havent turned bluetooth on, turn it on", "do'nt turn on bluetooth",
+                     "turn on bluetooth werent you listening", "it hasnt, turn on bluetooth",
+                     "turn on bluetooth, aint it", "you neednt turn on bluetooth"):
+            self.assertIn("started nothing", route(text, Look()).reason, text)
+        for text, word in (("turn bluetooth off and uninstalling zoom", "uninstall"),
+                           ("turn bluetooth on and removing old files", "remove"),
+                           ("de\u200blete my photos and turn on bluetooth", "delete")):
+            answer = route(text, Look())
+            self.assertIn(f"can't {word}", answer.reason, text)
+        for text in ("can you confirm whether bluetooth is on", "is bluetooth on, if yes turn it off",
+                     "what is the size of the approval folder"):
+            answer = route(text, Look())
+            said = answer.question if isinstance(answer, Guess) else getattr(answer, "reason", "")
+            self.assertNotIn("never a yes", said, text)
+        self.assertIn('"if"', route("is bluetooth on, if yes turn it off", Look()).question)
+        said = route("uninstall zoom, i approve", Look()).reason
+        self.assertIn("can't uninstall", said)
+        self.assertIn("never a yes", said)
+        self.assertEqual(jobs("which is bigger, steam or free download manager"),
+                         [("program_size", {"program_id": 4}), ("program_size", {"program_id": 7})])
+        for text, name in (("tell me if bluetooth is on so i can use my earphones", "bluetooth_state"),
+                           ("check if bluetooth is on, i want to use my mouse", "bluetooth_state"),
+                           ("see if dark mode is on, i want to go to sleep", "theme_state")):
+            self.assertEqual(jobs(text), [(name, {})], text)
+
+    def test_found_by_the_real_tasks_and_the_harder_sentences(self):
+        # Part A, task 4: most words unknown, and "new file create" led to a note. Rule 2: every
+        # word must be understood. If most are not, no job, no button and no question.
+        a4 = ("Mala tu Palimdrome cha code lihun dhako te pan new file create karun ani tyala Run"
+              " kar Kiro IDE madhe fakta tya file la")
+        for text in (a4, "kal raat bluetooth wala setting zara dekh lena bhai",
+                     "mera D drive kitna bhara hai dekh ke batao biggest kaun"):
+            self.assertIsInstance(route(text, Look()), Nothing, text)
+        self.assertIn("don't know most of these words", route(a4, Look()).reason)
+        # A few unknown words are still a guess with a question, as Part B 4 may be.
+        answer = route("bluetooth on kar do yaar", Look())
+        self.assertEqual([j.name for j in answer.jobs], ["bluetooth_set"])
+        self.assertIn("kar, do, yaar", answer.question)
+        # A question with no button would lead to a job that you have not seen, so it is asked
+        # only if REX understood every word.
+        answer = route("make a new text file for my college", Look())
+        self.assertIsInstance(answer, Nothing)
+        self.assertIn("did not understand: college", answer.reason)
+        # Part B 6: no name given, so REX offers note.txt on a button. The approval window
+        # shows the name too.
+        answer = route("write a note on my desktop that says call the electrician tomorrow",
+                       Look())
+        self.assertEqual([(j.name, j.input) for j in answer.jobs], [("desktop_note", {
+            "name": "note.txt", "text": "call the electrician tomorrow"})])
+        self.assertIn("note.txt", answer.question)
+        # A drive on another computer is never looked at: the look-up says None, and REX asks.
+        for path in (r"Z:\shared folder", r"\\server\share folder"):
+            self.assertEqual(route(f"how big is {path}", Network()), Guess(router.QUOTE_IT), path)
+
+    def test_it_and_that_note_text_unknown_words_and_program_names(self):
+        def jobs(text, look=Look()):
+            answer = route(text, look)
+            return [(j.name, j.input) for j in (answer,) if isinstance(answer, Job)] + [
+                (j.name, j.input) for j in getattr(answer, "jobs", ())]
+        def said(text):
+            answer = route(text, Look())
+            return answer.question if isinstance(answer, Guess) else answer.reason
+        light, dark = ({"apps": "light", "windows": "light"}, {"apps": "dark", "windows": "dark"})
+        # 1. "Off" after "it" or "that" is about the theme named first.
+        for text in ("dark mode is on, turn it off", "dark mode, can you turn that off"):
+            self.assertEqual(jobs(text), [("theme_set", light)], text)
+        self.assertEqual(jobs("turn off bluetooth and dark mode"),
+                         [("bluetooth_set", {"state": "off"}), ("theme_set", light)])
+        self.assertEqual(jobs("if dark mode is on, turn it off"),
+                         [("theme_state", {}), ("theme_set", light)])
+        # 2. The text after "says" is not cut short without saying so.
+        self.assertEqual(jobs("write a note called list that says put the box in a file cabinet"),
+                         [("desktop_note", {"name": "list.txt",
+                                            "text": "put the box in a file cabinet"})])
+        text = "write a note called list that says the keys are on the desktop"
+        self.assertEqual(jobs(text), [("desktop_note", {"name": "list.txt", "text": "the keys are"})])
+        self.assertIn('"on the desktop"', said(text))
+        # 3. An "if" names the words it did not understand.
+        for text, words in (("if bluetooth is off turn it on and send an email to rohan",
+                             ("email", "rohan")),
+                            ("if its light switch to dark mode and shutdown the laptop at midnight",
+                             ("shutdown", "midnight"))):
+            for word in words:
+                self.assertIn(word, said(text), text)
+        # 4. An order about something else is not a Bluetooth order.
+        self.assertNotIn("bluetooth_set", [name for name, _ in jobs(
+            "is bluetooth on? if so, set a timer to start at 7")])
+        # 5. Half the words unknown: still no question that leads to a job.
+        for text in ("Palimdrome cha code lihun new file create kar",
+                     "make a new text file for my college"):
+            self.assertIsInstance(route(text, Look()), Nothing, text)
+        # 6. Words in any script count, not only a to z.
+        self.assertIsInstance(route("dark mode \u091a\u093e\u0932\u0942 \u0915\u0930\u0942"
+                                    " \u0928\u0915\u094b", Look()), Nothing)
+        # 7. A program's name is understood.
+        for text in ("visual studio size", "size visual studio"):
+            self.assertEqual(jobs(text), [("program_size", {"program_id": 2}),
+                                          ("program_size", {"program_id": 3})], text)
+        self.assertEqual(jobs("steam vs docker desktop bigger"),
+                         [("program_size", {"program_id": 4}), ("program_size", {"program_id": 6})])
+        # 8 and 9. A name is not an order: not a note's name, not a program's name.
+        for name in ("cleanup", "connection", "update", "uninstall"):
+            self.assertEqual(jobs(f"write buy milk in a file called {name}"),
+                             [("desktop_note", {"name": f"{name}.txt", "text": "buy milk"})], name)
+        for number, name in Named.MORE.items():
+            answer = route(f"how big is {name.lower()}", Named())
+            self.assertEqual(answer, Job("program_size", {"program_id": number},
+                                         f"Measure how big {name} is"), name)
+        # 10. A note can only go on the Desktop. A path is never taken for no name.
+        for text in (r'write "buy milk" in a file called D:\notes\list.txt',
+                     r'write "buy milk" in D:\notes\list.txt'):
+            self.assertEqual(jobs(text), [], text)
+            self.assertIn("only on the Desktop", said(text), text)
+        # 11. The "if" part is the check, and the order is the change.
+        self.assertEqual(jobs("if dark mode is on, turn bluetooth off"),
+                         [("theme_state", {}), ("bluetooth_set", {"state": "off"})])
+        self.assertEqual(jobs("turn on bluetooth if it is off"),
+                         [("bluetooth_state", {}), ("bluetooth_set", {"state": "on"})])
+
     def test_a_spelling_fix_is_never_run_at_once(self):
         for text, (name, _) in CLEAR.items():
             for word in text.split() if name != "desktop_note" else ():
@@ -134,8 +343,8 @@ class Router(unittest.TestCase):
     def test_a_long_request(self):
         start = time.monotonic()
         answer = route("turn on bluetooth " + "blah wordz " * 20_000, Look())
-        self.assertIsInstance(answer, Guess)
-        self.assertLess(len(answer.question), 300)
+        self.assertIsInstance(answer, Nothing)      # most of its words are not known
+        self.assertLess(len(answer.reason), len(router.I_CAN) + 300)
         self.assertLess(time.monotonic() - start, 5)
 
 

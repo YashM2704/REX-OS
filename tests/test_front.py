@@ -4,6 +4,7 @@ The box is made, but never shown. No test reads your real foreground window, you
 selection or your keys, and none uses the real shortcut. The worker is a stand-in, except in
 the "nothing saved" test, where a real worker looks for a file that does not exist.
 """
+import ast
 import os
 import secrets
 import sys
@@ -357,6 +358,19 @@ class LookUps(unittest.TestCase):
         self.assertEqual(self.this(other, True), (other.question, other.options))
         self.assertEqual(self.this(file, True)[1], (r"C:\a.txt",))
 
+    def test_a_path_on_another_computer_is_never_looked_at(self):
+        """No drive is touched: the drive type and the look are stand-ins."""
+        kinds = {"Z:\\": front.DRIVE_REMOTE, "Y:\\": front.DRIVE_UNKNOWN, "D:\\": 3}
+        looked = []
+        with mock.patch.object(front, "_drive_type", side_effect=kinds.get), \
+                mock.patch.object(front.os.path, "exists", side_effect=looked.append):
+            for path in (r"Z:\shared folder", r"Y:\x folder", r"\\server\share\x folder",
+                         "//server/share/x folder"):
+                self.assertIsNone(front.Look(5).exists(path), path)
+            self.assertEqual(looked, [])
+            front.Look(5).exists(r"D:\New folder")
+        self.assertEqual(looked, [r"D:\New folder"])
+
 
 class TheShortcut(unittest.TestCase):
     def test_it_is_given_back_and_only_one_can_have_it(self):
@@ -385,9 +399,23 @@ class Rules(unittest.TestCase):
     def test_the_box_can_not_make_a_change_or_start_test_mode(self):
         for name in ("front.py", "router.py"):
             code = (ROOT / "rex" / name).read_text("utf-8")
-            for word in ("sandbox", "probe", "approve", "passed", ".apply", "test_change",
-                         "save_size", "logging", "open(\"", "winreg"):
+            for word in ("sandbox", "probe", "passed", ".apply", "test_change", "save_size",
+                         "logging", "open(\"", "winreg"):
                 self.assertNotIn(word, code, name)
+            # router.py lists "approve" as a word that is never a yes. So the test for it is
+            # that no code imports or names the approval window, or the other words.
+            names = set()
+            for node in ast.walk(ast.parse(code)):
+                if isinstance(node, ast.Name):
+                    names.add(node.id)
+                elif isinstance(node, ast.Attribute):
+                    names.add(node.attr)
+                elif isinstance(node, ast.alias):
+                    names |= {node.name.split(".")[-1], node.asname}
+                elif isinstance(node, ast.ImportFrom):
+                    names.add((node.module or "").split(".")[-1])
+            self.assertEqual({"approve", "sandbox", "probe", "passed", "test_change"} & names,
+                             set(), name)
 
 
 if __name__ == "__main__":
