@@ -6,6 +6,7 @@ import sys
 import time
 import unittest
 from datetime import date
+from unittest import mock
 from pathlib import Path
 
 from rex import router, worker
@@ -27,7 +28,7 @@ class Look:
     def programs(self, name):
         return [(i, full) for i, full in PROGRAMS.items() if name.lower() in full.lower()]
 
-    def this(self, folder):
+    def this(self, folder, only_folders=False):
         return FILE
 
     def folder(self, name):
@@ -54,7 +55,7 @@ class Network(Look):
 
 
 class Unclear(Look):
-    def this(self, folder):
+    def this(self, folder, only_folders=False):
         raise Unsure("Which one?", (r"C:\a", r"C:\b"))
 
 
@@ -298,6 +299,174 @@ class Router(unittest.TestCase):
         self.assertEqual(jobs("turn on bluetooth if it is off"),
                          [("bluetooth_state", {}), ("bluetooth_set", {"state": "on"})])
 
+    def test_two_parts_two_paths_named_folders_and_long_requests(self):
+        def jobs(text):
+            answer = route(text, Look())
+            return [(j.name, j.input) for j in (answer,) if isinstance(answer, Job)] + [
+                (j.name, j.input) for j in getattr(answer, "jobs", ())]
+        light = ("theme_set", {"apps": "light", "windows": "light"})
+        # 1. "Bluetooth off" is about Bluetooth, not about the theme named before it.
+        for text in ("switch to light mode and bluetooth off", "turn on light mode, bluetooth off",
+                     "switch windows to light mode and bluetooth off",
+                     "light mode and bluetooth off please"):
+            self.assertIn(light, jobs(text), text)
+            self.assertIn(("bluetooth_set", {"state": "off"}), jobs(text), text)
+        # 2. "My documents folder" is the Documents folder, not a program.
+        for name in ("Documents", "Videos", "Music"):
+            self.assertEqual(jobs(f"how big is my {name.lower()} folder"),
+                             [("path_size", {"path": "C:\\Users\\x\\" + name})], name)
+        # 3. Two paths without quotation marks, joined by "or", "than" or "and".
+        both = [("path_size", {"path": "D:\\photos"}), ("path_size", {"path": "D:\\notes"})]
+        for text in (r"which is bigger, D:\photos or D:\notes", r"is D:\photos bigger than D:\notes"):
+            self.assertEqual(jobs(text), both, text)
+        self.assertNotEqual(route(r"files i changed in D:\notes and D:\photos last week", Look()),
+                            Guess(router.QUOTE_IT))
+        # 5. Each sentence alone: a job for each, if REX is sure of each one alone.
+        dark = ("theme_set", {"apps": "dark", "windows": "dark"})
+        off, on = ("bluetooth_set", {"state": "off"}), ("bluetooth_set", {"state": "on"})
+        state, theme, steam = ("bluetooth_state", {}), ("theme_state", {}), jobs("how big is steam")[0]
+        for text, both in (("is bluetooth on? switch to dark mode", [state, dark]),
+                           ("is bluetooth on? turn it off", [state, off]),
+                           ("is bluetooth on? can you turn it off", [state, off]),
+                           ("is bluetooth on? and turn it off", [state, off]),
+                           ("is bluetooth off? then turn it on", [state, on]),
+                           ("is it off? turn on bluetooth", [state, on]),
+                           ("turn off bluetooth. is dark mode on", [off, theme]),
+                           ("turn on bluetooth. is dark mode on?", [on, theme]),
+                           ("turn off bluetooth. how big is steam", [off, steam]),
+                           ("update epic. how big is steam", [*jobs("update epic"), steam]),
+                           ("is bluetooth on? how big is steam", [state, steam]),
+                           ("how big is steam. turn off bluetooth", [steam, off])):
+            answer = route(text, Look())
+            self.assertEqual((answer.question, [(j.name, j.input) for j in answer.jobs]),
+                             (router.ONE_FIRST, both), text)
+        # Otherwise the whole request is read as one, and "and" never cuts it: one question can
+        # cover two verbs. A question stays a question, and offers no change.
+        for text in ("which theme is on and turn bluetooth on",
+                     "how big is steam and turn off bluetooth",
+                     "is it ok to keep bluetooth on and switch to dark mode",
+                     "is it bad to leave bluetooth on and set dark mode",
+                     "what happens to bluetooth when i close the lid and turn on dark mode",
+                     "should i turn off bluetooth and switch to dark mode?",
+                     "should i turn off bluetooth and switch to dark mode",
+                     "how do i check and turn off bluetooth",
+                     "is it safe to go out and turn on bluetooth",
+                     "is bluetooth on and turn on dark mode?",
+                     "is bluetooth on? turn it off and switch to dark mode",
+                     "why is it on? turn bluetooth off"):
+            self.assertEqual({name for name, _ in jobs(text)} & {"bluetooth_set", "theme_set"},
+                             set(), text)
+        self.assertEqual(jobs("should i enable bluetooth"), [state])
+        # A name in a sentence of its own.
+        for text in ("Steam? how big is it", "steam. how big is it", "how big? steam"):
+            self.assertEqual(route(text, Look()), route("how big is steam", Look()), text)
+        # "Turn dark mode and bluetooth off": the off is for both. "Light mode and bluetooth
+        # off", "bluetooth off and dark mode on": the theme has its own word.
+        for text in ("turn dark mode and bluetooth off", "switch dark mode and bluetooth off"):
+            self.assertEqual(jobs(text), [off, light], text)
+        for text in ("turn bluetooth off and dark mode on", "put bluetooth off and the dark theme"):
+            self.assertEqual(jobs(text), [off, dark], text)
+        # "if": what the order alone said stays, so no part goes without a word.
+        self.assertIn("I did not understand: and, turn",
+                      route("if bluetooth is off turn it on and turn on dark mode", Look()).question)
+        # "Which is bigger": each name gets a share of the 8 buttons, and REX says so.
+
+        class Many(Look):
+            def programs(self, name):
+                if name.lower() == "microsoft":
+                    return [(100 + i, f"Microsoft Thing {i}") for i in range(14)]
+                return super().programs(name)
+        answer = route("which is bigger, microsoft or steam", Many())
+        self.assertEqual([(j.name, j.input) for j in answer.jobs],
+                         [("program_size", {"program_id": 100 + i}) for i in range(4)] + [steam])
+        self.assertIn('"microsoft" fits 14 programs, and I show 4.', answer.question)
+        # Only a job that needs a folder asks for one. The classes are read from one file.
+        asked = []
+
+        class Records(Look):
+            def this(self, folder, only_folders=False):
+                asked.append(only_folders)
+                return "C:\\proj"
+        for text, needs in (("list the classes in this folder", False),
+                            ("how big is this folder", False),
+                            ("what takes the most space in this folder", True),
+                            ("files i changed in this folder last week", True)):
+            asked.clear()
+            route(text, Records())
+            self.assertEqual(asked[:1], [needs], text)
+        # You change your mind: REX asks which one.
+        for text in ("turn bluetooth on. wait, turn it off", "turn on bluetooth! off",
+                     "switch bluetooth on? off"):
+            self.assertNotIn(("bluetooth_set", {"state": "on"}), jobs(text), text)
+            self.assertNotIn(("bluetooth_set", {"state": "off"}), jobs(text), text)
+        # 6. A long request: the time grows with its length, not with the square of it. Four
+        # times the words take about four times as long. With the square, it is 16 times.
+        prose = "i was working late on my notes and the report for the meeting with the team "
+        for make in (lambda n: prose * 100 * n, lambda n: "how big is the report and " * 250 * n,
+                     lambda n: "is it on? turn it off " * 250 * n, lambda n: "write " * 1000 * n,
+                     lambda n: "a.txt " * 1000 * n, lambda n: "turn off " * 750 * n,
+                     lambda n: "write a note " * 250 * n + "xyz says hi",
+                     lambda n: "write: hi" + ", and save it in" * 250 * n + " xyz",
+                     lambda n: "turn on bluetooth. " * 250 * n,
+                     lambda n: "turn on bluetooth. turn it off. " * 125 * n,
+                     lambda n: "make dark mode. " * 250 * n):
+            took = []
+            for n in (1, 4):
+                start = time.monotonic()
+                route(make(n), Look())
+                took.append(time.monotonic() - start)
+            self.assertLess(took[1], 10 * took[0] + 0.1, make(1)[:20])
+
+    def test_it_points_back_and_a_change_of_mind_offers_no_change(self):
+        def changes(text, look=Look()):
+            answer = route(text, look)
+            jobs = (answer,) if isinstance(answer, Job) else getattr(answer, "jobs", ())
+            return [(j.name, j.input) for j in jobs if CAPABILITIES[j.name].risk != "read"]
+        # Two sentences that say the opposite: you changed your mind, so REX offers neither.
+        for text in ("turn on bluetooth. turn it off", "turn bluetooth off! turn bluetooth on",
+                     "switch to dark mode. switch to light mode"):
+            self.assertEqual(changes(text), [], text)
+        # "It" points back to the sentence before it, never to one after it.
+        self.assertEqual(changes("turn it off. is bluetooth on?"), [])
+        # "It" is never a word inside a program's name: there, it is the program.
+
+        class Intel(Look):
+            def programs(self, name):
+                found = [(11, "Intel Wireless Bluetooth")]
+                return super().programs(name) + [(i, full) for i, full in found
+                                                 if name.lower() in full.lower()]
+        for text in ("how big is intel wireless bluetooth? turn it off",
+                     "how big is intel wireless bluetooth? can you turn it on"):
+            self.assertEqual(changes(text, Intel()), [], text)
+        # Still offered: "it" right after the sentence that names it.
+        self.assertEqual(changes("is bluetooth on? turn it off"),
+                         [("bluetooth_set", {"state": "off"})])
+        # "This" in "on this pc" adds nothing, so the sentence is read as it is, a change too.
+        steam = route("how big is steam", Look())
+        for first in ("install orthix on this pc", "update epic on this computer"):
+            self.assertEqual(route(f"{first}. how big is steam?", Look()),
+                             Guess(router.ONE_FIRST, (route(first, Look()), steam)), first)
+        # Two notes are not a change of mind: only a switch can be told both ways.
+        answer = route('how big is my downloads folder? write a note called a.txt saying "hi".'
+                       ' write a note called b.txt saying "bye"', Look())
+        self.assertEqual([(j.name, j.input) for j in getattr(answer, "jobs", ())], [
+            ("path_size", {"path": "C:\\Users\\x\\Downloads"}),
+            ("desktop_note", {"name": "a.txt", "text": "hi"}),
+            ("desktop_note", {"name": "b.txt", "text": "bye"})])
+
+    def test_many_sentences_look_for_a_note_once(self):
+        # Short sentences with a word for a note, such as "make": the note's own text is looked
+        # for once in the whole request, not once more for each sentence. Each look reads the
+        # whole request, so one for each sentence grows with the square of its length.
+        looked, real = [], router._text_span
+
+        def counted(plain):
+            looked.append(len(plain))
+            return real(plain)
+        with mock.patch.object(router, "_text_span", counted):
+            route("make dark mode. " * 200, Look())
+        self.assertLessEqual(len(looked), 1)
+
     def test_a_spelling_fix_is_never_run_at_once(self):
         for text, (name, _) in CLEAR.items():
             for word in text.split() if name != "desktop_note" else ():
@@ -334,7 +503,7 @@ class Router(unittest.TestCase):
 
     def test_the_windows_are_read_only_for_this(self):
         class NoLook(Look):
-            def this(self, folder):
+            def this(self, folder, only_folders=False):
                 raise AssertionError("read the window")
         for text in (*CLEAR, *UNSURE, *NO_JOB):
             if "this" not in text:

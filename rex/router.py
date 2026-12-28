@@ -8,6 +8,7 @@ It only decides. It runs nothing and saves nothing. The answer is one of:
 Each rule needs its action and its object, such as "turn on" and "Bluetooth". A word that no
 rule knows makes it a guess, so "turn on Bluetooth tomorrow" is a question and not a job.
 """
+import bisect
 import difflib
 import re
 import unicodedata
@@ -42,6 +43,7 @@ NEVER_A_YES = "Typed words are never a yes, and nothing typed here can turn on t
 INSTEAD = "Instead, I can do a job on a button above."
 IF = 'I can\'t do "if" yet, and I do one job at a time. Which one first?'
 IF_ONLY = 'I can\'t do "if" yet. Do you mean this?'
+ONE_FIRST = "You asked for more than one thing. I do one job at a time. Which one first?"
 
 FILLER = """a an the my me i we you u your it its please pls plz kindly can could would will want need
  like to for hey hi hello ok okay rex now just thanks thank tell so there of also""".split()
@@ -119,6 +121,8 @@ PLACES = {"downloads folder": "Downloads", "downloads": "Downloads", "desktop fo
 AFTER_PATH = {*"today yesterday last past this on from since in is was written take takes use uses"
               " please pls plz for right now thanks thank changed edited modified folder"
               " file".split()}
+JOIN_PATHS = {*BETWEEN, "bigger", "larger", "smaller"}     # only when a path comes next
+BUTTONS = 8      # the most buttons that the box shows
 QUOTE_IT = "Is that the whole path? If it has a space in it, put the path in quotation marks."
 DAYS = "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"
 WEEKDAY = tuple(phrase for day in DAYS for week in ("last week", "this week") for phrase in (
@@ -232,18 +236,40 @@ def _words(text):
 
 
 def _cut_path(words):
-    """Is there a path without quotation marks that may go on after a space?"""
-    return any(a.kind == "path" and not a.quoted and len(a.text) > 3 and b.kind == "word"
-               and b.low not in AFTER_PATH and not re.fullmatch(r"\d{4}-\d\d-\d\d", b.low)
-               for a, b in zip(words, words[1:]))
+    """Is there a path without quotation marks that may go on after a space? Not if the words
+    after it join it to another path: "D:\\photos or D:\\notes", "D:\\a bigger than D:\\b"."""
+    for i, (a, b) in enumerate(zip(words, words[1:])):
+        if not (a.kind == "path" and not a.quoted and len(a.text) > 3 and b.kind == "word") or (
+                b.low in AFTER_PATH or re.fullmatch(r"\d{4}-\d\d-\d\d", b.low)):
+            continue
+        then = next((w for w in words[i + 1:i + 4] if w.kind != "word" or w.low not in JOIN_PATHS),
+                    None)
+        if not (then and then.kind == "path" and b.low in JOIN_PATHS):
+            return True
+    return False
+
+
+def _question(words):
+    low = [w.low for w in words if w is not _GAP and w.low not in GREETING] + ["", ""]
+    return low[0] in QUESTION or low[0] in MAY and low[1] not in ("you", "u")
+
+
+def _sentences(words, text):
+    """The request cut where you put "?", "!", ";" or a full stop, and never at "and": in "is
+    it ok to keep bluetooth on and switch to dark mode", one question covers both verbs."""
+    cut = [[]]
+    for before, word in zip([None, *words], words):
+        if before and re.search(r"[?!;]|\.(\s|$)", text[before.end:word.start]):
+            cut.append([])
+        cut[-1].append(word)
+    return cut
 
 
 class _Rest:
     """The words of a request that a rule has not used yet."""
     def __init__(self, words):
         self.words = list(words)
-        low = [w.low for w in self.words if w.low not in GREETING] + ["", ""]
-        self.asking = low[0] in QUESTION or low[0] in MAY and low[1] not in ("you", "u")
+        self.asking = _question(self.words)
         self.any = {w.low for w in self.words}      # to skip most phrases quickly
         self.named = []     # words that a rule found to be a program's name
 
@@ -262,9 +288,25 @@ class _Rest:
         return None
 
     def drop(self, *phrases):
+        """Remove every one of these phrases, longest first. The same as calling take() until
+        it finds none, in time that grows with the length of the request, not its square."""
         taken = []
-        while phrase := self.take(*phrases):
-            taken.append(phrase)
+        for phrase in sorted(phrases, key=lambda p: -len(p.split())):
+            parts = phrase.split()
+            if parts[0] not in self.any:
+                continue
+            kept, i = [], 0
+            while i < len(self.words):
+                here = self.words[i:i + len(parts)]
+                if len(here) == len(parts) and all(w.kind == "word" and w.low == p
+                                                   for w, p in zip(here, parts)):
+                    kept.append(_GAP)
+                    taken.append(phrase)
+                    i += len(parts)
+                else:
+                    kept.append(self.words[i])
+                    i += 1
+            self.words = kept
         return taken
 
     def path(self):
@@ -356,18 +398,31 @@ def _bluetooth(rest, look):
 def _off_for_theme(words):
     """Is an "off" about the theme? Only if its order names the theme too ("turn off bluetooth
     and dark mode"), or names nothing else and the theme comes before any order ("dark mode is
-    on, turn it off"). In "turn bluetooth off and switch to dark mode", it is about Bluetooth."""
-    orders = [i for i, w in enumerate(words) if w.low in ORDERS]
-    first = orders[0] if orders else len(words)
+    on, turn it off"). In "turn bluetooth off and switch to dark mode", it is about Bluetooth.
+    So is an "off" right after a word for Bluetooth, mostly: see the loop."""
+    orders = {i for i, w in enumerate(words) if w.low in ORDERS}
+    first = min(orders, default=len(words))
+    theme_first = bool({w.low for w in words[:first]} & {*THEME})
+    edges = sorted({0, *orders, len(words)})
+    lows = {a: {w.low for w in words[a:b]} for a, b in zip(edges, edges[1:])}  # each order
+    start, own, theme_before, last = 0, False, False, None
     for i, word in enumerate(words):
-        if word.low not in OFF:
-            continue
-        start = max([j for j in orders if j <= i], default=0)
-        end = min([j for j in orders if j > i], default=len(words))
-        order = {w.low for w in words[start:end]}
-        if order & {*THEME} or not order & {*BLUETOOTH_WORDS} and {
-                w.low for w in words[:first]} & {*THEME}:
-            return True
+        if i in orders:
+            start, own, theme_before = i, False, False
+        # After a word for Bluetooth, the off is Bluetooth's, if this order has no verb, or the
+        # theme has its own word ("to light", "on dark"), or the theme comes after the off
+        # ("turn bluetooth off and dark mode on"). In "turn dark mode and bluetooth off", it is
+        # for both.
+        if word.low in OFF and not (last in BLUETOOTH_WORDS and (
+                start not in orders or own or not theme_before)):
+            order = lows[start]
+            if order & {*THEME} or not order & {*BLUETOOTH_WORDS} and theme_first:
+                return True
+        if word.low in ("light", "dark") and i > start and words[i - 1].low in ("to", "on"):
+            own = True
+        theme_before = theme_before or i > start and word.low in THEME
+        if word.low not in FILLER:
+            last = word.low
     return False
 
 
@@ -464,14 +519,15 @@ def _version(rest, look):
                    " I started nothing.")
 
 
-def _place(rest, look, this=THIS):
-    """The full path the user means, or None. "this file" asks look, which may be unsure."""
+def _place(rest, look, this=THIS, only_folders=False):
+    """The full path the user means, or None. "this file" asks look, which may be unsure.
+    only_folders: the job needs a folder, so a selected file stands for the folder it is in."""
     if path := rest.path():
         return path
     if "this" in this and (noun := rest.this_what()):
         raise Unsure(f"Which one is this {noun}? I know only this file and this folder.")
     if words := rest.take(*this):
-        return look.this(folder="folder" in words)
+        return look.this("folder" in words, only_folders)
     if (name := rest.take(*PLACES)):
         rest.take("folder")
         return look.folder(PLACES[name])
@@ -513,14 +569,15 @@ def _compare(rest, look):
     if len(parts) < 2:
         return None
     small = {*FILLER, "is", "are", "what", "which", "one", "program", "app", "folder", "file"}
-    jobs = []
     for part in parts:
         while part and part[0].kind == "word" and part[0].low in small:
             part.pop(0)
         while part and part[-1].kind == "word" and part[-1].low in small:
             part.pop()
-        if not part:
-            continue
+    parts = [part for part in parts if part]
+    # The box shows 8 buttons, so each name gets its share, and a button for each one.
+    share, more, jobs = max(1, BUTTONS // max(1, len(parts))), "", []
+    for part in parts:
         if len(part) == 1 and part[0].kind == "path":
             path = full_path(part[0].text)
             jobs.append(Job("path_size", {"path": path}, f"Measure how big this is: {path}"))
@@ -536,8 +593,11 @@ def _compare(rest, look):
                            " full path. I started nothing.")
         rest.named += part
         jobs += [Job("program_size", {"program_id": number}, f"Measure how big {full} is")
-                 for number, full in programs[:8]]
-    return Guess("I measure one at a time, and then you can compare. Which one first?",
+                 for number, full in programs[:share]]
+        if len(programs) > share:
+            more += (f' "{name}" fits {len(programs)} programs, and I show {share}. For another'
+                     " one, type more of its name.")
+    return Guess(f"I measure one at a time, and then you can compare. Which one first?{more}",
                  tuple(jobs))
 
 
@@ -553,10 +613,13 @@ def _size(rest, look):
              "show", "up"}
     while words and words[0].low in small:
         words.pop(0)
+    tail = []
     while words and words[-1].low in small:
-        words.pop()
+        tail.append(words.pop().low)
     name = " ".join(w.text for w in words)      # small words inside a name stay
-    if rest.has_path() or name.lower() in PLACES or _Rest(rest.words).take(*THIS):
+    # "documents" alone may be a kind of file, so "documents folder" is the place.
+    place = name.lower() in PLACES or "folder" in tail and f"{name.lower()} folder" in PLACES
+    if rest.has_path() or place or _Rest(rest.words).take(*THIS):
         if rest.take(*FREE, *MOST):
             return None
         rest.drop(*(small - {*FILLER, *SIZE_WORDS}), "take up", "takes up")
@@ -698,7 +761,7 @@ def _recent(rest, look):
     copy = _Rest(rest.words)
     if copy.path() or copy.take(*FILES) or used:    # so it is about files
         try:
-            folders = (_place(rest, look, THIS_FOLDER),)
+            folders = (_place(rest, look, THIS_FOLDER, only_folders=True),)
         except Unsure as unsure:
             folders, question = unsure.options, unsure.question
     if not (rest.take(*FILES) or used):
@@ -734,7 +797,7 @@ def _largest(rest, look):
         return None
     says = "Show what takes the most space in {}"
     try:
-        place = _place(rest, look)
+        place = _place(rest, look, only_folders=True)
     except Unsure as unsure:
         return Guess(unsure.question, tuple(
             Job("largest_items", {"folder": path}, says.format(path)) for path in unsure.options))
@@ -762,28 +825,33 @@ ONLY_DESKTOP = ("I can save a note only on the Desktop so far, not in another fo
 DEFAULT_NOTE = "note.txt"       # if you give no name. A file that is there is never replaced
 
 
-def _only_about_the_note(text):
-    """Do these words only say how to save the note, such as "in a file called list"?"""
-    words = re.findall(r'"[^"]*"|\u201c[^\u201d]*\u201d|[^\s,;:!?]+', text)
-    for i, word in enumerate(words):
-        low = word.lower().rstrip(".")
-        if not (low in NOTE_OBJECT or low in CAPITAL_WORDS or low.endswith(".txt")
-                or i and words[i - 1].lower() in ("called", "named")):
-            return False
-    return True
+_NOTE_TOKEN = re.compile(r'"[^"]*"|\u201c[^\u201d]*\u201d|[^\s,;:!?]+')
+_BETWEEN = re.compile(r'(?P<name>\b(?:called|named)\s+(?:"[^"]*"|\u201c[^\u201d]*\u201d|\S+))'
+                      r"|[\w'.]+", re.I)
+
+
+def _about_the_note(word, before=None):
+    """Does this word only say how to save the note, as in "in a file called list"?"""
+    low = word.lower().rstrip(".")
+    return (low in NOTE_OBJECT or low in CAPITAL_WORDS or low.endswith(".txt")
+            or before is not None and before.lower() in ("called", "named"))
 
 
 def _text_span(plain):
     """Where the note's own text is, when it has no quotation marks, or None. It ends where
     only words about saving it follow: in "put the box in a file cabinet", "cabinet" is not
     one of those, so the text goes on to the end."""
-    start = None
+    start, says, looked = None, None, False
+    # Between "write" and "says", only words for the note, and its name after "called".
+    other = [m.start() for m in _BETWEEN.finditer(plain)
+             if not m["name"] and m[0].lower() not in NOTE_OBJECT]
     for verb in _VERB.finditer(plain):
-        says = _SAYS.search(plain, verb.end())
-        # Between "write" and "says", only words for the note, and its name after "called".
-        between = re.sub(r'\b(?:called|named)\s+(?:"[^"]*"|\u201c[^\u201d]*\u201d|\S+)', " ",
-                         plain[verb.end():says.start()], flags=re.I) if says else ""
-        if says and all(word.lower() in NOTE_OBJECT for word in re.findall(r"[\w'.]+", between)):
+        if not looked or says and says.start() < verb.end():    # each part is searched once
+            says, looked = _SAYS.search(plain, verb.end()), True
+        if not says:
+            break
+        k = bisect.bisect_left(other, verb.end())
+        if k == len(other) or other[k] >= says.start():
             start = len(plain) - len(plain[says.end():].lstrip())
             break
     if start is None:
@@ -791,9 +859,29 @@ def _text_span(plain):
         start = found and found.end()
     if start is None:
         return None
+    # The words from a place on are only about the note: worked out once, from the end.
+    tokens = list(_NOTE_TOKEN.finditer(plain, start))
+    starts, rest_ok = [t.start() for t in tokens], [True] * (len(tokens) + 1)
+    for k in range(len(tokens) - 1, 0, -1):
+        rest_ok[k] = rest_ok[k + 1] and _about_the_note(tokens[k][0], tokens[k - 1][0])
+
+    def only_about_the_note(at):
+        k = bisect.bisect_left(starts, at)
+        return k == len(tokens) or _about_the_note(tokens[k][0]) and rest_ok[k + 1]
     end = next((found.start() for found in _ENDS.finditer(plain, start) if found.start() > start
-                and _only_about_the_note(plain[found.start():])), len(plain.rstrip()))
+                and only_about_the_note(found.start())), len(plain.rstrip()))
     return (start, end) if end > start else None
+
+
+def _plain_once(text, memo):
+    """(_plain(text), _text_span of it), worked out once for each request. Each sentence of a
+    long request asks again, and each answer reads the whole request. memo lives only while one
+    request is read, so nothing typed is kept."""
+    memo = {} if memo is None else memo
+    if "plain" not in memo:
+        memo["plain"] = _plain(text)
+        memo["span"] = _text_span(memo["plain"])
+    return memo["plain"], memo["span"]
 
 
 def _note_name(words):
@@ -801,21 +889,20 @@ def _note_name(words):
     for before, after in zip(words, words[1:]):
         if before.low in ("called", "named") and before.kind == "word" and after.kind != "path":
             return after
-    files = [w for w in words if w.kind != "path" and w.low.endswith(".txt")]
-    for i, word in enumerate(words):
-        if word in files:
-            back = i - 1
-            while back >= 0 and words[back].low in ("a", "the", "my", "new", "text", "file", "note"):
-                back -= 1
-            if back >= 0 and words[back].low in ("in", "into", "to", "as"):
-                return word
-    files = [w for w in files if not re.search(r"\s", w.text)]
+    files = [i for i, w in enumerate(words) if w.kind != "path" and w.low.endswith(".txt")]
+    for i in files:
+        back = i - 1
+        while back >= 0 and words[back].low in ("a", "the", "my", "new", "text", "file", "note"):
+            back -= 1
+        if back >= 0 and words[back].low in ("in", "into", "to", "as"):
+            return words[i]
+    files = [words[i] for i in files if not re.search(r"\s", words[i].text)]
     if len(files) > 1:
         return Guess("Which one is the file's name? Say, for example: called hello.txt")
     return files[0] if files else None
 
 
-def _note(rest, look, text):
+def _note(rest, look, text, memo=None):
     """Return (result, where the note's own text is), because other rules must not read it."""
     words = [w for w in rest.words if w is not _GAP]
     name = _note_name(words)
@@ -827,14 +914,14 @@ def _note(rest, look, text):
     quotes, span = [w for w in words if w.quoted and w is not name], None
     if len(quotes) == 1:
         span = quotes[0].start, quotes[0].end
-    elif not quotes and (span := _text_span(_plain(text))):
+    elif not quotes and (span := _plain_once(text, memo)[1]):
         if name and span[0] <= name.start < span[1]:
             span = None
     outside = [w for w in words if not (span and span[0] <= w.start and w.end <= span[1])]
     if any(a.kind == "word" and a.low in ("called", "named", "in", "into", "to", "as")
            and b.kind == "path" for a, b in zip(outside, outside[1:])):
         return Nothing(ONLY_DESKTOP), span
-    place = _plain(text)[span[1]:].strip(" ,.") if span and not quotes else ""
+    place = _plain_once(text, memo)[0][span[1]:].strip(" ,.") if span and not quotes else ""
     said = (f' I took "{place}" as where to save it. If it is part of the text, put the text'
             ' in quotation marks.') if re.search(r"\b(?:desktop|notepad|file|note|text)\b", place,
                                                  re.I) else ""
@@ -904,7 +991,7 @@ POINTS_BACK = {*FILLER, *ON, *OFF, *STATE, "its", "it's", "so", "yes", "then", "
                "light", "dark", "not"}
 
 
-def _conditional(words, look, text):
+def _conditional(words, look, text, memo=None):
     """ "If it's off, turn it on": a check, then a change. Each part is read by the same rules.
     REX can't do the "if" itself, so it offers both jobs and asks which first. None if no
     order goes with the "if": in "check if bluetooth is on", "if" means whether."""
@@ -923,13 +1010,82 @@ def _conditional(words, look, text):
         # "turn it on": "it" is what the rest of the request is about
         change = change + [w for w in (*check, *before)
                            if w.low in (*BLUETOOTH_WORDS, *THEME, "windows", "apps")]
-    answer = _match(change, look, text)
+    answer = _match(change, look, text, split=False, memo=memo)
     jobs = (answer,) if isinstance(answer, Job) else getattr(answer, "jobs", ())
     if len(jobs) != 1 or CAPABILITIES[jobs[0].name].risk == "read":
         return None
     about = _subject(check) or ({w.low for w in check} <= POINTS_BACK and (
         _subject(before) or _subject(change)))
-    return Guess(IF, (CHECKS[about], *jobs)) if about else Guess(IF_ONLY, jobs)
+    # What the order alone said stays: the words it did not understand, a warning.
+    said = answer.question.removeprefix("Do you mean this?").strip() if isinstance(
+        answer, Guess) else ""
+    more = f" {said}" if said else ""
+    return Guess(IF + more, (CHECKS[about], *jobs)) if about else Guess(IF_ONLY + more, jobs)
+
+
+THEME_WORDS = (*THEME, "windows", "apps")
+SUBJECT_WORDS = {"bluetooth_state": BLUETOOTH_WORDS, "bluetooth_set": BLUETOOTH_WORDS,
+                 "theme_state": THEME_WORDS, "theme_set": THEME_WORDS}
+OPPOSITES = ("bluetooth_set", "theme_set")     # the jobs that one request can ask both ways
+
+
+def _with_subject(sentence, other, job):
+    """ "is bluetooth on? turn it off": "it" is what the job of the other sentence is about,
+    Bluetooth or the theme, and that sentence's words for it are added. Never a word of a
+    program's name: then the job is about the program, and nothing is added."""
+    kinds, have, add = SUBJECT_WORDS.get(job.name, ()), set(sentence), {}
+    for w in other:
+        if w.low in kinds and w not in have:
+            add.setdefault(w.low, w)
+    return sentence + list(add.values())
+
+
+def _each_sentence(words, look, text, memo=None):
+    """ "Is bluetooth on? Switch to dark mode", "turn off bluetooth. how big is steam": each
+    sentence is read alone, by the same rules. Only if each one alone is a job that REX is sure
+    of, REX offers them all and asks which first. Otherwise None: the rules read the whole
+    request, as they read one sentence."""
+    sentences = []
+    for sentence in _sentences(words, text):
+        while sentence and sentence[0].low in ("and", "then"):
+            sentence = sentence[1:]
+        sentences.append(sentence)
+    if len(sentences) < 2:
+        return None
+
+    def points(sentence):
+        return not _subject(sentence) and {w.low for w in sentence} & {"it", "that", "this", "them"}
+    read = [None] * len(sentences)      # (the words as read, the job)
+    for i, sentence in enumerate(sentences):
+        if points(sentence):
+            if i == 0:
+                continue        # read below, after the sentence that comes next
+            if read[i - 1] is None:
+                return None
+            sentence = _with_subject(sentence, *read[i - 1])     # "it" points back
+        answer = _match(sentence, look, text, split=False, memo=memo)
+        if not isinstance(answer, Job):
+            return None
+        read[i] = sentence, answer
+    if read[0] is None:
+        # "is it off? turn on bluetooth": only in the first sentence may "it" point ahead, and
+        # only in a check. A change is never made from a word that comes after it. If no word
+        # is added ("install orthix on this pc"), the sentence is read as it is.
+        filled = _with_subject(sentences[0], *read[1])
+        answer = _match(filled, look, text, split=False, memo=memo)
+        if not isinstance(answer, Job) or (len(filled) > len(sentences[0])
+                                           and CAPABILITIES[answer.name].risk != "read"):
+            return None
+        read[0] = sentences[0], answer
+    jobs, switches = [], {}
+    for _, job in read:
+        # "turn it on. turn it off": you changed your mind, so the whole request is read as
+        # one. Only a switch can be told both ways; two notes are two notes.
+        if job.name in OPPOSITES and switches.setdefault(job.name, job) != job:
+            return None
+        if job not in jobs:
+            jobs.append(job)
+    return Guess(ONE_FIRST, tuple(jobs)) if len(jobs) > 1 else None
 
 
 def _reads(jobs):
@@ -977,18 +1133,22 @@ def _whole_paths(words, look, skip):
     return words
 
 
-def _match(words, look, text):
+def _match(words, look, text, split=True, memo=None):
+    """split: read each sentence alone, see _each_sentence. Only for the words as typed: a
+    part that a rule reads again may hold words from other sentences. memo: see _plain_once."""
+    memo = {} if memo is None else memo
+
     def fresh(span=None, names=()):
         rest = _Rest(w for w in words if w not in names
                      and not (span and span[0] <= w.start and w.end <= span[1]))
         for phrase in FILLER_PHRASES:
             rest.take(phrase)
         return rest
-    note, span = _note(fresh(), look, text)
+    note, span = _note(fresh(), look, text, memo)
     whole = _whole_paths(words, look, span)
     if whole and whole != words:
         words = whole
-        note, span = _note(fresh(), look, text)
+        note, span = _note(fresh(), look, text, memo)
     # A name is not an order: "a file called cleanup", "Microsoft Update Health Tools".
     name = _note_name(words)
     names = {name} if isinstance(name, _Word) else set()
@@ -1006,7 +1166,11 @@ def _match(words, look, text):
     if unclear and not cant:
         return Guess(QUOTE_IT)
     answer = _conditional([w for w in words if w not in names and not (
-        span and span[0] <= w.start and w.end <= span[1])], look, text)
+        span and span[0] <= w.start and w.end <= span[1])], look, text, memo)
+    if answer is None and note is None and split:
+        # Each sentence was read whole, with its own names, unknown words and refusals.
+        if each := _each_sentence(words, look, text, memo):
+            return each
     if answer is None:
         answer = _choose([note] + [size if rule is _size else rule(fresh(span, names), look)
                                    for rule in RULES])
@@ -1119,12 +1283,13 @@ def route(text, look):
     words = _words(text)
     if not words:
         return Nothing("You typed nothing.")
-    answer = _match(words, look, text)
+    memo = {}       # for this request only, see _plain_once
+    answer = _match(words, look, text, memo=memo)
     if isinstance(answer, Job):
         return answer
-    fixed, changes = _spell(words, _note(_Rest(words), look, text)[1])
+    fixed, changes = _spell(words, _note(_Rest(words), look, text, memo)[1])
     if changes:
-        second = _match(fixed, look, text)
+        second = _match(fixed, look, text, memo=memo)
         read = f"I read {', '.join(changes)}."
         if isinstance(second, Job):
             return Guess(f"{read} Do you mean this?", (second,))

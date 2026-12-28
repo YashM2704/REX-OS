@@ -235,6 +235,15 @@ class InTheBox(Boxed):
         self.assertEqual(self.box.entry["state"], "normal")
         self.assertIsNone(self.box.job)
 
+    def test_after_an_error_a_reading_job_is_stopped_and_not_heard_again(self):
+        self.send("is bluetooth on")
+        process, number = self.process, self.box.number
+        self.box.error(ValueError, ValueError(), None)
+        self.assertTrue(process.killed)
+        self.assertNotEqual(self.box.number, number)    # its last words are not shown
+        self.assertIsNone(self.box.job)
+        self.assertIn("Something went wrong inside REX: ValueError", self.output())
+
     def test_every_job_has_a_text_for_its_answer(self):
         self.assertEqual(set(front.SHOW), set(CAPABILITIES))
         text = front.result_text("theme_set", {"old": {"apps": "dark", "windows": "dark"},
@@ -334,13 +343,13 @@ class NothingSaved(Boxed):
 
 
 class LookUps(unittest.TestCase):
-    def this(self, answer, folder):
+    def this(self, answer, folder, only_folders=False):
         look = front.Look(5)
         with mock.patch.object(front.look, "window", return_value="the window") as window, \
                 mock.patch.object(front.look, "explorer_tabs", return_value=[]), \
                 mock.patch.object(refer, "this_file", return_value=answer):
             try:
-                result = look.this(folder)
+                result = look.this(folder, only_folders)
             except router.Unsure as unsure:
                 result = unsure.question, unsure.options
             look.found or self.fail()
@@ -355,8 +364,21 @@ class LookUps(unittest.TestCase):
         self.assertEqual(self.this(file, False), r"C:\a.txt")
         self.assertEqual(self.this(folder, True), r"C:\a")
         self.assertEqual(self.this(folder, False), (folder.question, folder.options))
-        self.assertEqual(self.this(other, True), (other.question, other.options))
-        self.assertEqual(self.this(file, True)[1], (r"C:\a.txt",))
+        # "this folder" with a file selected: "how big", "which language" and "the classes"
+        # can read the file, so REX asks about it.
+        self.assertEqual(self.this(file, True),
+                         ("A file is selected, not a folder. Do you mean this file?", (file.path,)))
+        # A job that needs a folder: the folder that the file is in.
+        self.assertEqual(self.this(file, True, True), (front.FILE_SELECTED, ("C:\\",)))
+        several = refer.Ask("You have 2 items selected. Which one?", (r"C:\a\b.txt", r"C:\c"))
+        with mock.patch.object(front, "_is_folder", lambda path: path in (r"C:\a", r"C:\c")):
+            self.assertEqual(self.this(other, True, True), (other.question, other.options))
+            self.assertEqual(self.this(several, True, True),
+                             (several.question + front.IN_ITS_FOLDER, (r"C:\a", r"C:\c")))
+            self.assertEqual(self.this(several, True), (several.question, several.options))
+            self.assertEqual(self.this(several, False), (several.question, several.options))
+        with mock.patch.object(front, "_is_folder", return_value=None):     # another computer
+            self.assertEqual(self.this(several, True, True), (several.question, several.options))
 
     def test_a_path_on_another_computer_is_never_looked_at(self):
         """No drive is touched: the drive type and the look are stand-ins."""

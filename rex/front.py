@@ -31,7 +31,7 @@ from rex.capabilities import CAPABILITIES
 SHORTCUT = "Ctrl+Alt+R", win32con.MOD_CONTROL | win32con.MOD_ALT, ord("R")
 NO_REPEAT = 0x4000              # holding the keys down counts once
 TAKEN = 1409                    # Windows' error code: another program has this shortcut
-MOST_BUTTONS = 8
+MOST_BUTTONS = router.BUTTONS
 # The taskbar, Alt+Tab and the Start menu. They come to the front on the way back to the box.
 SHELL = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "XamlExplorerHostIslandWindow",
          "MultitaskingViewFrame", "TaskSwitcherWnd", "ForegroundStaging",
@@ -60,11 +60,26 @@ _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _kernel32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
 _kernel32.GetDriveTypeW.restype = wintypes.UINT
 DRIVE_UNKNOWN, DRIVE_REMOTE = 0, 4      # what GetDriveTypeW says
+FILE_SELECTED = "A file is selected, not a folder. Do you mean the folder that it is in?"
+IN_ITS_FOLDER = " For a file, I offer the folder that it is in."
 
 
 def _drive_type(root):
     """What kind of drive "D:\\" is, as Windows reports it."""
     return _kernel32.GetDriveTypeW(root)
+
+
+def _on_this_computer(path):
+    """False for a network path, and for a drive that Windows says is a network drive (Z: mapped
+    to \\\\server\\share). Looking at those would reach another computer."""
+    drive = os.path.splitdrive(path)[0]
+    return bool(drive) and drive[0] not in "\\/" and _drive_type(drive + "\\") not in (
+        DRIVE_UNKNOWN, DRIVE_REMOTE)
+
+
+def _is_folder(path):
+    """Is this a folder? None, without looking, if it is not on this computer."""
+    return os.path.isdir(path) if _on_this_computer(path) else None
 
 
 def result_text(name, result):
@@ -102,11 +117,7 @@ class Look:
         network drive (Z: mapped to \\\\server\\share), so that typing one never reaches another
         computer. Not caught: a link inside a folder on this computer that leads to another
         one. Windows follows such a link when it looks."""
-        drive = os.path.splitdrive(path)[0]
-        if not drive or drive[0] in "\\/" or _drive_type(drive + "\\") in (DRIVE_UNKNOWN,
-                                                                             DRIVE_REMOTE):
-            return None
-        return os.path.exists(path)
+        return os.path.exists(path) if _on_this_computer(path) else None
 
     def programs(self, name):
         with closing(store.connect()) as db:
@@ -115,15 +126,23 @@ class Look:
                                     " programs. Run: python -m rex.store")
             return size.find(db, name)
 
-    def this(self, folder):
-        """What "this file" or "this folder" means. Read only when a request says it."""
+    def this(self, folder, only_folders=False):
+        """What "this file" or "this folder" means. Read only when a request says it.
+        only_folders: the job needs a folder, so a selected file stands for its folder."""
         if self.found is None:
             now = look.window(self.hwnd) if self.hwnd else None
             self.found = refer.this_file(now, look.explorer_tabs())
         if isinstance(self.found, refer.Ask):
             if folder and self.found.question == refer.FOLDER_SELECTED:
                 return self.found.options[0]        # you said "folder", so that is answered
-            raise router.Unsure(self.found.question, self.found.options)
+            options = self.found.options
+            if only_folders:
+                options = tuple(dict.fromkeys(path if _is_folder(path) is not False else
+                                              os.path.dirname(path) for path in options))
+            more = IN_ITS_FOLDER if options != self.found.options else ""
+            raise router.Unsure(self.found.question + more, options)
+        if only_folders:
+            raise router.Unsure(FILE_SELECTED, (os.path.dirname(self.found.path),))
         if folder:
             raise router.Unsure("A file is selected, not a folder. Do you mean this file?",
                                 (self.found.path,))
@@ -249,17 +268,26 @@ class Box:
         if self.changing():
             self.say(self.lines(WAIT_FOR_CHANGE))
             return False
+        self.clear()
+        self.last_window = 0
+        self.root.withdraw()
+        return True
+
+    def clear(self):
+        """Drop your words and the answer, and stop a job that only reads. Not while a change
+        is waiting or running: see changing()."""
+        self.drop_job()
+        self.entry.delete("1.0", "end")
+        self.say("")
+        self.offer(())
+
+    def drop_job(self):
+        """Stop a job that only reads, and don't show what it says after this."""
         if self.process and self.process.poll() is None:
             self.process.kill()     # REX started it, and it only reads
         self.number += 1
         self.process = self.job = None
-        self.last_window = 0
         self.unlock()
-        self.entry.delete("1.0", "end")
-        self.say("")
-        self.offer(())
-        self.root.withdraw()
-        return True
 
     def stop(self):
         if self.close():
@@ -276,8 +304,7 @@ class Box:
             return
         self.say(f"Something went wrong inside REX: {kind.__name__}")
         if not self.changing():
-            self.process = self.job = None
-            self.unlock()
+            self.drop_job()
 
     # --- one request
 
