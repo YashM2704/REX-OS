@@ -4,8 +4,11 @@ The live runner, with stand-ins: the worker is a stand-in, the look-ups are made
 box is made but never shown. No test reads a real window or file.
 """
 import ast
+import collections
+import contextlib
 import sys
 import tempfile
+import time
 import tkinter as tk
 import unittest
 from pathlib import Path
@@ -22,9 +25,17 @@ import test_front  # noqa: E402
 import test_sentences  # noqa: E402
 from sentences import A, B, Said  # noqa: E402
 
+ENDED = {"status": "no_answer", "reason": "The stand-in worker ended."}
+
 
 def said(id, text):
     return Said(id, text, "", (), (), "")
+
+
+def kept_counts():
+    """The counts that the answers kept in sentences.py give."""
+    return collections.Counter("read" if s.started else "buttons" if s.buttons else "none"
+                               for s in (*A, *B))
 
 
 class Live(unittest.TestCase):
@@ -34,7 +45,7 @@ class Live(unittest.TestCase):
         self.root = tk.Tk()
         self.root.withdraw()
         self.addCleanup(self.end)
-        self.started = []
+        self.started, self.jobs_end = [], False
         for patch in (mock.patch.object(store, "DATABASE", Path(temp.name) / "rex.db"),
                       mock.patch.object(self.root, "deiconify", lambda: None),
                       mock.patch.object(win32gui, "GetForegroundWindow", lambda: 5),
@@ -54,18 +65,48 @@ class Live(unittest.TestCase):
         except tk.TclError:
             pass
 
-    def runner(self, sentences=(*A, *B)):
-        return live_sentences.Runner(self.root, sentences, self.start,
-                                     lambda hwnd: test_sentences.Look())
+    def runner(self, sentences=(*A, *B), gap=live_sentences.GAP, look=test_sentences.Look):
+        runner = live_sentences.Runner(self.root, sentences, self.start, lambda hwnd: look(), gap)
+        runner.box.poll()       # reads what the stand-in worker says
+
+        def stop_timers():
+            with contextlib.suppress(tk.TclError):
+                runner.cancel()
+                if runner.box.timer:
+                    self.root.after_cancel(runner.box.timer)
+        self.addCleanup(stop_timers)
+        return runner
 
     def start(self, name, job_input, database):
         self.started.append(name)
         process = test_front.Process()
+        if self.jobs_end:
+            process.says.append(ENDED)
+            process.go.set()
         self.addCleanup(process.go.set)     # so its thread ends with the test
         return process
 
+    def pump(self, until, seconds=10):
+        """Let Tk handle its events until until() is true."""
+        end = time.monotonic() + seconds
+        while not until():
+            self.assertLess(time.monotonic(), end, "waited too long")
+            self.root.update()
+            time.sleep(0.005)
+
+    def pump_for(self, seconds):
+        end = time.monotonic() + seconds
+        self.pump(lambda: time.monotonic() > end, seconds + 5)
+
     def panel(self, runner):
         return runner.panel["text"]
+
+    def output(self, runner):
+        return runner.box.output.get("1.0", "end-1c")
+
+    def assert_counts(self, runner, counts):
+        for kind, label in live_sentences.COUNTS[:4]:
+            self.assertIn(f"\n{label}: {counts[kind]}\n", self.panel(runner) + "\n")
 
     def test_all_32_run_and_the_runner_starts_no_change(self):
         runner = self.runner()
@@ -77,26 +118,109 @@ class Live(unittest.TestCase):
                 continue
             seen.append(runner.current())
             self.assertIn(runner.current(), self.panel(runner))
-            self.assertNotIn("password", runner.box.output.get("1.0", "end-1c").lower())
+            self.assertNotIn("password", self.output(runner).lower())
             if runner.current() in live_sentences.NEVER_START:
                 self.assertIsNone(runner.started)
         self.assertEqual(seen, [s.id for s in (*A, *B)])
         self.assertEqual({CAPABILITIES[name].risk for name in self.started}, {"read"})
-        self.assertIn("All sentences are done", self.panel(runner))
+        self.assertIn("All 32 sentences are done", self.panel(runner))
+        self.assert_counts(runner, kept_counts())
 
-    def test_a_change_is_only_a_button_and_only_your_press_starts_it(self):
-        runner = self.runner([said("X1", 'write "hi" in a.txt')])
+    def test_run_all_types_every_sentence_waits_at_b19_and_ends_with_counts_only(self):
+        self.jobs_end = True
+        runner = self.runner(gap=1)
+        runner.run_all()
+        self.assertEqual(runner.next_button["state"], "disabled")
+        self.pump(lambda: runner.waiting)
+        self.assertEqual(runner.current(), "B18")
+        self.assertIn("press Continue", self.panel(runner))
+        self.pump_for(0.3)
+        self.assertEqual(runner.current(), "B18")       # it waits for you
+        runner.continue_button.invoke()
+        self.assertEqual(runner.current(), "B19")
+        self.pump(lambda: runner.done)
+        self.assertEqual(len(self.started), kept_counts()["read"])
+        self.assertEqual({CAPABILITIES[name].risk for name in self.started}, {"read"})
+        panel = self.panel(runner)
+        self.assertIn("All 32 sentences are done", panel)
+        self.assert_counts(runner, kept_counts())
+        self.assertEqual(kept_counts()["change"], 0)
+        for s in (*A, *B):
+            self.assertNotIn(s.text, panel)
+            self.assertNotIn(s.id, panel)
+        for button in (runner.next_button, runner.all_button, runner.pause_button,
+                       runner.stop_button, runner.continue_button):
+            self.assertEqual(button["state"], "disabled")
+
+    def test_run_all_waits_until_a_reading_job_ends(self):
+        runner = self.runner([said("X1", "how big is steam"), said("X2", "is bluetooth on")],
+                             gap=1)
+        runner.run_all()
+        self.assertEqual(runner.current(), "X1")
+        process = runner.box.process
+        self.pump_for(0.4)
+        self.assertEqual(runner.current(), "X1")
+        self.assertIn("Working...", self.output(runner))
+        process.says.append(ENDED)
+        process.go.set()
+        self.pump(lambda: runner.current() == "X2")
+        self.assertFalse(process.killed)
+        self.assertEqual(self.started, ["program_size", "bluetooth_state"])
+
+    def test_pause_waits_resume_goes_on_and_stop_ends_run_all(self):
+        runner = self.runner([said(f"X{i}", "set a timer of 30 secs") for i in range(1, 5)],
+                             gap=150)
+        runner.run_all()
+        self.assertEqual(runner.current(), "X1")
+        runner.pause_button.invoke()
+        self.assertEqual(runner.pause_button["text"], "Resume")
+        self.assertEqual(runner.next_button["state"], "normal")
+        self.pump_for(0.4)
+        self.assertEqual(runner.current(), "X1")
+        runner.pause_button.invoke()
+        self.assertEqual(runner.pause_button["text"], "Pause")
+        self.pump(lambda: runner.current() == "X2")
+        runner.stop_button.invoke()
+        self.assertIn("Run all stopped after 2 of 4", self.panel(runner))
+        self.assertIn("No job picked: 2", self.panel(runner))
+        self.pump_for(0.4)
+        self.assertEqual(runner.current(), "X2")
+        runner.next_button.invoke()     # Next still types one at a time
+        self.assertEqual(runner.current(), "X3")
+
+    def test_a_change_only_shows_its_level_even_when_you_press_it(self):
+        runner = self.runner([said("X1", 'write "hi" in a.txt'),
+                              said("X2", "bluetooth on kar do yaar")])
         runner.next()
+        self.assertIn("level 2, quick yes", self.output(runner))
+        self.assertIn("started nothing", self.output(runner))
+        self.assertEqual(runner.box.buttons.winfo_children(), [])
+        runner.next()
+        self.assertEqual([job.name for job in runner.offered], ["bluetooth_set"])
+        button = runner.box.buttons.winfo_children()[0]
+        self.assertIn("level 1 in the plan", button["text"])
+        button.invoke()                 # you press it
+        self.assertIn("level 1, just do it", self.output(runner))
+        self.assertIsNone(runner.box.job)
         self.assertEqual(self.started, [])
-        self.assertIn("never starts a change", runner.box.output.get("1.0", "end-1c"))
-        self.assertEqual([j.name for j in runner.offered], ["desktop_note"])
-        runner.box.buttons.winfo_children()[0].invoke()     # you press it
-        self.assertEqual(self.started, ["desktop_note"])
+        with self.assertRaises(live_sentences.Refused):
+            runner.start("bluetooth_set", {"state": "on"}, store.DATABASE)
+        runner.next()
+        self.assert_counts(runner, collections.Counter(change=1, buttons=1))
+
+    def test_every_change_has_its_planned_level(self):
+        changes = {name for name, c in CAPABILITIES.items() if c.risk != "read"}
+        self.assertLessEqual(set(live_sentences.PLANNED_LEVEL), changes)
+        self.assertEqual({name: live_sentences.level(name) for name in changes},
+                         {"bluetooth_set": 1, "theme_set": 1, "desktop_note": 2,
+                          "program_update": 2, "package_install": 2})
+        self.assertEqual(live_sentences.level("a_new_job"), 3)
 
     def test_tasks_2_7_9_and_10_start_nothing_even_from_a_button(self):
         for id in sorted(live_sentences.NEVER_START):
             runner = self.runner([said(id, "how big is steam"), said(id, "turn on bluetooth?")])
             runner.next()
+            self.assertEqual(runner.counts["held"], 1)
             runner.next()
             for button in runner.box.buttons.winfo_children():
                 button.invoke()
@@ -108,12 +232,49 @@ class Live(unittest.TestCase):
         runner = self.runner(B[17:19])
         runner.next()
         self.assertEqual(runner.current(), "B18")
+        self.assertEqual(runner.continue_button["state"], "disabled")
         runner.next()
         self.assertEqual(runner.current(), "B18")
         self.assertIn("harmless file", self.panel(runner))
+        self.assertEqual(runner.continue_button["state"], "normal")
         self.assertEqual(runner.box.entry.get("1.0", "end-1c"), "")
         runner.next()
         self.assertEqual(runner.current(), "B19")
+        self.assertEqual(runner.continue_button["state"], "disabled")
+
+    def test_run_all_pressed_at_the_warning_still_waits_for_continue(self):
+        runner = self.runner(B[17:19], gap=1)
+        runner.next()
+        runner.next()
+        self.assertTrue(runner.waiting)
+        runner.run_all()
+        self.pump_for(0.3)
+        self.assertEqual(runner.current(), "B18")
+        runner.continue_button.invoke()
+        self.assertEqual(runner.current(), "B19")
+
+    def test_an_error_after_continue_stops_run_all_and_says_so(self):
+        class Breaks(test_sentences.Look):
+            def this(self, folder, only_folders=False):
+                raise OSError("stand-in")
+        runner = self.runner(B[17:20], gap=1, look=Breaks)
+        runner.run_all()
+        self.pump(lambda: runner.waiting)
+        runner.continue_button.invoke()
+        self.assertIn("OSError", self.output(runner))
+        self.assertFalse(runner.auto)
+        self.assertIn("error inside REX", self.panel(runner))
+        self.assertEqual(runner.next_button["state"], "normal")
+        self.assertEqual(runner.all_button["state"], "normal")
+
+    def test_stop_at_the_warning_still_says_to_put_a_harmless_file_in_front(self):
+        runner = self.runner(B[17:19], gap=1)
+        runner.run_all()
+        self.pump(lambda: runner.waiting)
+        runner.stop_button.invoke()
+        self.assertIn("Run all stopped", self.panel(runner))
+        self.assertIn(live_sentences.HARMLESS_FILE.format("B19"), self.panel(runner))
+        self.assertEqual(runner.continue_button["state"], "normal")
 
     def test_next_stops_a_reading_job_and_drops_its_words(self):
         runner = self.runner([said("X1", "how big is steam"), said("X2", "is bluetooth on")])
@@ -123,13 +284,12 @@ class Live(unittest.TestCase):
         self.assertTrue(process.killed)
         self.assertEqual(runner.box.entry.get("1.0", "end-1c"), "is bluetooth on")
 
-    def test_next_waits_while_a_change_that_you_pressed_is_open(self):
-        runner = self.runner([said("X1", 'write "hi" in a.txt'), said("X2", "is bluetooth on")])
-        runner.next()
-        runner.box.buttons.winfo_children()[0].invoke()
-        runner.next()
-        self.assertEqual(runner.current(), "X1")
-        self.assertIn(front.WAIT_FOR_CHANGE, runner.box.output.get("1.0", "end-1c"))
+    def test_closing_the_box_ends_run_all(self):
+        runner = self.runner([said("X1", "set a timer"), said("X2", "set a timer")])
+        runner.run_all()
+        self.assertIsNotNone(runner.timer)
+        runner.box.stop()
+        self.assertIsNone(runner.timer)
 
     def test_the_runner_keeps_nothing(self):
         """No file, log or database is written, and only fixed words are printed."""
