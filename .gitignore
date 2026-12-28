@@ -23,6 +23,3 @@ dist/
 .idea/
 Thumbs.db
 desktop.ini
-
-# Local planning - not published
-REX_SESSION_PROMPTS.md
