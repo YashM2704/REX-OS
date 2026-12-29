@@ -1053,10 +1053,14 @@ POINTERS = "it", "its", "that", "this", "them"
 
 def _points(sentence):
     """The word in a sentence that points to what another sentence is about, or None: "it" in
-    "turn it off", or "off" in "turn on bluetooth! off", where "off" has nothing else."""
+    "turn it off", or "off" in "turn on bluetooth! off", where "off" has nothing else. "This"
+    and "that" point only when they stand alone: "this folder", "this week" say what they are."""
     if _subject(sentence):
         return None
-    if pointer := next((w.low for w in sentence if w.low in POINTERS), None):
+    low = [w.low for w in sentence]
+    if pointer := next((word for i, word in enumerate(low) if word in POINTERS and (
+            word not in ("this", "that") or i + 1 == len(low) or low[i + 1] in POINTS_BACK)),
+            None):
         return pointer
     if all(w.low in POINTS_BACK for w in sentence):
         return next((w.low for w in sentence if w.low in (*ON, *OFF)), None)
@@ -1073,10 +1077,12 @@ def _why(answer):
                   said)
     why = " ".join(part for part in re.split(r"(?<=[.?!])\s+", said)
                    if part and "button" not in part and not part.endswith("?"))
-    if not why and getattr(answer, "jobs", ()):
-        why = "I am not sure it means " + " or ".join(
-            f'"{job.says}"' for job in answer.jobs) + "."
-    return why
+    return why or _not_sure(getattr(answer, "jobs", ()))
+
+
+def _not_sure(jobs):
+    return "I am not sure it means " + " or ".join(f'"{job.says}"' for job in jobs) + "." if (
+        jobs) else ""
 
 
 def _takes_back(sentence, job):
@@ -1182,11 +1188,14 @@ def _each_sentence(words, look, text, memo=None):
     unclear = [one for i, one in enumerate(unclear) if i not in back]
     said = [guessed] if guessed and jobs else []
     for sentence, as_read, answer in unclear:
-        pointer = _points(sentence)
-        if pointer and (answer is None or len(as_read) == len(sentence)):   # nothing filled in
+        pointer, filled = _points(sentence), answer is not None and len(as_read) > len(sentence)
+        if filled and getattr(answer, "jobs", ()):
+            why = _not_sure(answer.jobs)    # not its why: that may name the words REX added
+        elif pointer:
             why = (f'I don\'t know what "{pointer}" is there.' if pointer in POINTERS else
                    f'I don\'t know what "{pointer}" is for.') + (
-                f" {_why(answer)}" if isinstance(answer, Nothing) and answer.reason != CAN else "")
+                f" {_why(answer)}" if isinstance(answer, Nothing) and answer.reason != CAN
+                and not filled else "")
         else:
             why = _why(answer)
         said.append(NOT_CLEAR.format(_shown(sentence, text), why))

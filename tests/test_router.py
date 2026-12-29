@@ -543,6 +543,33 @@ class Router(unittest.TestCase):
             self.assertNotIn("button", lines[0], text)
             self.assertNotIn("?", lines[0].split('". ', 1)[1], text)
 
+    def test_this_before_a_thing_or_a_time_points_to_nothing_else(self):
+        """ "this folder", "this week" say what they are. Only a "this" or "that" that stands
+        alone ("turn that off", "how big is this") may point to another sentence."""
+        check = router.CHECKS["bluetooth"]
+        on, off = (Job("bluetooth_set", {"state": state}, f"Turn Bluetooth {state}")
+                   for state in ("on", "off"))
+        folder = route("how big is this folder", Look())
+        week = route("list files i changed this week", Look())
+        for text, jobs in (("how big is this folder? turn bluetooth off", (folder, off)),
+                           ("list files i changed this week. turn on bluetooth", (week, on)),
+                           ("is bluetooth on? how big is this folder", (check, folder)),
+                           ("turn off bluetooth. list files i changed this week", (off, week))):
+            answer = route(text, Look())
+            self.assertEqual((answer.question, answer.jobs), (router.ONE_FIRST, jobs), text)
+        # A sentence that points is still named. Its why never says that REX did not
+        # understand a word that REX added from the other sentence.
+        for text, named, why in (
+                ("is bluetooth on? turn that off", "turn that off",
+                 'not sure it means "Turn Bluetooth off"'),
+                ("is bluetooth on? how big is it", "how big is it", 'what "it" is'),
+                ("turn off bluetooth. how big is this", "how big is this", 'what "this" is')):
+            answer = route(text, Look())
+            line = next(line for line in answer.question.split("\n")
+                        if line.startswith(f'Not clear: "{named}"'))
+            self.assertIn(why, line, text)
+            self.assertNotIn("understand", line, text)
+
     def test_many_sentences_look_for_a_note_once(self):
         # Short sentences with a word for a note, such as "make": the note's own text is looked
         # for once in the whole request, not once more for each sentence. Each look reads the
