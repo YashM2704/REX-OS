@@ -6,17 +6,27 @@ It asks at the change's approval level (see rex/capabilities.py):
 - Level 2, the quick yes: Y is a yes. N, Esc and every other key are a no. Enter is a no too,
   because it is the key people press most to send a message.
 
-Only real key presses count. The window reads the keyboard through Raw Input, which
-Windows sends only to the window in front, and which names the keyboard a key came from.
-A key sent by a program names no keyboard. There is no text box and no button, so there
-is nothing a program could fill in or click. The keys are never saved.
+Only real key presses and clicks count. The window reads the keyboard, and at level 2 the
+mouse, through Raw Input (see rex/rawinput.py): Windows sends it only to the window in front,
+and it names the device that a key or click came from. A key or click sent by a program names
+no device. There is no text box and no button control, so a message from a program can't fill
+in or press anything: the window draws its Yes and No itself, and a click on them counts only
+through Raw Input. A click on Yes counts only a second after the window came to the front, and
+only once the mouse has taken the pointer off Yes since then: a click where the pointer already
+was was meant for whatever was there before. The keys and clicks are never saved.
 
-Limit: another program can still paint over the window, or imitate a keyboard with a
-driver. Only Windows Hello protects against that.
+The window is always drawn dark on light, whatever the Windows theme, and the button under the
+pointer is lit, so you see which one a click would hit.
+
+Limit: another program can still paint over the window, imitate a keyboard or mouse with a
+driver, move the pointer onto Yes just as you click, or change how the pointer looks so that it
+seems to point somewhere else (the lit button still shows where it points). Only Windows Hello
+protects against that.
 
 Run:  python -m rex.approve          try the window with a code. It changes nothing.
       python -m rex.approve quick    try the quick yes. It changes nothing.
 """
+import collections
 import ctypes
 import os
 import re
@@ -34,17 +44,24 @@ import win32gui
 import winerror
 
 from rex.files import NoAnswer
+from rex.rawinput import KEYBOARD, MOUSE, keyboards, listen, mice, read_key, read_mouse
 
 SECONDS = 300       # no answer in this time means no
 SETTLE = 1.0        # keys in the first second don't count: they were meant for another window.
                     # After such a key, none counts until the keyboard was quiet this long
 WM_INPUT = 0x00FF
-RID_INPUT, KEYBOARD = 0x10000003, 1
 TOO_SOON = "Too soon. Wait a second, then type the code again."
 TOO_SOON_QUICK = "Too soon. Wait a second before you answer."   # it never names the yes
 YES_KEY, NO_KEY = ord("Y"), ord("N")     # the quick yes, and its no
 NOT_VISIBLE = ("This window is not fully visible, so your keys don't count. Press Esc and start"
                " again.")
+CLICK_NOT_VISIBLE = "This window is not fully visible, so your click doesn't count."
+NOT_A_MOUSE = ("That click came from no mouse or touchpad that Windows names, so it doesn't"
+               " count.")      # like TOO_SOON_QUICK, it never names the yes
+LIT = 0xF7E4CC          # the light blue of the button under the pointer, as Windows writes it
+ALREADY_THERE = ("The pointer was already there when this window came up, so that click"
+                 " doesn't count.")     # and nor does this one
+BUTTONS = object()      # where the window draws Yes and No, at level 2
 CODE_LETTERS = "BCDFGHJKMNPQRTVWXZ"    # no vowels, so a code is never a word. No L, S or Y,
                                         # which look like other characters
 WIDTHS = 620, 900, 1200     # it uses the first in which everything fits on the screen. In
@@ -65,63 +82,26 @@ _DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, wintypes.LPVOI
                                    wintypes.DWORD]
 DWMWA_CLOAKED = 14
 _user32.GetMessageTime.restype = wintypes.LONG
+_user32.GetMessagePos.restype = wintypes.DWORD
 _GetTickCount = ctypes.WinDLL("kernel32").GetTickCount
 _GetTickCount.restype = wintypes.DWORD
-
-
-class _Device(ctypes.Structure):
-    _fields_ = [("page", wintypes.USHORT), ("usage", wintypes.USHORT),
-                ("flags", wintypes.DWORD), ("hwnd", wintypes.HWND)]
-
-
-class _RawKey(ctypes.Structure):
-    _fields_ = [("type", wintypes.DWORD), ("size", wintypes.DWORD),
-                ("device", wintypes.HANDLE), ("wparam", wintypes.WPARAM),
-                ("scan", wintypes.USHORT), ("flags", wintypes.USHORT),
-                ("reserved", wintypes.USHORT), ("key", wintypes.USHORT),
-                ("message", wintypes.UINT), ("extra", wintypes.ULONG)]
-
-
-class _Listed(ctypes.Structure):
-    _fields_ = [("device", wintypes.HANDLE), ("type", wintypes.DWORD)]
-
-
-_HEADER = _RawKey.scan.offset
-_user32.GetRawInputData.argtypes = [wintypes.LPARAM, wintypes.UINT, wintypes.LPVOID,
-                                    ctypes.POINTER(wintypes.UINT), wintypes.UINT]
-_user32.GetRawInputData.restype = wintypes.UINT
-_user32.GetRawInputDeviceList.argtypes = [wintypes.LPVOID, ctypes.POINTER(wintypes.UINT),
-                                          wintypes.UINT]
-_user32.GetRawInputDeviceList.restype = wintypes.UINT
-_user32.RegisterRawInputDevices.argtypes = [ctypes.POINTER(_Device), wintypes.UINT, wintypes.UINT]
-
-
-def keyboards():
-    """The keyboards that Windows says are connected now."""
-    count = wintypes.UINT(0)
-    size = ctypes.sizeof(_Listed)
-    _user32.GetRawInputDeviceList(None, ctypes.byref(count), size)
-    listed = (_Listed * (count.value + 8))()
-    count = wintypes.UINT(len(listed))
-    found = _user32.GetRawInputDeviceList(listed, ctypes.byref(count), size)
-    if found == 0xFFFFFFFF:
-        return set()
-    return {d.device for d in listed[:found] if d.type == KEYBOARD and d.device}
-
-
-def read_key(lparam):
-    """Return (keyboard or None, key code, is it going down), or None if it is no real input."""
-    raw, size = _RawKey(), wintypes.UINT(ctypes.sizeof(_RawKey))
-    got = _user32.GetRawInputData(lparam, RID_INPUT, ctypes.byref(raw), ctypes.byref(size), _HEADER)
-    if got == 0xFFFFFFFF or got == 0 or raw.type != KEYBOARD:
-        return None
-    return raw.device, raw.key, not raw.flags & 1
 
 
 def _queued():
     """How long the message handled now waited for this window, in seconds. So a key counts
     from when it was pressed, not from when the window got to it."""
     return ((_GetTickCount() - _user32.GetMessageTime()) & 0xFFFFFFFF) / 1000
+
+
+def _pointer():
+    """Where the pointer was when the message handled now was made, on the screen."""
+    both = _user32.GetMessagePos()
+    return ctypes.c_short(both & 0xFFFF).value, ctypes.c_short(both >> 16).value
+
+
+def _pointer_now():
+    """Where the pointer is now, on the screen."""
+    return win32api.GetCursorPos()
 
 
 def new_code():
@@ -199,6 +179,11 @@ class _Window:
             "This has NOT passed a test on this computer yet.")
         self.fonts = []
         self.hwnd = None
+        self.yes_box = self.no_box = None   # where Yes and No are, in the window's own pixels
+        self.pressed = None     # the mouse, and Yes or No, where the main button went down
+        self.away = False       # has the pointer been off Yes since the window came up?
+        self.hover = None       # "yes", "no" or None: the button under the pointer, lit
+        self.clicks = collections.Counter()     # counted or why not. Never where
 
     def run(self):
         _SetThreadDpiAwarenessContext(-4)
@@ -206,7 +191,7 @@ class _Window:
         window_class.lpszClassName = f"REX approval {os.getpid()} {id(self)}"
         window_class.hInstance = win32api.GetModuleHandle(None)
         window_class.hCursor = win32gui.LoadCursor(0, win32con.IDC_ARROW)
-        window_class.hbrBackground = win32con.COLOR_WINDOW + 1
+        window_class.hbrBackground = win32gui.GetStockObject(win32con.WHITE_BRUSH)
         window_class.lpfnWndProc = self.message
         atom = win32gui.RegisterClass(window_class)
         style = win32con.WS_CAPTION | win32con.WS_SYSMENU
@@ -226,13 +211,16 @@ class _Window:
         finally:
             win32gui.UnregisterClass(atom, window_class.hInstance)
 
-    def _ask(self, style):
-        self.scale = _GetDpiForWindow(self.hwnd) / 96
+    def make_fonts(self):
         for size, weight in ((15, 400), (15, 700)):
             font = win32gui.LOGFONT()
             font.lfFaceName, font.lfWeight = "Segoe UI", weight
             font.lfHeight = -round(size * self.scale)
             self.fonts.append(win32gui.CreateFontIndirect(font))
+
+    def _ask(self, style):
+        self.scale = _GetDpiForWindow(self.hwnd) / 96
+        self.make_fonts()
         screen = win32api.MonitorFromPoint((0, 0), win32con.MONITOR_DEFAULTTOPRIMARY)
         left, top, right, bottom = win32api.GetMonitorInfo(screen)["Work"]
         for units in WIDTHS:
@@ -257,7 +245,8 @@ class _Window:
             win32gui.SetForegroundWindow(self.hwnd)
         except win32gui.error:
             win32gui.FlashWindow(self.hwnd, True)  # the user has to click the window first
-        self.start = self.front_since = time.monotonic()
+        self.start = time.monotonic()
+        self.came_to_front(self.start)
         shown = None
         while self.typed.answer is None and time.monotonic() - self.start < SECONDS:
             if win32gui.PumpWaitingMessages():
@@ -275,10 +264,7 @@ class _Window:
         return self.typed.answer is True
 
     def _listen(self, on):
-        # No "background" flag, so Windows sends keys only while this window is in front.
-        device = _Device(1, 6, 0 if on else 1, self.hwnd if on else None)
-        return bool(_user32.RegisterRawInputDevices(ctypes.byref(device), 1,
-                                                    ctypes.sizeof(device)))
+        return listen(self.hwnd, (KEYBOARD, MOUSE) if self.typed.level == 2 else (KEYBOARD,), on)
 
     def message(self, hwnd, message, wparam, lparam):
         if message == WM_INPUT:
@@ -286,7 +272,7 @@ class _Window:
         elif message == win32con.WM_ACTIVATE:
             self.typed.text = ""            # start again after a switch to another window
             self.typed.held.clear()
-            self.front_since = time.monotonic()
+            self.came_to_front()
         elif message == win32con.WM_WINDOWPOSCHANGING and self.place:
             # Nobody may move, shrink or hide the window while it asks.
             position = ctypes.cast(lparam, ctypes.POINTER(_WindowPos))[0]
@@ -307,14 +293,24 @@ class _Window:
 
     def _input(self, hwnd, lparam):
         key = read_key(lparam)
-        if key is None or win32gui.GetForegroundWindow() != hwnd:
+        click = read_mouse(lparam) if key is None and self.typed.level == 2 else None
+        if (key is None and click is None) or win32gui.GetForegroundWindow() != hwnd:
             return
-        now, known = time.monotonic(), keyboards()
+        if self.typed.answer is not None:   # an answer is final: a click can't undo a no
+            return
+        now = time.monotonic()
         if now - self.start >= SECONDS:
             self.typed.answer, self.typed.reason = False, "Time ran out"
             return
-        keyboard, code, down = key
         early = now - _queued() - self.front_since < SETTLE
+        if click:
+            before = self.note, self.hover, self.typed.answer
+            self._click(*click, now, early)
+            if (self.note, self.hover, self.typed.answer) != before:  # not at every move
+                win32gui.InvalidateRect(hwnd, None, True)
+            return
+        known = keyboards()
+        keyboard, code, down = key
         hidden = down and not self.in_full_view()
         # A release always counts, or the key would seem to be held down. So do Esc and, at
         # level 2, N: a no is always safe.
@@ -333,12 +329,81 @@ class _Window:
             self.note = ""
         win32gui.InvalidateRect(hwnd, None, True)
 
+    def _click(self, mouse, down, up, now, early):
+        """The main button went down or up, as Raw Input says. A yes needs both on Yes, from a
+        mouse or touchpad that Windows names, a second after the window came to the front."""
+        try:    # where the pointer was when the button moved, not where it is now
+            where = self.area(win32gui.ScreenToClient(self.hwnd, _pointer()))
+        except win32gui.error:
+            where = None
+        self.hover = where
+        if where != "yes" and not self.away and mouse and mouse in mice():
+            self.away = True    # the mouse took the pointer off Yes
+        if down:
+            self.pressed = None
+            named = bool(mouse) and mouse in mice()
+            if early and named:     # clicking went on from before: wait a second again. Not
+                self.front_since = now  # for a program's click, or it could make you wait
+            if where == "no":
+                self.pressed = mouse, where     # a no is always safe
+            elif where == "yes":
+                if early:
+                    self.note, why = TOO_SOON_QUICK, "too soon"
+                elif not named:
+                    self.note, why = NOT_A_MOUSE, "no device"
+                elif not self.away:
+                    self.note, why = ALREADY_THERE, "already there"
+                elif not self.in_full_view():
+                    self.note, why = CLICK_NOT_VISIBLE, "not fully visible"
+                else:
+                    self.pressed, why = (mouse, where), None
+                if why:
+                    self.clicks[why] += 1
+        if up:
+            pressed, self.pressed = self.pressed, None
+            if pressed != (mouse, where):
+                return
+            if where == "no":
+                self.typed.answer, self.typed.reason = False, "You clicked No"
+            elif self.in_full_view():
+                self.typed.answer = True
+                self.clicks["counted"] += 1
+
+    def came_to_front(self, now=None):
+        """The window came to the front, or something was over it. A click on Yes counts
+        only once the mouse has taken the pointer off Yes since then: a click where it
+        already was was meant for whatever was there before."""
+        self.front_since = time.monotonic() if now is None else now
+        self.pressed = None
+        try:
+            point = win32gui.ScreenToClient(self.hwnd, _pointer_now())
+        except win32gui.error:
+            point = None
+        self.hover = self.area(point) if point is not None else None
+        self.away = point is not None and self.hover != "yes"
+
+    def area(self, point):
+        """Is this point, in the window's own pixels, on Yes, on No, or on neither?"""
+        x, y = point
+        for name, box in (("yes", self.yes_box), ("no", self.no_box)):
+            if box and box[0] <= x < box[2] and box[1] <= y < box[3]:
+                return name
+        return None
+
+    def tally(self):
+        """For the try-out: counts only, never where you clicked."""
+        return (f"Clicks on Yes that counted: {self.clicks['counted']}. That did not count, from"
+                f" no mouse or touchpad that Windows names: {self.clicks['no device']}, too soon:"
+                f" {self.clicks['too soon']}, where the pointer already was when the window"
+                f" came up: {self.clicks['already there']}, while the window was not fully"
+                f" visible: {self.clicks['not fully visible']}.")
+
     def _watch_for_cover(self):
         """While another window is over this one, no key counts. Try to come back on top."""
         now, covered = time.monotonic(), self.window_above()
         if covered:
             self.typed.text = ""
-            self.front_since = now          # and none for a moment after it has gone
+            self.came_to_front(now)         # and none for a moment after it has gone
             if now - self.raised > 0.5:
                 self.raised = now
                 win32gui.SetWindowPos(self.hwnd, win32con.HWND_TOPMOST, 0, 0, 0, 0,
@@ -380,8 +445,9 @@ class _Window:
     def how(self):
         """How to answer, at this window's level."""
         if self.typed.level == 2:
-            return ("To allow this one change, press Y.\n"
-                    "Press N or Esc, close the window or press any other key to say no.")
+            return ("To allow this one change, press Y or click Yes.\n"
+                    "Press N or Esc, click No, close the window or press any other key to say"
+                    " no.")
         return (f"To allow this one change, type {self.typed.code} and press Enter.\n"
                 "Press Esc, close the window or type anything else to say no.")
 
@@ -391,18 +457,25 @@ class _Window:
         y, right = margin, self.width - margin
         left_time = max(0, SECONDS - int(time.monotonic() - self.start))
         flags = win32con.DT_WORDBREAK | win32con.DT_EDITCONTROL | win32con.DT_NOPREFIX
+        if not only_measure:    # dark text on light, whatever the theme's background
+            win32gui.FillRect(dc, (0, 0, self.width, 0x7FFF),
+                              win32gui.GetStockObject(win32con.WHITE_BRUSH))
         win32gui.SetBkMode(dc, win32con.TRANSPARENT)
         for text, font, color in (
                 ("REX wants to make this change:", 0, 0x404040),
                 (self.change, 1, 0x000000),
                 (self.warning, 1, 0x0000C0),
                 (self.how(), 0, 0x404040),
+                (BUTTONS if self.typed.level == 2 else "", 0, 0),
                 ("Another window is over this one, so your keys don't count." if self.covered
                  else self.note or (f"You typed: {self.typed.text.lower()}"
                                     if self.typed.level == 3 else "Waiting for your answer."),
                  1, 0x000000),
                 (f"Time left: {left_time // 60}:{left_time % 60:02}. No answer means no.", 0,
                  0x404040)):
+            if text is BUTTONS:
+                y = self._buttons(dc, y, margin, only_measure)
+                continue
             if not text:
                 continue
             win32gui.SelectObject(dc, self.fonts[font])
@@ -416,10 +489,35 @@ class _Window:
             y = box[3] + round(14 * self.scale)
         return y + margin
 
+    def _buttons(self, dc, y, left, only_measure):
+        """Draw Yes and No, the one under the pointer lit, remember where they are, and
+        return where the next line goes."""
+        width, height, gap = (round(size * self.scale) for size in (120, 40, 16))
+        self.yes_box = (left, y, left + width, y + height)
+        self.no_box = (left + width + gap, y, left + 2 * width + gap, y + height)
+        if not only_measure:
+            win32gui.SelectObject(dc, self.fonts[1])
+            win32gui.SetTextColor(dc, 0x000000)
+            lit = win32gui.CreateSolidBrush(LIT)
+            before = win32gui.SelectObject(dc, win32gui.GetStockObject(win32con.WHITE_BRUSH))
+            try:
+                for name, box, label in (("yes", self.yes_box, "Yes"),
+                                         ("no", self.no_box, "No")):
+                    win32gui.SelectObject(dc, lit if name == self.hover else
+                                          win32gui.GetStockObject(win32con.WHITE_BRUSH))
+                    win32gui.Rectangle(dc, *box)
+                    win32gui.DrawText(dc, label, -1, box,
+                                      win32con.DT_CENTER | win32con.DT_VCENTER
+                                      | win32con.DT_SINGLELINE | win32con.DT_NOPREFIX)
+            finally:
+                win32gui.SelectObject(dc, before)
+                win32gui.DeleteObject(lit)
+        return y + height + round(14 * self.scale)
+
 
 def ask(lines, tested, level=3):
     """Show exactly what will change and wait. True only if the yes of this level (the code,
-    or Y) comes from a keyboard.
+    or Y or a click on Yes) comes from a keyboard or mouse.
 
     Every other ending raises NoAnswer, which says why it was a no.
     """
@@ -446,16 +544,20 @@ def only_one(name):
 
 
 def main():
-    quick = sys.argv[1:] == ["quick"]
     if sys.argv[1:] not in ([], ["quick"]):
         sys.exit(__doc__)
-    try:
-        ask(["Nothing. This is only a try-out of the window.",
-             r"File: C:\made up\example.txt"], tested=False, level=2 if quick else 3)
+    quick = sys.argv[1:] == ["quick"]
+    with only_one("REX approval window"):
+        window = _Window(["Nothing. This is only a try-out of the window.",
+                          r"File: C:\made up\example.txt"], tested=False, level=2 if quick else 3)
+        yes = window.run()
+    if yes:
         print(("That was a yes." if quick else "That was the right code.")
               + " This try-out changes nothing.")
-    except NoAnswer as answer:
-        print(answer)
+    else:
+        print(f"{window.typed.reason}, so I changed nothing.")
+    if quick:
+        print(window.tally())
 
 
 if __name__ == "__main__":

@@ -37,7 +37,8 @@ MOST_BUTTONS = router.BUTTONS
 SHELL = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "XamlExplorerHostIslandWindow",
          "MultitaskingViewFrame", "TaskSwitcherWnd", "ForegroundStaging",
          "Windows.UI.Core.CoreWindow"}
-ASKING = {2: "I am asking you in the approval window. Only Y, pressed there, is a yes.",
+ASKING = {2: "I am asking you in the approval window. Only Y pressed there, or a click on its"
+             " Yes, is a yes.",
           3: "I am asking you in the approval window. Only the code that you type there is a"
              " yes."}
 WAIT_FOR_CHANGE = ("A change is still waiting or running, so I stay open to tell you how it ends."

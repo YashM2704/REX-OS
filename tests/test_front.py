@@ -184,7 +184,7 @@ class InTheBox(Boxed):
     def test_the_box_says_how_the_window_asks(self):
         self.send("update epic")
         self.box.status({"status": "waiting", "lines": ["x"], "level": 2})
-        self.assertIn("Only Y, pressed there, is a yes", self.output())
+        self.assertIn("Only Y pressed there, or a click on its Yes, is a yes", self.output())
         self.box.status({"status": "waiting", "lines": ["x"], "level": 3})
         self.assertIn("Only the code that you type there is a yes", self.output())
 

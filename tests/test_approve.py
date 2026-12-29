@@ -6,7 +6,9 @@ it stops at once if its own window is not in front.
 """
 import _winapi
 import contextlib
+import ctypes
 import functools
+import io
 import json
 import os
 import subprocess
@@ -24,7 +26,7 @@ import win32gui
 import win32process
 
 import rex
-from rex import approve, look, passed, sandbox, store, worker
+from rex import approve, look, passed, rawinput, sandbox, store, worker
 from rex.approve import Typed
 from rex.capabilities import Capability
 
@@ -34,7 +36,7 @@ import sandbox_acts  # noqa: E402
 from demo_worker import CODE, NoKeyCounts  # noqa: E402
 
 Y, E, S, N, ENTER, ESC, BACK, SHIFT = 0x59, 0x45, 0x53, 0x4E, 13, 27, 8, 16
-KEYBOARD = 7
+KEYBOARD, MOUSE = 7, 8
 K, Q, Z, M = RIGHT = tuple(map(ord, CODE))
 
 
@@ -177,7 +179,7 @@ class Keys(unittest.TestCase):
 
     def test_the_window_says_how_to_answer(self):
         quick, code = approve._Window(("x",), True, level=2), approve._Window(("x",), True)
-        self.assertIn("press Y", quick.how())
+        self.assertIn("press Y or click Yes", quick.how())
         self.assertNotIn("Enter", quick.how())
         self.assertIn(f"type {code.typed.code} and press Enter", code.how())
         with self.assertRaises(ValueError):     # level 1 has no window
@@ -214,6 +216,210 @@ class Keys(unittest.TestCase):
         for blank in "\U00016fe4\U0001d159\u3164\u115f\u2800\ufe0f\u034f\u200b\u00a0":
             self.assertIn("\\u", approve.visible(f"a{blank}b"))
         self.assertIn("another order", approve.visible("\u05d0\u05d1.txt"))
+
+
+class Clicks(unittest.TestCase):
+    """The window's own code with a made-up clock, mouse and pointer. No window opens, and
+    the real mouse is never moved."""
+
+    def test_a_click_record_is_read_as_windows_lays_it_out(self):
+        self.assertEqual(rawinput._RawMouse.buttons.offset, rawinput.HEADER + 4)
+        self.assertEqual(ctypes.sizeof(rawinput._RawMouse), rawinput.HEADER + 24)
+        record = rawinput._RawMouse(type=rawinput.MOUSE, device=9, buttons=rawinput.LEFT_DOWN)
+
+        def get(lparam, command, buffer, size, header):
+            ctypes.memmove(buffer, ctypes.byref(record), ctypes.sizeof(record))
+            return ctypes.sizeof(record)
+        with mock.patch.object(rawinput._user32, "GetRawInputData", get):
+            self.assertEqual(rawinput.read_mouse(1), (9, True, False))
+            self.assertIsNone(rawinput.read_key(1))         # a click is no key
+            record.buttons = rawinput.LEFT_UP
+            self.assertEqual(rawinput.read_mouse(1), (9, False, True))
+            record.buttons = 0                              # it only moved
+            self.assertEqual(rawinput.read_mouse(1), (9, False, False))
+            record.type, record.buttons = rawinput.KEYBOARD, rawinput.LEFT_DOWN
+            self.assertIsNone(rawinput.read_mouse(1))
+            # With the buttons swapped in Windows' settings, the right one is the main one.
+            record.type = rawinput.MOUSE
+            with mock.patch.object(rawinput, "_swapped", lambda: True):
+                self.assertEqual(rawinput.read_mouse(1), (9, False, False))
+                record.buttons = rawinput.RIGHT_DOWN
+                self.assertEqual(rawinput.read_mouse(1), (9, True, False))
+
+    def test_raw_input_works_inside_the_limits_of_a_change(self):
+        with sandbox.planning():    # the window is open while these limits are on
+            self.assertIsNone(rawinput.read_mouse(0))
+            self.assertIsNone(rawinput.read_key(0))
+            self.assertIsInstance(rawinput.mice(), set)
+            self.assertIsInstance(rawinput.keyboards(), set)
+            self.assertIsInstance(approve._queued(), float)
+            self.assertIsInstance(rawinput._swapped(), bool)
+            self.assertEqual(len(approve._pointer()), 2)
+
+    def test_the_window_hears_the_mouse_only_for_the_quick_yes(self):
+        seen = []
+
+        def register(wanted, count, size):
+            seen.append([(d.page, d.usage, d.flags, d.hwnd) for d in wanted[:count]])
+            return 1
+        with mock.patch.object(rawinput._user32, "RegisterRawInputDevices", register):
+            for level in (2, 3):
+                window = approve._Window(("x",), True, level=level)
+                window.hwnd = 5
+                window._listen(True)
+                window._listen(False)
+        # No "background" flag (0x100), so Windows sends it only while the window is in front.
+        self.assertEqual(seen, [[(1, 6, 0, 5), (1, 2, 0, 5)], [(1, 6, 1, None), (1, 2, 1, None)],
+                                [(1, 6, 0, 5)], [(1, 6, 1, None)]])
+
+    def test_only_a_real_click_on_yes_is_a_yes(self):
+        clock, pointer, known, parked = [100.0], [(30, 30)], {MOUSE}, [(200, 200)]
+        with mock.patch.object(approve.time, "monotonic", lambda: clock[0]), \
+             mock.patch.object(approve, "_pointer_now", lambda: parked[0]), \
+             mock.patch.object(approve, "mice", lambda: known), \
+             mock.patch.object(approve, "_queued", lambda: 0.0), \
+             mock.patch.object(approve, "read_key", lambda _: None), \
+             mock.patch.object(approve, "_pointer", lambda: pointer[0]), \
+             mock.patch.object(win32api, "GetCursorPos",
+                               side_effect=AssertionError("where the pointer is now")), \
+             mock.patch.multiple(win32gui, GetForegroundWindow=lambda: 5,
+                                 InvalidateRect=lambda *a: None, DefWindowProc=lambda *a: 0,
+                                 ScreenToClient=lambda hwnd, point: point):
+            def window(level=2):
+                made = approve._Window(("x",), True, level=level)
+                made.hwnd, made.in_full_view = 5, lambda: True
+                made.yes_box, made.no_box = (10, 10, 50, 50), (60, 10, 100, 50)
+                made.came_to_front()
+                return made
+
+            def move(on, to, device=MOUSE):
+                pointer[0] = to
+                with mock.patch.object(approve, "read_mouse", lambda _: (device, False, False)):
+                    on._input(5, 0)
+
+            def click(on, at=(30, 30), device=MOUSE, wait=1.1, up_at=None):
+                clock[0] += wait
+                for down, place in ((True, at), (False, up_at or at)):
+                    pointer[0] = place
+                    with mock.patch.object(approve, "read_mouse",
+                                           lambda _: (device, down, not down)):
+                        on._input(5, 0)
+                return on.typed.answer
+
+            asks = window()
+            self.assertIsNone(click(asks, wait=0.5))            # in the first second
+            self.assertEqual(asks.note, approve.TOO_SOON_QUICK)
+            self.assertIsNone(click(asks, device=None, wait=0.1))   # sent by a program, then
+            self.assertEqual(asks.note, approve.TOO_SOON_QUICK)
+            self.assertNotIn("Y", approve.NOT_A_MOUSE)          # it never tells you to say yes
+            clock[0] += 0.9         # a program can't make you wait: the second counts on
+            for device in (None, 0, 99):                        # sent by a program, or unknown
+                self.assertIsNone(click(asks, device=device))
+                self.assertEqual(asks.note, approve.NOT_A_MOUSE)
+            self.assertIsNone(click(asks, up_at=(200, 200)))    # let go somewhere else
+            self.assertIsNone(click(asks, at=(200, 200), up_at=(30, 30)))
+            asks.in_full_view = lambda: False                   # something is over it
+            self.assertIsNone(click(asks))
+            asks.in_full_view = lambda: True
+            for message in (win32con.WM_LBUTTONDOWN, win32con.WM_LBUTTONUP):    # posted to it
+                asks.message(5, message, win32con.MK_LBUTTON, (30 << 16) | 30)
+            self.assertIsNone(asks.typed.answer)
+            asks.message(5, win32con.WM_ACTIVATE, 1, 0)         # the click that brings it
+            self.assertIsNone(click(asks, wait=0.3))            # to the front is not a yes
+            self.assertIs(click(asks), True)
+            self.assertEqual(asks.clicks, {"counted": 1, "too soon": 3, "no device": 3,
+                                           "not fully visible": 1})
+
+            # A no, and then the release of a button held on Yes, in the same moment.
+            asks = window()
+            clock[0] += 1.1
+            pointer[0] = (30, 30)
+            with mock.patch.object(approve, "read_mouse", lambda _: (MOUSE, True, False)):
+                asks._input(5, 0)
+            asks.message(5, win32con.WM_CLOSE, 0, 0)
+            with mock.patch.object(approve, "read_mouse", lambda _: (MOUSE, False, True)):
+                asks._input(5, 0)
+            self.assertIs(asks.typed.answer, False)
+
+            # The pointer was on Yes when the window came up. A click there without a move
+            # was meant for what was there before, so it is not a yes.
+            parked[0] = (30, 30)
+            asks = window()
+            self.assertIsNone(click(asks))
+            self.assertEqual(asks.note, approve.ALREADY_THERE)
+            self.assertNotIn("Y", approve.ALREADY_THERE)    # it never tells you to say yes
+            move(asks, (200, 200), device=None)     # a move sent by a program does not count
+            move(asks, (30, 30), device=None)
+            self.assertIsNone(click(asks))
+            move(asks, (200, 200))                  # off Yes and back, with the real mouse
+            move(asks, (30, 30))
+            self.assertIs(click(asks), True)
+            self.assertEqual(asks.clicks, {"counted": 1, "already there": 2})
+
+            # Clicking that went on from before the window came up, anywhere in it, starts
+            # the second again, as an early key does.
+            parked[0] = (200, 200)
+            asks = window()
+            self.assertIsNone(click(asks, at=(200, 200), wait=0.5))
+            self.assertIsNone(click(asks, wait=0.6))
+            self.assertEqual(asks.note, approve.TOO_SOON_QUICK)
+            self.assertIs(click(asks), True)
+
+            # The button under the pointer is lit, so you see which one a click would hit,
+            # even if a program changed how the pointer looks. Only a change is drawn again.
+            asks = window()
+            drawn = []
+            with mock.patch.object(win32gui, "InvalidateRect", lambda *a: drawn.append(1)):
+                move(asks, (30, 30))
+                self.assertEqual(asks.hover, "yes")
+                move(asks, (31, 31))
+                move(asks, (80, 30))
+                self.assertEqual(asks.hover, "no")
+                move(asks, (200, 200), device=None)     # where the pointer is, whoever moved it
+                self.assertIsNone(asks.hover)
+            self.assertEqual(len(drawn), 3)
+
+            asks = window()                                     # No is a no at any time
+            self.assertIs(click(asks, at=(80, 30), device=None, wait=0.1), False)
+            self.assertIn("clicked No", asks.typed.reason)
+            self.assertIsNone(click(window(level=3)))           # a code has no Yes to click
+
+    def test_the_window_is_drawn_light_whatever_the_theme(self):
+        """Its text is dark, so its background must be light, even in a dark contrast theme,
+        or you could see Yes and No and not the change."""
+        window = approve._Window(("Turn Bluetooth on.",), True, level=2)
+        window.scale, window.width = 1, 420
+        window.make_fonts()
+        self.addCleanup(lambda: [win32gui.DeleteObject(font) for font in window.fonts])
+        screen = win32gui.GetDC(0)
+        dc = win32gui.CreateCompatibleDC(screen)
+        bitmap = win32gui.CreateCompatibleBitmap(screen, 420, 700)
+        win32gui.ReleaseDC(0, screen)
+        before = win32gui.SelectObject(dc, bitmap)
+        try:
+            win32gui.FillRect(dc, (0, 0, 420, 700), win32gui.GetStockObject(win32con.BLACK_BRUSH))
+            window.hover = "yes"
+            window.draw(dc)
+            inside = lambda box: win32gui.GetPixel(dc, box[0] + 4, box[1] + 4)
+            self.assertEqual(win32gui.GetPixel(dc, 3, 3), 0xFFFFFF)
+            self.assertEqual(inside(window.yes_box), approve.LIT)
+            self.assertEqual(inside(window.no_box), 0xFFFFFF)
+        finally:
+            win32gui.SelectObject(dc, before)
+            win32gui.DeleteObject(bitmap)
+            win32gui.DeleteDC(dc)
+
+    def test_the_try_out_says_only_counts(self):
+        def run(window):
+            window.clicks.update({"counted": 1, "no device": 2})
+            return True
+        with mock.patch.object(approve._Window, "run", run), \
+             mock.patch.object(sys, "argv", ["x", "quick"]), \
+             contextlib.redirect_stdout(io.StringIO()) as said:
+            approve.main()
+        self.assertIn("That was a yes", said.getvalue())
+        self.assertIn("counted: 1", said.getvalue())
+        self.assertIn("no mouse or touchpad that Windows names: 2", said.getvalue())
 
 
 class Base(unittest.TestCase):
