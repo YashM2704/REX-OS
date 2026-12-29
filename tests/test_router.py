@@ -594,8 +594,9 @@ class Router(unittest.TestCase):
                      "how much space does steam take on this drive", "how big is steam on my drive"):
             self.assertEqual(route(text, Look()), steam, text)
         # The words are known, so REX never says it did not understand them.
-        self.assertEqual(route("how big is visual studio on this machine", Look()),
-                         route("how big is visual studio", Look()))
+        for name in ("visual studio", "studio code"):
+            self.assertEqual(route(f"how big is {name} on my machine", Look()),
+                             route(f"how big is {name}", Look()), name)
         self.assertEqual(route("how big is steam on this machien", Look()),
                          Guess('I read "machien" as "machine". Do you mean this?', (steam,)))
 
@@ -636,6 +637,16 @@ class Router(unittest.TestCase):
             self.assertNotIsInstance(route(text, Look()), Job, text)
         self.assertEqual(route("how big is the program called update", Named()),
                          route("how big is microsoft update health tools", Named()))
+        # A file or folder called something is not a program: REX asks for its path.
+        for text, look in (("how big is the file called steam", Look()),
+                           ("how big is the folder called cleanup", Named()),
+                           ("which is bigger, the file called steam or 7-zip", Look())):
+            self.assertEqual(route(text, look), Guess(router.WHICH_FILE), text)
+        # A name after "called" is a name, not an order, in every request.
+        for text in ("how big is the folder called cleanup", "how big is the app called connection"):
+            answer = route(text, Look())
+            self.assertNotIn("I can't", getattr(answer, "reason", "") + getattr(
+                answer, "question", ""), text)
         # In a request to write a note, it still names the file.
         for text in ("write hi in a file called steam", "make a note called steam saying hi"):
             self.assertEqual([job.input["name"] for job in route(text, Look()).jobs],

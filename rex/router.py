@@ -591,6 +591,9 @@ def _compare(rest, look):
         return None
     small = {*FILLER, "is", "are", "what", "which", "one", "program", "app", "folder", "file",
              "called", "named"}
+    if any(_a_file_called(part) for part in parts):
+        rest.named += [w for part in parts if _a_file_called(part) for w in _after_called(part)]
+        return Guess(WHICH_FILE)
     for part in parts:
         part[:] = _after_called(part)
         while part and part[0].kind == "word" and part[0].low in small:
@@ -641,6 +644,9 @@ def _size(rest, look):
                 trial, look, small):
             rest.words = trial.words
     every = [w for w in rest.words if w is not _GAP]
+    if _a_file_called(every):
+        rest.named += _after_called(every)      # a name, not words REX did not understand
+        return Guess(WHICH_FILE)
     words = _after_called(every)
     # "Turn off bluetooth and tell me how big the program called steam is": what comes before
     # "called" is not part of the name, but it is part of the order.
@@ -697,6 +703,13 @@ def _after_called(words):
     return words[called[-1] + 1:] if called else words
 
 
+def _a_file_called(words):
+    """ "The file called steam", "the folder named cleanup": a file or folder, not a program,
+    so REX asks for its path."""
+    called = [i for i, w in enumerate(words) if w.kind == "word" and w.low in ("called", "named")]
+    return bool(called) and called[-1] > 0 and words[called[-1] - 1].low in ("file", "folder")
+
+
 def _a_program(rest, look, small):
     """Do the words left, without small words at either end, name a program that REX knows?
     If the programs have not been scanned, REX can't tell: then a word that it knows for
@@ -711,8 +724,12 @@ def _a_program(rest, look, small):
         programs = look.programs(name) if words else []
     except Unsure:
         return any(w.low not in SPELLED for w in words)
-    # "steam", "visual studio", but not "games" for Epic Games Launcher
-    return any(re.match(rf"{re.escape(name)}(?!\w)", full, re.I) for _, full in programs)
+    # "steam", "visual studio", "code", but not "games" for Epic Games Launcher: a word that REX
+    # knows for something else counts only at the start of a program's name.
+    whole = [full for _, full in programs if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", full,
+                                                         re.I)]
+    return any(re.match(re.escape(name), full, re.I) for full in whole) or bool(whole) and any(
+        w.low not in SPELLED for w in words)
 
 
 def _language(rest, look):
@@ -1356,9 +1373,14 @@ def _match(words, look, text, split=True, memo=None):
     name = _note_name(words) if _Rest(words).take(*WRITE) else None
     names = {name} if isinstance(name, _Word) else set()
 
+    # "the folder called cleanup": a name after "called" is never an order, in any request
+    called = {after for before, after in zip(words, words[1:]) if before.kind == "word"
+              and before.low in ("called", "named") and after.kind != "path"}
+
     def cant_do(rest):
         return list(dict.fromkeys(verb for word in rest.words for verb, form in CANT.items()
-                                  if word.kind == "word" and re.fullmatch(form, word.low)))
+                                  if word.kind == "word" and word not in called
+                                  and re.fullmatch(form, word.low)))
     unclear = whole is None or _cut_path(fresh(span).words)
     if unclear and not cant_do(fresh(span, names)):
         return Guess(QUOTE_IT)
