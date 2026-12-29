@@ -593,6 +593,21 @@ class Router(unittest.TestCase):
             self.assertIn("Which one is this drive?", route(text, Look()).question, text)
         self.assertIsInstance(route("how much space is left on this drive", Look()), Nothing)
 
+    def test_called_names_a_file_only_in_a_request_to_write_a_note(self):
+        steam = route("how big is steam", Look())
+        for text in ("how big is the program called steam", "how big is the app named steam",
+                     "how much space does the program called steam take",
+                     "how big is the program called steam on this machine"):
+            self.assertEqual(route(text, Look()), steam, text)
+        self.assertEqual(route("which is bigger, the app called steam or 7-zip", Look()),
+                         route("which is bigger, steam or 7-zip", Look()))
+        self.assertEqual(route("how big is the program called update", Named()),
+                         route("how big is microsoft update health tools", Named()))
+        # In a request to write a note, it still names the file.
+        for text in ("write hi in a file called steam", "make a note called steam saying hi"):
+            self.assertEqual([job.input["name"] for job in route(text, Look()).jobs],
+                             ["steam.txt"], text)
+
     def test_many_sentences_look_for_a_note_once(self):
         # Short sentences with a word for a note, such as "make": the note's own text is looked
         # for once in the whole request, not once more for each sentence. Each look reads the

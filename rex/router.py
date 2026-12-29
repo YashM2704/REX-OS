@@ -570,7 +570,8 @@ def _compare(rest, look):
             parts[-1].append(word)
     if len(parts) < 2:
         return None
-    small = {*FILLER, "is", "are", "what", "which", "one", "program", "app", "folder", "file"}
+    small = {*FILLER, "is", "are", "what", "which", "one", "program", "app", "folder", "file",
+             "called", "named"}
     for part in parts:
         while part and part[0].kind == "word" and part[0].low in small:
             part.pop(0)
@@ -619,7 +620,7 @@ def _size(rest, look):
         if [trial.take(phrase) for phrase in HERE] != [None] * len(HERE) and _a_program(
                 trial, look, small):
             rest.words = trial.words
-    words = [w for w in rest.words if w is not _GAP]
+    words = _after_called([w for w in rest.words if w is not _GAP])
     while words and words[0].low in small:
         words.pop(0)
     tail = []
@@ -662,11 +663,17 @@ def _size(rest, look):
     return Guess(f"Which program do you mean?{more}", jobs)
 
 
+def _after_called(words):
+    """ "The program called steam": its name is what comes after "called"."""
+    called = [i for i, w in enumerate(words) if w.kind == "word" and w.low in ("called", "named")]
+    return words[called[-1] + 1:] if called else words
+
+
 def _a_program(rest, look, small):
     """Do the words left, without small words at either end, name a program that REX knows?
     If the programs have not been scanned, REX can't tell: then a word that it knows for
     something else ("used") is not a name."""
-    words = [w for w in rest.words if w is not _GAP]
+    words = _after_called([w for w in rest.words if w is not _GAP])
     while words and words[0].low in small:
         words.pop(0)
     while words and words[-1].low in small:
@@ -1292,8 +1299,9 @@ def _match(words, look, text, split=True, memo=None):
     if whole and whole != words:
         words = whole
         note, span = _note(fresh(), look, text, memo)
-    # A name is not an order: "a file called cleanup", "Microsoft Update Health Tools".
-    name = _note_name(words)
+    # A name is not an order: "a file called cleanup", "Microsoft Update Health Tools". A file
+    # is called something only in a request to write a note: "the program called steam" is not.
+    name = _note_name(words) if _Rest(words).take(*WRITE) else None
     names = {name} if isinstance(name, _Word) else set()
 
     def cant_do(rest):
