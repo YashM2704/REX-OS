@@ -6,6 +6,7 @@ the "nothing saved" test, where a real worker looks for a file that does not exi
 """
 import _winapi
 import ast
+import ctypes
 import os
 import secrets
 import sys
@@ -75,10 +76,11 @@ class Boxed(unittest.TestCase):
                                         side_effect=AssertionError("read a real window")),
                       mock.patch.object(front.look, "explorer_tabs",
                                         side_effect=AssertionError("read Explorer")),
-                      mock.patch.object(front._user32, "AllowSetForegroundWindow", create=True)):
+                      mock.patch.object(front._user32, "AllowSetForegroundWindow", create=True),
+                      mock.patch.object(front.rawinput, "listen", self.listen)):
             patch.start()
             self.addCleanup(patch.stop)
-        self.in_front, self.looks = 5, []
+        self.in_front, self.looks, self.listening = 5, [], []
 
         def make_look(hwnd):
             self.looks.append(hwnd)
@@ -98,6 +100,11 @@ class Boxed(unittest.TestCase):
             return self.root.winfo_exists()
         except tk.TclError:
             return False
+
+    def listen(self, hwnd, kinds, on):
+        """No test asks Windows for Raw Input: it is only noted."""
+        self.listening.append((hwnd, kinds, on))
+        return True
 
     def start(self, name, job_input, database):
         self.started.append((name, job_input))
@@ -262,6 +269,170 @@ class InTheBox(Boxed):
         back = text.splitlines()[-1].strip()
         self.assertEqual(router.route(back, Look()).input, {"state": "off"})
         self.assertNotIn("code", text)  # putting it back asks at its own level
+
+
+KEYBOARD, ENTER, TAB, INSERT = 7, 0x0D, 0x09, 0x2D   # a keyboard that Windows names, here
+
+
+class RealKeys(Boxed):
+    """A request counts as typed only if every key of it, and the Enter that sent it, came from
+    a keyboard that Windows names, and nothing was pasted or put in another way."""
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(front.rawinput, "keyboards", lambda: {KEYBOARD})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def heard(self, code, keyboard=KEYBOARD, age=0.0):
+        """Windows' Raw Input record for a key, as the box's window hears it."""
+        self.box.keys.records.append((time.monotonic() - age, keyboard, code))
+
+    def press(self, code, char="", real=True, raw=None, put_in=None, **record):
+        """A key in the box: its record if it is real, then the box's checks around Tk's own
+        handling of the key, as the box's bindings run them.
+
+        raw: the key as Raw Input names it, if not as Tk does. put_in: what Tk's handling of
+        the key put in the box, if not the key's own character."""
+        if real:
+            self.heard(code if raw is None else raw, **record)
+        event = mock.Mock(keycode=code, char=char)
+        self.box.key_first(event)
+        self.box.entry.insert("insert", char if put_in is None else put_in)
+        self.box.key_last(event)
+
+    def write(self, text, **how):
+        for char in text:
+            self.press(ord(char.upper()), char, **how)
+
+    def enter(self, real=True):
+        if real:
+            self.heard(ENTER)
+        event = mock.Mock(keycode=ENTER, char="\r")
+        self.box.key_first(event)
+        self.box.submit(event)
+        return self.box.typed
+
+    def test_a_key_that_puts_in_more_than_itself_is_a_paste(self):
+        self.write("hi ")
+        self.press(INSERT, put_in="words selected in REX's answer")     # what Insert does
+        self.assertIs(self.enter(), False)
+
+    def test_a_real_tab_is_typed(self):
+        self.write("a")
+        self.heard(TAB)
+        event = mock.Mock(keycode=TAB, char="\t", state=0)
+        self.box.key_first(event)
+        self.assertEqual(self.box.tab(event), "break")  # Tk's own Tab would end the checks
+        self.write("b")
+        self.assertEqual(self.words(), "a\tb")
+        self.assertIs(self.enter(), True)
+        # Shift+Tab, Ctrl+Tab, and Tab while a job runs, are left to Tk: no tab is put in,
+        # and Ctrl+Tab, or Tab in a locked box, moves on to the next button.
+        for state in (0x1, 0x4, 0x5):
+            self.assertIsNone(self.box.tab(mock.Mock(keycode=TAB, char="\t", state=state)))
+        self.box.entry.config(state="disabled")
+        self.assertIsNone(self.box.tab(event))
+        self.assertEqual(self.words(), "a\tb")
+
+    def test_keypad_digits_match_with_numlock_or_without(self):
+        self.write("show ")
+        self.press(0x63, "3", raw=0x22)     # Raw Input may name keypad 3 as Page Down
+        self.press(0x61, "1")               # or as itself
+        self.assertIs(self.enter(), True)
+
+    def test_keys_from_a_named_keyboard_make_a_typed_request(self):
+        self.write("hi")
+        self.assertIs(self.enter(), True)
+        self.assertEqual(self.started, [])
+
+    def test_one_key_that_is_not_real_is_enough(self):
+        for how in ({"real": False}, {"keyboard": None}, {"keyboard": 99}, {"age": 1.0}):
+            self.box.clear()
+            self.write("h")
+            self.write("i", **how)
+            self.assertIs(self.enter(), False, how)
+
+    def test_the_enter_that_sends_it_must_be_real(self):
+        self.write("hi")
+        self.assertIs(self.enter(real=False), False)
+        self.assertIs(self.enter(), False)      # the words are the same, and stay not typed
+
+    def test_pasted_words_are_not_typed_until_the_box_is_empty_again(self):
+        self.write("hi")
+        self.box.pasted()
+        self.assertIs(self.enter(), False)
+        self.box.entry.delete("1.0", "end")     # as Backspace would
+        self.write("ok")
+        self.assertIs(self.enter(), True)
+
+    def test_words_put_in_without_a_key_are_not_typed(self):
+        self.write("hi")
+        self.box.entry.insert("end", "x")       # no key: a program, or anything else
+        self.write("!")
+        self.assertIs(self.enter(), False)
+        self.send("is dark mode on")            # no key at all
+        self.assertIs(self.box.typed, False)
+
+    def test_each_record_counts_once_and_in_order(self):
+        keys = front.RealKeys()
+        with mock.patch.object(front.rawinput, "keyboards", lambda: {KEYBOARD}):
+            now = time.monotonic()
+            keys.records.extend([(now, KEYBOARD, 0x41), (now, KEYBOARD, 0x42)])
+            self.assertIs(keys.real(0x42), True)    # the one before it went elsewhere
+            self.assertIs(keys.real(0x41), False)
+            self.assertIs(keys.real(0x42), False)
+            keys.records.append((now, KEYBOARD, 0x43))
+            self.assertIs(keys.real(0x44), False)   # a key with no record of its own
+            self.assertIs(keys.real(0x43), True)    # does not take the next key's record
+
+    def test_the_box_checks_every_key_before_and_after_tk(self):
+        tags = self.box.entry.bindtags()
+        self.assertEqual(tags[0], front.KEY_FIRST)
+        self.assertEqual(tags[tags.index("Text") + 1], front.KEY_LAST)
+        for tag in (front.KEY_FIRST, front.KEY_LAST):
+            self.assertTrue(self.root.bind_class(tag, "<KeyPress>"), tag)
+        for paste in ("<<Paste>>", "<<PasteSelection>>", "<Insert>", "<Tab>"):
+            self.assertTrue(self.box.entry.bind(paste), paste)
+
+    def test_the_box_hears_raw_input_on_its_own_window_only_while_open(self):
+        hwnd = self.box.keys.hwnd
+        self.assertEqual(hwnd, self.box._own_window())
+        self.assertEqual(self.listening, [(hwnd, (front.rawinput.KEYBOARD,), True)])
+        with mock.patch.object(front.rawinput, "read_key", lambda _: (KEYBOARD, 0x41, True)):
+            win32gui.PostMessage(hwnd, front.rawinput.WM_INPUT, 0, 0)
+            self.root.update()
+            self.assertIs(self.box.keys.real(0x41), True)
+            hooked = self.box.keys.hook
+            self.box.close()
+            self.assertEqual(self.listening[-1], (hwnd, (front.rawinput.KEYBOARD,), False))
+            self.assertNotEqual(_procedure(hwnd), hooked)   # Tk's own again
+            win32gui.PostMessage(hwnd, front.rawinput.WM_INPUT, 0, 0)
+            self.root.update()
+            self.assertEqual(len(self.box.keys.records), 0)
+        self.box.open(5)
+        self.assertEqual(_procedure(hwnd), self.box.keys.hook)
+
+    def test_the_try_out_only_says_whether_it_was_typed(self):
+        self.box.trying = True
+        with mock.patch.object(router, "route", side_effect=AssertionError("routed")):
+            self.write("turn bluetooth on")
+            self.enter()
+            self.assertIn(front.TYPED, self.output())
+            self.write("x", real=False)
+            self.enter()
+            self.assertIn(front.NOT_TYPED, self.output())
+        self.assertEqual(self.started, [])
+        self.assertEqual(self.box.tally(), "Requests sent: 2. Typed: 1. Not typed: 1.")
+
+
+_GetWindowLongPtrW = ctypes.WinDLL("user32").GetWindowLongPtrW
+_GetWindowLongPtrW.restype = ctypes.c_void_p
+_GetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+
+
+def _procedure(hwnd):
+    return _GetWindowLongPtrW(hwnd, -4)
 
 
 class ApprovalOpens(unittest.TestCase):

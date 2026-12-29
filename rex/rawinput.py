@@ -15,6 +15,7 @@ import ctypes
 from ctypes import wintypes
 
 RID_INPUT = 0x10000003
+WM_INPUT = 0x00FF               # the message that brings a window a Raw Input record
 MOUSE, KEYBOARD = 0, 1          # Raw Input's kinds of device
 USAGE = {MOUSE: 2, KEYBOARD: 6}     # in the generic desktop page (1)
 REMOVE = 0x00000001

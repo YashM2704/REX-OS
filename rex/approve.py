@@ -44,12 +44,12 @@ import win32gui
 import winerror
 
 from rex.files import NoAnswer
-from rex.rawinput import KEYBOARD, MOUSE, keyboards, listen, mice, read_key, read_mouse
+from rex.rawinput import (KEYBOARD, MOUSE, WM_INPUT, keyboards, listen, mice, read_key,
+                          read_mouse)
 
 SECONDS = 300       # no answer in this time means no
 SETTLE = 1.0        # keys in the first second don't count: they were meant for another window.
                     # After such a key, none counts until the keyboard was quiet this long
-WM_INPUT = 0x00FF
 TOO_SOON = "Too soon. Wait a second, then type the code again."
 TOO_SOON_QUICK = "Too soon. Wait a second before you answer."   # it never names the yes
 YES_KEY, NO_KEY = ord("Y"), ord("N")     # the quick yes, and its no

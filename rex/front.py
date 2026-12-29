@@ -1,14 +1,22 @@
 """The box where you type a request to REX. A keyboard shortcut opens it.
 
 It runs only while you keep it running, and nothing here makes it start with Windows. Windows
-tells REX about the shortcut only. REX does not see your other keys.
+tells REX about the shortcut only, and REX does not see keys meant for other programs.
+
+While the box is open and in front, it also reads Raw Input for its own window (see RealKeys
+below and rex/rawinput.py), to tell keys typed on a keyboard that Windows names from keys that
+a program sent. A request counts as typed only if every key of it, and the Enter that sent it,
+came from such a keyboard, and no words were pasted or put in another way. Words from an input
+method (IME) count as not typed. For now only the try-out shows this; nothing else uses it.
 
 Your words are dropped when the box closes and never written anywhere, except text that you
 ask REX to save in a file. A typed request is never a yes: every change still opens the
 approval window, in a separate process that takes nothing from this box except the job.
 
 Run:  python -m rex.front       then press Ctrl+Alt+R in any program
+      python -m rex.front keys  try the check of typed requests. It starts no job.
 """
+import collections
 import contextlib
 import ctypes
 import io
@@ -17,6 +25,7 @@ import queue
 import re
 import sys
 import threading
+import time
 import tkinter as tk
 from contextlib import closing
 from ctypes import wintypes
@@ -25,8 +34,8 @@ from datetime import date
 import win32con
 import win32gui
 
-from rex import (about, bluetooth, files, look, note, package, recent, refer, router, size, space,
-                 store, theme, update, worker)
+from rex import (about, bluetooth, files, look, note, package, rawinput, recent, refer, router,
+                 size, space, store, theme, update, worker)
 from rex.capabilities import CAPABILITIES
 
 SHORTCUT = "Ctrl+Alt+R", win32con.MOD_CONTROL | win32con.MOD_ALT, ord("R")
@@ -61,6 +70,13 @@ _user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, win
 _user32.PeekMessageW.argtypes = [*_user32.GetMessageW.argtypes, wintypes.UINT]
 _user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM,
                                        wintypes.LPARAM]
+_user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+_user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+_user32.CallWindowProcW.restype = ctypes.c_ssize_t
+_user32.CallWindowProcW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT,
+                                    wintypes.WPARAM, wintypes.LPARAM]
+_WINDOW_PROCEDURE = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT,
+                                       wintypes.WPARAM, wintypes.LPARAM)
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _kernel32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
 _kernel32.GetDriveTypeW.restype = wintypes.UINT
@@ -69,6 +85,18 @@ _kernel32.QueryDosDeviceW.restype = wintypes.DWORD
 DRIVE_UNKNOWN, DRIVE_REMOTE = 0, 4      # what GetDriveTypeW says
 NAME_LINK = 0x20000000      # in a reparse tag: this entry stands for another name (a link)
 MOST_LINKS = 63             # Windows too stops after 63 links in one path
+KEY_FIRST, KEY_LAST = "REXKeyFirst", "REXKeyLast"   # the box's checks before and after Tk's
+MATCH_SECONDS = 0.5     # a key's record comes just before Tk hears the key, never this long
+GWLP_WNDPROC = -4
+SHIFT, CONTROL = 0x1, 0x4       # in a Tk key's state
+# A keypad digit or dot, as Tk names it with NumLock on, and as Raw Input may name it anyway.
+KEYPAD = {0x60: 0x2D, 0x61: 0x23, 0x62: 0x28, 0x63: 0x22, 0x64: 0x25, 0x65: 0x0C, 0x66: 0x27,
+          0x67: 0x24, 0x68: 0x26, 0x69: 0x21, 0x6E: 0x2E}
+TYPED = "Typed: every key, and the Enter, came from a keyboard that Windows names."
+NOT_TYPED = ("Not typed: a key came from no keyboard that Windows names, or words were pasted or"
+             " put in another way.")
+TRY_OUT = ("Type a request and press Enter. The box says only whether it was typed, and starts"
+           " no job. Esc ends the try-out.")
 FILE_SELECTED = "A file is selected, not a folder. Do you mean the folder that it is in?"
 IN_ITS_FOLDER = " For a file, I offer the folder that it is in."
 
@@ -255,6 +283,67 @@ class Shortcut(threading.Thread):
             self.join(5)
 
 
+class RealKeys:
+    """Which keys in the box came from a keyboard that Windows names.
+
+    While the box is open, its window asks Windows for Raw Input. Windows sends it only while
+    the box is in front: one record for each key, naming the keyboard that the key came from,
+    just before Tk hears the key. A key that a program sent names no keyboard, and one that a
+    program posted to the box has no record at all. Tk's window passes the records on to Tk
+    through the procedure below. They stay in memory for half a second at most, and are never
+    saved.
+    """
+
+    def __init__(self):
+        self.records = collections.deque(maxlen=64)     # (when, keyboard, key)
+        self.hwnd = self.tk_procedure = None
+        self.procedure = _WINDOW_PROCEDURE(self._message)   # kept: Windows calls it
+        self.hook = ctypes.cast(self.procedure, ctypes.c_void_p).value
+
+    def begin(self, hwnd):
+        """Put this procedure in front of Tk's for the box's window, and ask for Raw Input. If
+        either fails, no key matches, so no request counts as typed."""
+        if hwnd == self.hwnd:
+            return
+        self.end()
+        tk_procedure = _user32.SetWindowLongPtrW(hwnd, GWLP_WNDPROC, self.hook)
+        if tk_procedure:
+            self.hwnd, self.tk_procedure = hwnd, tk_procedure
+            rawinput.listen(hwnd, (rawinput.KEYBOARD,), True)
+
+    def end(self):
+        """Stop the Raw Input, and give Tk its window back."""
+        if self.hwnd is None:
+            return
+        rawinput.listen(self.hwnd, (rawinput.KEYBOARD,), False)
+        if win32gui.IsWindow(self.hwnd):
+            _user32.SetWindowLongPtrW(self.hwnd, GWLP_WNDPROC, self.tk_procedure)
+        self.hwnd = None
+        self.records.clear()
+
+    def _message(self, hwnd, message, wparam, lparam):
+        if message == rawinput.WM_INPUT:
+            with contextlib.suppress(Exception):    # a record that can't be read matches no key
+                key = rawinput.read_key(lparam)
+                if key and key[2]:
+                    self.records.append((time.monotonic(), key[0], key[1]))
+        return _user32.CallWindowProcW(self.tk_procedure, hwnd, message, wparam, lparam)
+
+    def real(self, key):
+        """Did this key, as Tk heard it, come from a keyboard that Windows names? Each record
+        counts once. The records before its own are for keys that went elsewhere: dropped. A
+        key with no record of its own leaves the others for the keys after it."""
+        now = time.monotonic()
+        while self.records and now - self.records[0][0] > MATCH_SECONDS:
+            self.records.popleft()
+        for place, (_, keyboard, code) in enumerate(self.records):
+            if code in (key, KEYPAD.get(key)):
+                for _ in range(place + 1):
+                    self.records.popleft()
+                return keyboard in rawinput.keyboards()
+        return False
+
+
 class Box:
     def __init__(self, root, start=worker.start, make_look=Look):
         self.root, self.start, self.make_look = root, start, make_look
@@ -263,6 +352,13 @@ class Box:
         self.last_window = 0            # its number, not its title. Dropped when the box closes
         self.number = 0                 # of the job that runs now. Older ones are ignored
         self.on_stop, self.timer = lambda: None, None
+        self.keys = RealKeys()
+        self.untyped = False    # was a key of the words in the box not real, or were words
+                                # pasted or put in another way?
+        self.key_real = False
+        self.length = 0         # of the words, just before the key that Tk handles now
+        self.typed = False      # the request sent last: was it typed?
+        self.trying, self.sent = False, collections.Counter()   # the try-out, counts only
         root.title("REX")
         root.report_callback_exception = self.error
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -274,6 +370,14 @@ class Box:
         self.entry.pack(fill="x", padx=12)
         self.entry.bind("<Return>", self.submit)    # Shift+Enter starts a new line
         self.entry.bind("<Shift-Return>", lambda _: None)
+        tags = list(self.entry.bindtags())
+        tags.insert(tags.index("Text") + 1, KEY_LAST)
+        self.entry.bindtags((KEY_FIRST, *tags))     # every key goes through both checks
+        root.bind_class(KEY_FIRST, "<KeyPress>", self.key_first)
+        root.bind_class(KEY_LAST, "<KeyPress>", self.key_last)
+        for paste in ("<<Paste>>", "<<PasteSelection>>", "<Insert>"):   # Insert puts in
+            self.entry.bind(paste, self.pasted)                         # what is selected
+        self.entry.bind("<Tab>", self.tab)
         self.buttons = tk.Frame(root)
         self.buttons.pack(fill="x", padx=12, pady=4)
         frame = tk.Frame(root)
@@ -315,6 +419,8 @@ class Box:
         self.root.lift()
         self.root.focus_force()
         self.entry.focus_set()
+        self.root.update_idletasks()        # so Tk's own window exists
+        self.keys.begin(self._own_window())
 
     def remember(self, hwnd):
         """The last window you were in. Only its number is kept, and only until the box closes."""
@@ -337,6 +443,7 @@ class Box:
             return False
         self.clear()
         self.last_window = 0
+        self.keys.end()
         self.root.withdraw()
         return True
 
@@ -378,7 +485,53 @@ class Box:
     def unlock(self):
         self.entry.config(state="normal")
 
+    def key_first(self, event):
+        """Before Tk handles a key in the box: was it real, and did anything else change the
+        words since the last key?"""
+        words = self.entry.get("1.0", "end-1c")
+        if not words:
+            self.untyped = False        # new words: nothing of the old ones is left
+        elif self.entry.edit_modified():
+            self.untyped = True
+        self.length = len(words)
+        self.key_real = self.keys.real(event.keycode)
+        if not self.key_real:
+            self.untyped = True
+
+    def key_last(self, event):
+        """After Tk handled a key: what it changed came from that key, unless it put in more
+        than the key's own character."""
+        if len(self.entry.get("1.0", "end-1c")) - self.length > len(event.char):
+            self.untyped = True
+        self.entry.edit_modified(False)
+
+    def tab(self, event):
+        """Tk's own Tab puts in a tab and then ends the checks of the key, so the box does both
+        itself. Only for a plain Tab in a box you can type in: Shift+Tab, Ctrl+Tab and Tab in a
+        locked box are Tk's, and change no words."""
+        if event.state & (SHIFT | CONTROL) or self.entry.cget("state") != "normal":
+            return None
+        self.entry.tk.call("tk::TextInsert", self.entry, "\t")
+        self.key_last(event)
+        return "break"
+
+    def pasted(self, event=None):
+        self.untyped = True
+
+    def tally(self):
+        """For the try-out: counts only, never the words."""
+        return (f"Requests sent: {sum(self.sent.values())}. Typed: {self.sent['typed']}."
+                f" Not typed: {self.sent['not typed']}.")
+
     def submit(self, event=None):
+        if self.entry.edit_modified():
+            self.untyped = True
+        self.typed = event is not None and not self.untyped     # the Enter was checked first
+        if self.trying:
+            self.sent["typed" if self.typed else "not typed"] += 1
+            self.say(TYPED if self.typed else NOT_TYPED)
+            self.entry.delete("1.0", "end")
+            return "break"
         if not self.job:
             self.offer(())
             # A new Look for each request, so "this file" is what is selected now.
@@ -461,6 +614,18 @@ def main():
     threading.excepthook = lambda args: print(f"Error in REX: {args.exc_type.__name__}")
     root = tk.Tk()
     box = Box(root)
+    if sys.argv[1:] == ["keys"]:
+        box.trying = True
+        root.protocol("WM_DELETE_WINDOW", box.stop)
+        root.bind("<Escape>", lambda _: box.stop())
+        print(TRY_OUT)
+        box.poll()
+        box.open(0)
+        try:
+            root.mainloop()
+        finally:
+            print(box.tally())
+        return
     shortcut = Shortcut(lambda hwnd: box.events.put((None, hwnd)))
     try:
         shortcut.begin()
