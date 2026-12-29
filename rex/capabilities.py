@@ -2,6 +2,11 @@
 
 A model may only pick a name from CAPABILITIES. It never writes a command.
 The risk is declared here. The worker enforces it: see rex/worker.py.
+
+Each change also has its approval level, which says how much of a yes it needs:
+  1  just do it, then offer Undo. Only for a change that REX can undo itself
+  2  a quick yes in the approval window
+  3  the approval window's code. A new job starts here until it is moved
 """
 import os
 from dataclasses import dataclass
@@ -11,6 +16,7 @@ from rex import bluetooth, files, note, package, recent, space, theme, update
 from rex.files import NoAnswer, measure_folder
 
 RISKS = ("read", "write", "destructive")
+LEVELS = (1, 2, 3)
 DAY = {"type": "string", "description": "year-month-day, for example 2026-12-14"}
 NO_INPUT = {"type": "object", "properties": {}, "required": [],
             "additionalProperties": False}
@@ -37,12 +43,24 @@ class Capability:
                     #   for risk "read", the result; for the others, a Change
     files_only: bool = False    # a "write" that touches only the files it names, so it
                                 # can be tested in a throwaway folder without a yes
+    level: int = 3              # the approval level of a change. See the top of this file
+    undo: Callable = None       # level 1 only: undo(result) is the input that puts back the
+                                # state that the change read first
 
     def __post_init__(self):
         if self.risk not in RISKS:
             raise ValueError(f"{self.name}: risk must be one of {RISKS}")
         if self.tier not in (1, 2, 3):
             raise ValueError(f"{self.name}: tier must be 1, 2 or 3")
+        if self.level not in LEVELS:
+            raise ValueError(f"{self.name}: level must be one of {LEVELS}")
+        if self.level != 3 and self.risk != "write":
+            raise ValueError(f"{self.name}: only a change that is not destructive can have"
+                             " level 1 or 2")
+        if (self.level == 1) != (self.undo is not None):
+            raise ValueError(f"{self.name}: level 1, and only level 1, has an undo")
+        if self.level == 1 and self.files_only:
+            raise ValueError(f"{self.name}: a change to files can't be level 1")
 
 
 def program_size(db, task_input, report):
@@ -115,7 +133,7 @@ CAPABILITIES = {c.name: c for c in [
                           "name": {"type": "string", "description": "a file name ending in .txt"},
                           "text": {"type": "string"}},
                       "required": ["name", "text"], "additionalProperties": False},
-        risk="write", tier=1, run=note.desktop_note, files_only=True),
+        risk="write", tier=1, run=note.desktop_note, files_only=True, level=2),
     Capability(
         name="bluetooth_state",
         description="Say whether Bluetooth is on.",
@@ -126,7 +144,8 @@ CAPABILITIES = {c.name: c for c in [
         input_schema={"type": "object", "properties": {
                           "state": {"type": "string", "description": "on or off"}},
                       "required": ["state"], "additionalProperties": False},
-        risk="write", tier=1, run=bluetooth.bluetooth_set),
+        risk="write", tier=1, run=bluetooth.bluetooth_set, level=1,
+        undo=lambda result: {"state": result["old"].lower()}),
     Capability(
         name="theme_state",
         description="Say whether apps and Windows use light or dark mode.",
@@ -138,7 +157,8 @@ CAPABILITIES = {c.name: c for c in [
                           "apps": {"type": "string", "description": "light or dark"},
                           "windows": {"type": "string", "description": "light or dark"}},
                       "required": ["apps", "windows"], "additionalProperties": False},
-        risk="write", tier=1, run=theme.theme_set),
+        risk="write", tier=1, run=theme.theme_set, level=1,
+        undo=lambda result: dict(result["old"])),
     Capability(
         name="program_version",
         description="Say which version of a program is installed.",
@@ -146,7 +166,7 @@ CAPABILITIES = {c.name: c for c in [
     Capability(
         name="program_update",
         description="Update a program with winget.",
-        input_schema=PROGRAM_INPUT, risk="write", tier=1, run=update.program_update),
+        input_schema=PROGRAM_INPUT, risk="write", tier=1, run=update.program_update, level=2),
     Capability(
         name="package_version",
         description="Say which version of a Python package is in its test environment.",
@@ -154,5 +174,5 @@ CAPABILITIES = {c.name: c for c in [
     Capability(
         name="package_install",
         description="Install a Python package from PyPI in its own test environment.",
-        input_schema=PACKAGE_INPUT, risk="write", tier=1, run=package.package_install),
+        input_schema=PACKAGE_INPUT, risk="write", tier=1, run=package.package_install, level=2),
 ]}

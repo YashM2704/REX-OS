@@ -14,7 +14,7 @@ waits until you press Continue.
 
 What the runner never does:
 - Make a change, not even when you press its button. It shows what REX would change and the
-  approval level that the plan gives it. The levels are decided, not built: today every change
+  approval level that REX's registry gives it. The levels are not used yet: today every change
   needs the approval window's code.
 - Press a job button.
 - Start anything for tasks 2, 7, 9 and 10 (real messages, a permanent delete, an uninstall),
@@ -45,10 +45,6 @@ HARMLESS_FILE = ("Next is {}. It reads the window you were in last. So first cli
                  " Explorer with one file selected. Then come back here and press Continue.")
 GAP = 4000          # milliseconds that Run all shows an answer before it types the next sentence
 LOOK_AGAIN = 100    # milliseconds between two looks at a reading job that still runs
-# The approval level that the plan gives each change. A change that is not here gets level 3,
-# as a new job does in the plan.
-PLANNED_LEVEL = {"bluetooth_set": 1, "theme_set": 1,
-                 "desktop_note": 2, "program_update": 2, "package_install": 2}
 LEVELS = {1: "level 1, just do it: no window, and then an Undo button",
           2: "level 2, quick yes: the approval window, and one key press",
           3: "level 3, code: the approval window and its code"}
@@ -66,7 +62,7 @@ def is_change(name):
 
 
 def level(name):
-    return PLANNED_LEVEL.get(name, 3)
+    return CAPABILITIES[name].level
 
 
 def shown(job):

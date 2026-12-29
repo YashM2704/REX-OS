@@ -208,13 +208,11 @@ class Live(unittest.TestCase):
         runner.next()
         self.assert_counts(runner, collections.Counter(change=1, buttons=1))
 
-    def test_every_change_has_its_planned_level(self):
-        changes = {name for name, c in CAPABILITIES.items() if c.risk != "read"}
-        self.assertLessEqual(set(live_sentences.PLANNED_LEVEL), changes)
+    def test_every_change_shows_the_level_of_the_registry(self):
+        self.assertFalse(hasattr(live_sentences, "PLANNED_LEVEL"))
+        changes = {name: c for name, c in CAPABILITIES.items() if c.risk != "read"}
         self.assertEqual({name: live_sentences.level(name) for name in changes},
-                         {"bluetooth_set": 1, "theme_set": 1, "desktop_note": 2,
-                          "program_update": 2, "package_install": 2})
-        self.assertEqual(live_sentences.level("a_new_job"), 3)
+                         {name: c.level for name, c in changes.items()})
 
     def test_tasks_2_7_9_and_10_start_nothing_even_from_a_button(self):
         for id in sorted(live_sentences.NEVER_START):

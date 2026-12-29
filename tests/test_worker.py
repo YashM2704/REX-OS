@@ -106,6 +106,32 @@ class Worker(unittest.TestCase):
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute("INSERT INTO capability VALUES ('x', '', '{}', NULL, 1)")
 
+    def test_each_change_has_its_approval_level(self):
+        self.assertEqual({n: c.level for n, c in CAPABILITIES.items() if c.risk != "read"},
+                         {"bluetooth_set": 1, "theme_set": 1, "desktop_note": 2,
+                          "program_update": 2, "package_install": 2})
+        self.assertEqual(Capability("x", "", {}, "write", 1, None).level, 3)  # a new job
+        back = {"undo": lambda result: {}}
+        for wrong in [{"level": 0}, {"level": 4}, {"level": 1}, {"level": 2, **back},
+                      {"level": 1, "files_only": True, **back}]:
+            with self.assertRaises(ValueError):
+                Capability("x", "", {}, "write", 1, None, **wrong)
+        for level in (1, 2):    # destructive stays at level 3, and so does a reading job
+            for risk in ("destructive", "read"):
+                with self.assertRaises(ValueError):
+                    Capability("x", "", {}, risk, 1, None, level=level, **back)
+
+    def test_level_1_puts_back_the_state_it_read_first(self):
+        for name, result, back in [
+                ("bluetooth_set", {"old": "On", "new": "Off"}, {"state": "on"}),
+                ("bluetooth_set", {"old": "Off", "new": "On"}, {"state": "off"}),
+                ("theme_set", {"old": {"apps": "light", "windows": "dark"},
+                               "new": {"apps": "dark", "windows": "dark"}},
+                 {"apps": "light", "windows": "dark"})]:
+            capability = CAPABILITIES[name]
+            self.assertEqual(capability.undo(result), back)
+            worker.check_input(capability.input_schema, back)
+
     def test_size_is_saved_and_checked(self):
         self.programs(App=self.app)
         size.save_size(self.db, 1, 1234)
