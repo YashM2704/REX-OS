@@ -1040,52 +1040,162 @@ def _with_subject(sentence, other, job):
     return sentence + list(add.values())
 
 
+NOT_CLEAR = 'Not clear: "{}". {}'
+CHANGED_MIND = 'You asked for "{}" and for "{}", so I offer neither. Type again the one you want.'
+CLEAR_PART = "I started nothing. The jobs that were clear are on the buttons. I do one at a time."
+TAKES_BACK = 'You asked for "{}", then "{}", which may take it back. So I offer neither. {}'
+AHEAD = 'I guessed that "{}" in "{}" is what comes after it, so that job is on a button too.'
+AGAIN = "Type again the one you want."
+
+
+POINTERS = "it", "its", "that", "this", "them"
+
+
+def _points(sentence):
+    """The word in a sentence that points to what another sentence is about, or None: "it" in
+    "turn it off", or "off" in "turn on bluetooth! off", where "off" has nothing else."""
+    if _subject(sentence):
+        return None
+    if pointer := next((w.low for w in sentence if w.low in POINTERS), None):
+        return pointer
+    if all(w.low in POINTS_BACK for w in sentence):
+        return next((w.low for w in sentence if w.low in (*ON, *OFF)), None)
+    return None
+
+
+def _why(answer):
+    """Why one sentence was not a clear job, in its own answer's words, without the list of
+    what REX can do and without "I started nothing": the whole answer says that once. Its
+    questions and its buttons are left out, because its jobs are not offered."""
+    said = answer.reason if isinstance(answer, Nothing) else answer.question
+    said = " ".join(said.split(" I can:")[0].split())
+    said = re.sub(r",? so I (?:picked no job and )?started nothing|\s*I started nothing\.?", "",
+                  said)
+    why = " ".join(part for part in re.split(r"(?<=[.?!])\s+", said)
+                   if part and "button" not in part and not part.endswith("?"))
+    if not why and getattr(answer, "jobs", ()):
+        why = "I am not sure it means " + " or ".join(
+            f'"{job.says}"' for job in answer.jobs) + "."
+    return why
+
+
+def _takes_back(sentence, job):
+    """Does a sentence that is not a clear job say the other way of a switch? "turn on
+    bluetooth. wait, off", "switch to dark mode. light, please": you may have changed your
+    mind. A question ("why is it on?") asks about the switch, so it takes nothing back."""
+    about, low = _subject(sentence), {w.low for w in sentence}
+    if sentence[0].low in QUESTION:
+        return False
+    if job.name == "bluetooth_set" and about in (None, "bluetooth"):
+        return bool(low & {*(OFF if job.input["state"] == "on" else ON)})
+    if job.name == "theme_set" and about in (None, "theme"):
+        other = "light" if job.input["apps"] == "dark" else "dark"
+        return other in low or bool(low & {*ON, *OFF})
+    return False
+
+
+def _shown(sentence, text):
+    """A sentence as you typed it, cut short if it is long."""
+    typed = " ".join(text[sentence[0].start:sentence[-1].end].split())
+    return typed if len(typed) <= 60 else typed[:57] + "..."
+
+
 def _each_sentence(words, look, text, memo=None):
     """ "Is bluetooth on? Switch to dark mode", "turn off bluetooth. how big is steam": each
-    sentence is read alone, by the same rules. Only if each one alone is a job that REX is sure
-    of, REX offers them all and asks which first. Otherwise None: the rules read the whole
-    request, as they read one sentence."""
+    sentence is read alone, by the same rules, and the whole request is never read as one
+    after that. A sentence that is a clear job gives its button. A sentence that is not is
+    named, with why, and nothing starts. None if fewer than two sentences say something: then
+    the rules read the whole request, as they read one sentence."""
     sentences = []
     for sentence in _sentences(words, text):
         while sentence and sentence[0].low in ("and", "then"):
             sentence = sentence[1:]
-        sentences.append(sentence)
+        if any(w.kind != "word" or w.low not in FILLER for w in sentence):
+            sentences.append(sentence)      # "thanks" alone says nothing
     if len(sentences) < 2:
         return None
-
-    def points(sentence):
-        return not _subject(sentence) and {w.low for w in sentence} & {"it", "that", "this", "them"}
-    read = [None] * len(sentences)      # (the words as read, the job)
+    read = [None] * len(sentences)      # (the words as read, the answer)
+    used = set()        # sentences that only told what "it" is: "Steam? how big is it"
+    guessed = None      # "how big is it? steam": the first sentence, if "it" points ahead
     for i, sentence in enumerate(sentences):
-        if points(sentence):
+        if _points(sentence):
             if i == 0:
                 continue        # read below, after the sentence that comes next
-            if read[i - 1] is None:
-                return None
-            sentence = _with_subject(sentence, *read[i - 1])     # "it" points back
-        answer = _match(sentence, look, text, split=False, memo=memo)
-        if not isinstance(answer, Job):
-            return None
-        read[i] = sentence, answer
+            if read[i - 1] and isinstance(read[i - 1][1], Job):
+                sentence = _with_subject(sentence, *read[i - 1])     # "it" points back
+            elif read[i - 1]:
+                named = sentence + sentences[i - 1]
+                answer = _match(named, look, text, split=False, memo=memo)
+                if isinstance(answer, Job):
+                    read[i] = named, answer
+                    used.add(i - 1)
+                    continue
+        read[i] = sentence, _match(sentence, look, text, split=False, memo=memo)
     if read[0] is None:
-        # "is it off? turn on bluetooth": only in the first sentence may "it" point ahead, and
-        # only in a check. A change is never made from a word that comes after it. If no word
-        # is added ("install orthix on this pc"), the sentence is read as it is.
-        filled = _with_subject(sentences[0], *read[1])
+        # "is it off? turn on bluetooth", "how big is it? steam": only in the first sentence may
+        # "it" point ahead, and only in a check. A change is never made from a word that comes
+        # after it, so there "it" is not guessed. If no word is added ("install orthix on this
+        # pc"), the sentence is read as it is.
+        first, ahead = sentences[0], isinstance(read[1][1], Job)
+        filled = _with_subject(first, *read[1]) if ahead else first + sentences[1]
         answer = _match(filled, look, text, split=False, memo=memo)
-        if not isinstance(answer, Job) or (len(filled) > len(sentences[0])
-                                           and CAPABILITIES[answer.name].risk != "read"):
-            return None
-        read[0] = sentences[0], answer
-    jobs, switches = [], {}
-    for _, job in read:
-        # "turn it on. turn it off": you changed your mind, so the whole request is read as
-        # one. Only a switch can be told both ways; two notes are two notes.
-        if job.name in OPPOSITES and switches.setdefault(job.name, job) != job:
-            return None
-        if job not in jobs:
-            jobs.append(job)
-    return Guess(ONE_FIRST, tuple(jobs)) if len(jobs) > 1 else None
+        if len(filled) > len(first) and not (isinstance(answer, Job)
+                                             and CAPABILITIES[answer.name].risk == "read"):
+            answer = None
+        elif isinstance(answer, Job) and len(filled) > len(first):
+            guessed = AHEAD.format(_points(first), _shown(first, text))
+            if not ahead:
+                used.add(1)
+        read[0] = first, answer
+    jobs, unclear = [], []
+    for i, (sentence, (as_read, answer)) in enumerate(zip(sentences, read)):
+        if i in used:
+            continue
+        if isinstance(answer, Job):
+            if answer not in jobs:
+                jobs.append(answer)
+        else:
+            unclear.append((sentence, as_read, answer))
+    changed = []
+    for name in OPPOSITES:
+        # "turn it on. turn it off": you changed your mind. Only a switch can be told both
+        # ways; two notes are two notes. A guess counts too: after "turn on dark mode", "turn
+        # it off" is light mode, but only as a guess.
+        asked = []
+        for job in (*jobs, *(job for *_, answer in unclear for job in getattr(answer, "jobs", ()))):
+            if job.name == name and job not in asked:
+                asked.append(job)
+        if len(asked) > 1:
+            changed.append(CHANGED_MIND.format(asked[0].says, asked[1].says))
+            jobs = [job for job in jobs if job.name != name]
+            unclear = [(sentence, as_read, answer) for sentence, as_read, answer in unclear
+                       if not (getattr(answer, "jobs", ())
+                               and all(job.name == name for job in answer.jobs))]
+    back = set()
+    for job in [job for job in jobs if job.name in OPPOSITES]:
+        at = next((i for i, (sentence, *_) in enumerate(unclear)
+                   if _takes_back(sentence, job)), None)
+        if at is not None:
+            changed.append(TAKES_BACK.format(job.says, _shown(unclear[at][0], text), AGAIN))
+            jobs.remove(job)
+            back.add(at)
+    unclear = [one for i, one in enumerate(unclear) if i not in back]
+    said = [guessed] if guessed and jobs else []
+    for sentence, as_read, answer in unclear:
+        pointer = _points(sentence)
+        if pointer and (answer is None or len(as_read) == len(sentence)):   # nothing filled in
+            why = (f'I don\'t know what "{pointer}" is there.' if pointer in POINTERS else
+                   f'I don\'t know what "{pointer}" is for.') + (
+                f" {_why(answer)}" if isinstance(answer, Nothing) and answer.reason != CAN else "")
+        else:
+            why = _why(answer)
+        said.append(NOT_CLEAR.format(_shown(sentence, text), why))
+    said += changed
+    if not said:
+        return jobs[0] if len(jobs) == 1 else Guess(ONE_FIRST, tuple(jobs))
+    if jobs:
+        return Guess("\n".join([*said, CLEAR_PART]), tuple(jobs))
+    return Nothing("\n".join([*said, f"I started nothing. {I_CAN}"]))
 
 
 def _reads(jobs):
@@ -1167,24 +1277,27 @@ def _match(words, look, text, split=True, memo=None):
         return Guess(QUOTE_IT)
     answer = _conditional([w for w in words if w not in names and not (
         span and span[0] <= w.start and w.end <= span[1])], look, text, memo)
-    if answer is None and note is None and split:
+    each = (_each_sentence(words, look, text, memo) if answer is None and note is None and split
+            else None)
+    if each is not None:
         # Each sentence was read whole, with its own names, unknown words and refusals.
-        if each := _each_sentence(words, look, text, memo):
-            return each
-    if answer is None:
-        answer = _choose([note] + [size if rule is _size else rule(fresh(span, names), look)
-                                   for rule in RULES])
-    told, unknown = _unknown(words, span, names)
-    if isinstance(answer, Guess) and 2 * len(unknown) > len(told):
-        answer = Nothing(f"I don't know most of these words, so I picked no job and started"
-                         f" nothing.{_not_understood(unknown)}. {I_CAN}")
-    elif isinstance(answer, Guess) and not answer.jobs and unknown:
-        # A question with no button leads to a job you have not seen. So REX asks it only if
-        # it understood every word.
-        answer = Nothing(f"{_not_understood(unknown).strip()}, so I picked no job and started"
-                         f" nothing. {I_CAN}")
-    elif isinstance(answer, Guess) and unknown and "I did not understand" not in answer.question:
-        answer = Guess(answer.question + _not_understood(unknown), answer.jobs)
+        answer, cant = each, []
+    else:
+        if answer is None:
+            answer = _choose([note] + [size if rule is _size else rule(fresh(span, names), look)
+                                       for rule in RULES])
+        told, unknown = _unknown(words, span, names)
+        if isinstance(answer, Guess) and 2 * len(unknown) > len(told):
+            answer = Nothing(f"I don't know most of these words, so I picked no job and started"
+                             f" nothing.{_not_understood(unknown)}. {I_CAN}")
+        elif isinstance(answer, Guess) and not answer.jobs and unknown:
+            # A question with no button leads to a job you have not seen. So REX asks it only
+            # if it understood every word.
+            answer = Nothing(f"{_not_understood(unknown).strip()}, so I picked no job and"
+                             f" started nothing. {I_CAN}")
+        elif (isinstance(answer, Guess) and unknown
+              and "I did not understand" not in answer.question):
+            answer = Guess(answer.question + _not_understood(unknown), answer.jobs)
     jobs = (answer,) if isinstance(answer, Job) else getattr(answer, "jobs", ())
     if cant:    # and no job on a path that may be cut short
         said = f"I can't {' or '.join(cant)} anything yet, so I started nothing."

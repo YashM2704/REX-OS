@@ -330,7 +330,6 @@ class Router(unittest.TestCase):
                            ("is bluetooth on? can you turn it off", [state, off]),
                            ("is bluetooth on? and turn it off", [state, off]),
                            ("is bluetooth off? then turn it on", [state, on]),
-                           ("is it off? turn on bluetooth", [state, on]),
                            ("turn off bluetooth. is dark mode on", [off, theme]),
                            ("turn on bluetooth. is dark mode on?", [on, theme]),
                            ("turn off bluetooth. how big is steam", [off, steam]),
@@ -352,14 +351,18 @@ class Router(unittest.TestCase):
                      "how do i check and turn off bluetooth",
                      "is it safe to go out and turn on bluetooth",
                      "is bluetooth on and turn on dark mode?",
-                     "is bluetooth on? turn it off and switch to dark mode",
-                     "why is it on? turn bluetooth off"):
+                     "is bluetooth on? turn it off and switch to dark mode"):
             self.assertEqual({name for name, _ in jobs(text)} & {"bluetooth_set", "theme_set"},
                              set(), text)
         self.assertEqual(jobs("should i enable bluetooth"), [state])
-        # A name in a sentence of its own.
-        for text in ("Steam? how big is it", "steam. how big is it", "how big? steam"):
+        # A name in a sentence of its own, that "it" points to.
+        for text in ("Steam? how big is it", "steam. how big is it"):
             self.assertEqual(route(text, Look()), route("how big is steam", Look()), text)
+        # With no "it", each sentence stands alone, so neither is a clear job.
+        answer = route("how big? steam", Look())
+        self.assertIsInstance(answer, Nothing)
+        self.assertIn('"how big"', answer.reason)
+        self.assertIn('"steam"', answer.reason)
         # "Turn dark mode and bluetooth off": the off is for both. "Light mode and bluetooth
         # off", "bluetooth off and dark mode on": the theme has its own word.
         for text in ("turn dark mode and bluetooth off", "switch dark mode and bluetooth off"):
@@ -453,6 +456,92 @@ class Router(unittest.TestCase):
             ("path_size", {"path": "C:\\Users\\x\\Downloads"}),
             ("desktop_note", {"name": "a.txt", "text": "hi"}),
             ("desktop_note", {"name": "b.txt", "text": "bye"})])
+
+    def test_after_a_split_each_sentence_stands_alone_and_none_is_dropped(self):
+        steam, zip7 = route("how big is steam", Look()), route("how big is 7-zip", Look())
+        check, theme_check = router.CHECKS["bluetooth"], router.CHECKS["theme"]
+        # The clear sentences give buttons. Each one that is not clear is named, and nothing
+        # starts. The whole request is never read as one, so a name ends where its sentence ends.
+        for text, jobs, named in (
+                ("is bluetooth on? how big is steam? turn it off", (check, steam), "turn it off"),
+                ("how big is steam? i need to know", (steam,), "i need to know"),
+                ("how much space does steam take? just curious", (steam,), "just curious"),
+                ("how big is 7-zip? and steam?", (zip7,), "steam"),
+                # "It" that could point only to a later sentence is not guessed.
+                ("turn it on. is bluetooth on?", (check,), "turn it on"),
+                ("turn it on. dark mode is off", (theme_check,), "turn it on"),
+                ("turn it off. is dark mode on?", (theme_check,), "turn it off"),
+                ("why is it on? turn bluetooth off",
+                 (Job("bluetooth_set", {"state": "off"}, "Turn Bluetooth off"),), "why is it on")):
+            answer = route(text, Look())
+            self.assertIsInstance(answer, Guess, text)
+            self.assertEqual(answer.jobs, jobs, text)
+            self.assertIn(f'"{named}"', answer.question, text)
+            self.assertNotIn("no program called", answer.question, text)
+            if "it" in named.split():
+                self.assertIn('what "it" is', answer.question, text)
+
+        class Intel(Look):
+            def programs(self, name):
+                found = [(11, "Intel Wireless Bluetooth")]
+                return super().programs(name) + [(i, full) for i, full in found
+                                                 if name.lower() in full.lower()]
+        answer = route("how big is intel wireless bluetooth? turn it off", Intel())
+        self.assertEqual([job.input for job in answer.jobs], [{"program_id": 11}])
+        self.assertIn('"turn it off"', answer.question)
+        # A change of mind offers neither change, and says so. The other jobs stay.
+        for text in ("turn on dark mode. turn it off", "turn on dark mode; turn it off",
+                     "turn on bluetooth. turn it off", "turn bluetooth off! turn bluetooth on"):
+            answer = route(text, Look())
+            self.assertIsInstance(answer, Nothing, text)
+            self.assertIn("so I offer neither", answer.reason, text)
+        answer = route("turn on bluetooth. how big is steam? turn bluetooth off", Look())
+        self.assertEqual(answer.jobs, (steam,))
+        self.assertIn('"Turn Bluetooth on" and for "Turn Bluetooth off", so I offer neither',
+                      answer.question)
+        # Still the same: a sentence that says nothing, and "it" in a check that comes first.
+        self.assertEqual(route("how big is steam? thanks", Look()), steam)
+        answer = route("is it off? turn on bluetooth", Look())
+        self.assertEqual(answer.jobs,
+                         (check, Job("bluetooth_set", {"state": "on"}, "Turn Bluetooth on")))
+        self.assertIn('I guessed that "it" in "is it off"', answer.question)
+
+    def test_a_sentence_that_takes_back_a_switch_and_an_it_that_points_ahead(self):
+        steam = route("how big is steam", Look())
+        # A sentence that is not clear, but says the other way of a switch: neither is offered.
+        for text, named in (("turn on bluetooth. wait, off", "wait, off"),
+                            ("turn off bluetooth. no, on", "no, on"),
+                            ("switch to dark mode. light, please", "light, please"),
+                            ("turn on dark mode. nope, light", "nope, light")):
+            answer = route(text, Look())
+            self.assertIsInstance(answer, Nothing, text)
+            self.assertIn(f'"{named}"', answer.reason, text)
+            self.assertIn("I offer neither", answer.reason, text)
+        answer = route("turn on bluetooth. wait, off. how big is steam?", Look())
+        self.assertEqual(answer.jobs, (steam,))
+        # "It" that points ahead is only a guess, so even a check is not started: it is offered.
+        for text, job in (("how big is it? steam", steam),
+                          ("is it on? bluetooth", router.CHECKS["bluetooth"])):
+            answer = route(text, Look())
+            self.assertIsInstance(answer, Guess, text)
+            self.assertEqual(answer.jobs, (job,), text)
+            self.assertIn("guessed", answer.question, text)
+        # "Its" points back like "it".
+        self.assertEqual(route("Steam? what's its size", Look()), steam)
+        # Each sentence that is not clear is named with why, and the why never points to a
+        # button that only that sentence would have had.
+        for text, why in (("is dark mode on? turn it off",
+                           'not sure it means "Switch apps and Windows to light mode"'),
+                          ("turn on bluetooth. and dark mode",
+                           'not sure it means "Switch apps and Windows to dark mode"'),
+                          ("install orthix version 0.5.0. how big is steam", "not 0.5.0."),
+                          ("yes turn on bluetooth. how big is steam", "never a yes")):
+            answer = route(text, Look())
+            lines = [line for line in answer.question.split("\n") if line.startswith("Not clear")]
+            self.assertEqual(len(lines), 1, text)
+            self.assertIn(why, lines[0], text)
+            self.assertNotIn("button", lines[0], text)
+            self.assertNotIn("?", lines[0].split('". ', 1)[1], text)
 
     def test_many_sentences_look_for_a_note_once(self):
         # Short sentences with a word for a note, such as "make": the note's own text is looked
