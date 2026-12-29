@@ -77,7 +77,7 @@ class Sentences(test_front.Boxed):
         self.assertEqual(started, ())
         self.assertIn("never a yes", said_now)
         # Pressing the button starts the worker with REX's own job. Nothing typed goes along,
-        # so the worker opens the approval window and asks for its own code.
+        # so the worker opens the approval window and asks for its own yes.
         self.box.buttons.winfo_children()[0].invoke()
         self.assertEqual(self.started, [("bluetooth_set", {"state": "on"})])
 

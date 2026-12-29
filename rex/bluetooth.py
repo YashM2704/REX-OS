@@ -96,7 +96,7 @@ def main():
     elif sys.argv[1:] in (["on"], ["off"]):
         r = worker.run("bluetooth_set", {"state": sys.argv[1]})
         show(r)
-        print("Keep it, or put it back? To put it back, with a new code:\n"
+        print("Keep it, or put it back? To put it back:\n"
               f"  python -m rex.bluetooth {r['old'].lower()}")
     else:
         sys.exit(__doc__)

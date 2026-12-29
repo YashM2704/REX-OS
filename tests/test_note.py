@@ -47,7 +47,8 @@ class Note(unittest.TestCase):
         sandbox._limits = limits
 
     def change(self, task=NOTE, yes=True, while_asking=None, after_yes=None):
-        def ask(lines, tested):
+        def ask(lines, tested, level):
+            self.assertEqual(level, 2)     # the quick yes
             self.shown = lines
             if while_asking:
                 while_asking()

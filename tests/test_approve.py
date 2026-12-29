@@ -6,6 +6,7 @@ it stops at once if its own window is not in front.
 """
 import _winapi
 import contextlib
+import functools
 import json
 import os
 import subprocess
@@ -32,7 +33,7 @@ import demo_worker  # noqa: E402
 import sandbox_acts  # noqa: E402
 from demo_worker import CODE, NoKeyCounts  # noqa: E402
 
-Y, E, S, ENTER, ESC, BACK, SHIFT = 0x59, 0x45, 0x53, 13, 27, 8, 16
+Y, E, S, N, ENTER, ESC, BACK, SHIFT = 0x59, 0x45, 0x53, 0x4E, 13, 27, 8, 16
 KEYBOARD = 7
 K, Q, Z, M = RIGHT = tuple(map(ord, CODE))
 
@@ -66,6 +67,7 @@ class Keys(unittest.TestCase):
         clock = [100.0]
         with mock.patch.object(approve.time, "monotonic", lambda: clock[0]), \
              mock.patch.object(approve, "keyboards", lambda: {KEYBOARD}), \
+             mock.patch.object(approve, "_queued", lambda: 0.0), \
              mock.patch.multiple(win32gui, GetForegroundWindow=lambda: 5,
                                  InvalidateRect=lambda *a: None):
             window = approve._Window(("x",), True)
@@ -114,6 +116,72 @@ class Keys(unittest.TestCase):
             window.front_since = clock[0]
             press(ESC, wait=0.1)                # a no counts at any time
             self.assertIs(window.typed.answer, False)
+
+    def test_a_quick_yes_is_only_y(self):
+        quick = functools.partial(Typed, level=2)
+        self.assertIs(typed(Y, kind=quick).answer, True)
+        self.assertIs(typed(SHIFT, Y, kind=quick).answer, True)
+        for keys, reason in [((N,), "pressed N"), ((ESC,), "pressed Esc"),
+                             ((ENTER,), "not Y"), ((E,), "not Y"), ((*RIGHT, ENTER), "not Y"),
+                             ((17, Y), "not Y")]:
+            t = typed(*keys, kind=quick)
+            self.assertIs(t.answer, False, keys)
+            self.assertIn(reason, t.reason)
+        self.assertIsNone(typed(SHIFT, kind=quick).answer)
+        t = typed(Y, ENTER, keyboard=None, kind=quick)  # sent by a program
+        self.assertEqual((t.answer, t.refused), (None, 2))
+        self.assertIsNone(typed(Y).answer)      # at level 3, Y is only a letter of a code
+        self.assertIs(typed(Y, ENTER).answer, False)
+
+    def test_a_quick_yes_held_from_before_or_too_soon_does_not_count(self):
+        """The window's own code with a made-up clock and made-up keys. No window opens."""
+        clock, queued = [100.0], [0.0]
+        with mock.patch.object(approve.time, "monotonic", lambda: clock[0]), \
+             mock.patch.object(approve, "keyboards", lambda: {KEYBOARD}), \
+             mock.patch.object(approve, "_queued", lambda: queued[0]), \
+             mock.patch.multiple(win32gui, GetForegroundWindow=lambda: 5,
+                                 InvalidateRect=lambda *a: None):
+            window = approve._Window(("x",), True, level=2)
+            window.hwnd, window.in_full_view = 5, lambda: True
+
+            def press(key, wait, ways=(True, False)):
+                clock[0] += wait
+                for down in ways:
+                    with mock.patch.object(approve, "read_key", lambda _: (KEYBOARD, key, down)):
+                        window._input(5, 0)
+            press(Y, 0.1, ways=(True,) * 20)    # held down while the window opened
+            press(Y, 0.1, ways=(False,))
+            self.assertIsNone(window.typed.answer)
+            self.assertEqual(window.note, approve.TOO_SOON_QUICK)
+            self.assertNotIn("Y", approve.TOO_SOON_QUICK)   # it never tells you to say yes
+            press(ENTER, 1.1)                   # after a quiet second, Enter is a no
+            self.assertIs(window.typed.answer, False)
+            window.typed = Typed(CODE, level=2)
+            press(Y, 1.1)
+            self.assertIs(window.typed.answer, True)
+
+            window.typed = Typed(CODE, level=2)
+            window.front_since = clock[0]
+            press(N, 0.1)                       # a no counts at any time, as Esc does
+            self.assertIs(window.typed.answer, False)
+
+            # Y pressed in the first second, but handled only after it: it is still too soon.
+            window.typed = Typed(CODE, level=2)
+            window.front_since, queued[0] = clock[0], 0.55
+            press(Y, 1.05)
+            self.assertIsNone(window.typed.answer)
+            self.assertEqual(window.note, approve.TOO_SOON_QUICK)
+            queued[0] = 0.0
+            press(Y, 1.1)
+            self.assertIs(window.typed.answer, True)
+
+    def test_the_window_says_how_to_answer(self):
+        quick, code = approve._Window(("x",), True, level=2), approve._Window(("x",), True)
+        self.assertIn("press Y", quick.how())
+        self.assertNotIn("Enter", quick.how())
+        self.assertIn(f"type {code.typed.code} and press Enter", code.how())
+        with self.assertRaises(ValueError):     # level 1 has no window
+            approve.ask(("x",), True, level=1)
 
     def test_each_question_has_a_new_code(self):
         codes = {approve._Window(("x",), True).typed.code for _ in range(50)}
@@ -290,6 +358,11 @@ class Gate(Base):
         self.assertEqual(steps[-2:], ["approved", "failed"])
         self.assertIn("may be made", last["reason"])
         self.assertIn(str(self.file), last["reason"])
+
+    def test_the_window_asks_at_the_level_of_the_registry(self):
+        for name, level in [("demo_setting", 3), ("demo_quick", 2), ("demo_switch", 2)]:
+            self.assertIn(f"level: {level}", self.ask(name, "no")[2], name)
+        self.assertFalse(self.file.exists())
 
     def test_first_real_change_of_a_setting_is_its_test(self):
         self.assertIn("tested: False", self.ask("demo_setting", "yes")[2])
@@ -476,6 +549,7 @@ class RealWindow(Base):
                 if not tried and time.monotonic() - window.start > approve.SETTLE + 0.1:
                     tried.append(1)
                     with mock.patch.object(approve, "keyboards", lambda: {KEYBOARD}), \
+                         mock.patch.object(approve, "_queued", lambda: 0.0), \
                          mock.patch.object(win32gui, "GetForegroundWindow", lambda: window.hwnd), \
                          mock.patch.object(window, "in_full_view", lambda: True):
                         window.front_since = window.start  # whatever you clicked meanwhile

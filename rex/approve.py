@@ -1,7 +1,10 @@
 """The window that asks before REX changes anything.
 
-It shows a new random code for each question, and only typing that code and Enter is a yes.
-So a "yes" typed for another program, just as this window opens, approves nothing.
+It asks at the change's approval level (see rex/capabilities.py):
+- Level 3 shows a new random code for each question, and only typing that code and Enter is a
+  yes. So a "yes" typed for another program, just as this window opens, approves nothing.
+- Level 2, the quick yes: Y is a yes. N, Esc and every other key are a no. Enter is a no too,
+  because it is the key people press most to send a message.
 
 Only real key presses count. The window reads the keyboard through Raw Input, which
 Windows sends only to the window in front, and which names the keyboard a key came from.
@@ -11,7 +14,8 @@ is nothing a program could fill in or click. The keys are never saved.
 Limit: another program can still paint over the window, or imitate a keyboard with a
 driver. Only Windows Hello protects against that.
 
-Run:  python -m rex.approve      try the window. It changes nothing.
+Run:  python -m rex.approve          try the window with a code. It changes nothing.
+      python -m rex.approve quick    try the quick yes. It changes nothing.
 """
 import ctypes
 import os
@@ -37,6 +41,8 @@ SETTLE = 1.0        # keys in the first second don't count: they were meant for 
 WM_INPUT = 0x00FF
 RID_INPUT, KEYBOARD = 0x10000003, 1
 TOO_SOON = "Too soon. Wait a second, then type the code again."
+TOO_SOON_QUICK = "Too soon. Wait a second before you answer."   # it never names the yes
+YES_KEY, NO_KEY = ord("Y"), ord("N")     # the quick yes, and its no
 NOT_VISIBLE = ("This window is not fully visible, so your keys don't count. Press Esc and start"
                " again.")
 CODE_LETTERS = "BCDFGHJKMNPQRTVWXZ"    # no vowels, so a code is never a word. No L, S or Y,
@@ -58,6 +64,9 @@ _DwmGetWindowAttribute = ctypes.WinDLL("dwmapi").DwmGetWindowAttribute
 _DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, wintypes.LPVOID,
                                    wintypes.DWORD]
 DWMWA_CLOAKED = 14
+_user32.GetMessageTime.restype = wintypes.LONG
+_GetTickCount = ctypes.WinDLL("kernel32").GetTickCount
+_GetTickCount.restype = wintypes.DWORD
 
 
 class _Device(ctypes.Structure):
@@ -109,6 +118,12 @@ def read_key(lparam):
     return raw.device, raw.key, not raw.flags & 1
 
 
+def _queued():
+    """How long the message handled now waited for this window, in seconds. So a key counts
+    from when it was pressed, not from when the window got to it."""
+    return ((_GetTickCount() - _user32.GetMessageTime()) & 0xFFFFFFFF) / 1000
+
+
 def new_code():
     return "".join(secrets.choice(CODE_LETTERS) for _ in range(4))
 
@@ -118,8 +133,8 @@ class Typed:
 
     IGNORED = {win32con.VK_SHIFT, win32con.VK_LSHIFT, win32con.VK_RSHIFT, win32con.VK_CAPITAL}
 
-    def __init__(self, code):
-        self.code = code
+    def __init__(self, code, level=3):
+        self.code, self.level = code, level
         self.text, self.answer, self.refused, self.held = "", None, 0, set()
         self.reason = "The window was closed"   # why it was a no. Never the code or the keys
 
@@ -135,6 +150,11 @@ class Typed:
         self.held.add(code)
         if code == win32con.VK_ESCAPE:
             self.answer, self.reason = False, "You pressed Esc"
+        elif self.level == 2:
+            if code not in self.IGNORED:
+                self.answer = code == YES_KEY
+                self.reason = ("You pressed N" if code == NO_KEY
+                               else "You pressed a key that is not Y")
         elif code == win32con.VK_RETURN:
             if self.text:
                 self.answer, self.reason = self.text == self.code, "The code was not right"
@@ -167,8 +187,8 @@ class _WindowPos(ctypes.Structure):
 
 
 class _Window:
-    def __init__(self, lines, tested):
-        self.typed = Typed(new_code())
+    def __init__(self, lines, tested, level=3):
+        self.typed = Typed(new_code(), level)
         self.start = self.front_since = time.monotonic()
         self.covered = False    # is another window over this one?
         self.note = ""          # why the last key did not count, if it did not
@@ -294,17 +314,18 @@ class _Window:
             self.typed.answer, self.typed.reason = False, "Time ran out"
             return
         keyboard, code, down = key
-        early = now - self.front_since < SETTLE
+        early = now - _queued() - self.front_since < SETTLE
         hidden = down and not self.in_full_view()
-        # A release always counts, or the key would seem to be held down. So does Esc: a no
-        # is always safe.
-        if (down and code != win32con.VK_ESCAPE and keyboard in known
-                and (early or hidden)):
+        # A release always counts, or the key would seem to be held down. So do Esc and, at
+        # level 2, N: a no is always safe.
+        says_no = code == win32con.VK_ESCAPE or (self.typed.level == 2 and code == NO_KEY)
+        if down and not says_no and keyboard in known and (early or hidden):
             if code not in Typed.IGNORED:
                 # Drop the rest of this typing too, or a code without its first letter
                 # would look like a wrong one.
                 self.typed.text, self.front_since = "", now
-                self.note = NOT_VISIBLE if hidden and not self.window_above() else TOO_SOON
+                self.note = (NOT_VISIBLE if hidden and not self.window_above()
+                             else TOO_SOON_QUICK if self.typed.level == 2 else TOO_SOON)
                 win32gui.InvalidateRect(hwnd, None, True)
             return
         self.typed.key(*key, known)
@@ -356,6 +377,14 @@ class _Window:
                  for i in range(1, 10) for j in range(1, 10)]
         return all(win32gui.WindowFromPoint(spot) == self.hwnd for spot in spots)
 
+    def how(self):
+        """How to answer, at this window's level."""
+        if self.typed.level == 2:
+            return ("To allow this one change, press Y.\n"
+                    "Press N or Esc, close the window or press any other key to say no.")
+        return (f"To allow this one change, type {self.typed.code} and press Enter.\n"
+                "Press Esc, close the window or type anything else to say no.")
+
     def draw(self, dc, only_measure=False):
         """Paint from this process's memory. There is no text that a message could replace."""
         margin = round(20 * self.scale)
@@ -367,10 +396,11 @@ class _Window:
                 ("REX wants to make this change:", 0, 0x404040),
                 (self.change, 1, 0x000000),
                 (self.warning, 1, 0x0000C0),
-                (f"To allow this one change, type {self.typed.code} and press Enter.\n"
-                 "Press Esc, close the window or type anything else to say no.", 0, 0x404040),
+                (self.how(), 0, 0x404040),
                 ("Another window is over this one, so your keys don't count." if self.covered
-                 else self.note or f"You typed: {self.typed.text.lower()}", 1, 0x000000),
+                 else self.note or (f"You typed: {self.typed.text.lower()}"
+                                    if self.typed.level == 3 else "Waiting for your answer."),
+                 1, 0x000000),
                 (f"Time left: {left_time // 60}:{left_time % 60:02}. No answer means no.", 0,
                  0x404040)):
             if not text:
@@ -387,13 +417,16 @@ class _Window:
         return y + margin
 
 
-def ask(lines, tested):
-    """Show exactly what will change and wait. True only if the code is typed on a keyboard.
+def ask(lines, tested, level=3):
+    """Show exactly what will change and wait. True only if the yes of this level (the code,
+    or Y) comes from a keyboard.
 
     Every other ending raises NoAnswer, which says why it was a no.
     """
+    if level not in (2, 3):
+        raise ValueError("only levels 2 and 3 have a window")
     with only_one("REX approval window"):
-        window = _Window(lines, tested)
+        window = _Window(lines, tested, level)
         if window.run():
             return True
         raise NoAnswer(f"{window.typed.reason}, so I changed nothing")
@@ -413,10 +446,14 @@ def only_one(name):
 
 
 def main():
+    quick = sys.argv[1:] == ["quick"]
+    if sys.argv[1:] not in ([], ["quick"]):
+        sys.exit(__doc__)
     try:
         ask(["Nothing. This is only a try-out of the window.",
-             r"File: C:\made up\example.txt"], tested=False)
-        print("That was the right code. This try-out changes nothing.")
+             r"File: C:\made up\example.txt"], tested=False, level=2 if quick else 3)
+        print(("That was a yes." if quick else "That was the right code.")
+              + " This try-out changes nothing.")
     except NoAnswer as answer:
         print(answer)
 

@@ -99,7 +99,7 @@ def main():
     elif len(words) <= 2 and set(words) <= set(WORDS):
         r = worker.run("theme_set", {"apps": words[0], "windows": words[-1]})
         show(r)
-        print("Keep it, or put it back? To put it back, with a new code:\n"
+        print("Keep it, or put it back? To put it back:\n"
               f"  python -m rex.theme {r['old']['apps']} {r['old']['windows']}")
     else:
         sys.exit(__doc__)

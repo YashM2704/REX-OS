@@ -102,7 +102,8 @@ class Package(unittest.TestCase):
     def install(self, answers=(True, True), while_asking=lambda window: None):
         self.windows, answers = [], iter(answers)
 
-        def ask(lines, tested):
+        def ask(lines, tested, level):
+            self.assertEqual(level, 2)     # the quick yes, in each window
             self.windows.append("\n".join(lines))
             while_asking(len(self.windows))
             return next(answers)

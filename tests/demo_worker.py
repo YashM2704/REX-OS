@@ -105,7 +105,10 @@ DEMO = [NOTE, Capability("demo_setting", "", SCHEMA, "write", 1, note),
                    lambda *a: Change(("x",), note(*a).apply), files_only=True),
         Capability("demo_short_path", "", SCHEMA, "write", 1,
                    lambda *a: Change(("x",), note(*a).apply, ("note.txt",))),
-        Capability("demo_read_writes", "", SCHEMA, "read", 1, early)]
+        Capability("demo_read_writes", "", SCHEMA, "read", 1, early),
+        Capability("demo_quick", "", SCHEMA, "write", 1, note, level=2),
+        Capability("demo_switch", "", SCHEMA, "write", 1, note, level=1,
+                   undo=lambda result: {"path": result["path"]})]
 
 CODE = "KQZM"       # known here, so the attacks in test_approve.py can send the right code
 
@@ -141,8 +144,8 @@ if __name__ == "__main__":
             return answer
         approve._Window.run = run_and_report
     else:
-        def ask(lines, tested):
-            print(f"tested: {tested}", file=sys.stderr, flush=True)
+        def ask(lines, tested, level):
+            print(f"tested: {tested}, level: {level}", file=sys.stderr, flush=True)
             if sys.argv[2] == "swap":  # another program puts a file there before the yes
                 limits, sandbox._limits = sandbox._limits, None
                 Path(lines[0].removeprefix("Create the file ")).write_text("not mine")

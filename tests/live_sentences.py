@@ -14,8 +14,7 @@ waits until you press Continue.
 
 What the runner never does:
 - Make a change, not even when you press its button. It shows what REX would change and the
-  approval level that REX's registry gives it. The levels are not used yet: today every change
-  needs the approval window's code.
+  approval level that REX's registry gives it.
 - Press a job button.
 - Start anything for tasks 2, 7, 9 and 10 (real messages, a permanent delete, an uninstall),
   even if you press a button.
@@ -68,8 +67,7 @@ def level(name):
 def shown(job):
     """What the runner says instead of making a change."""
     return (f"REX would change this: {job.says}\n\nIn the plan, that is {LEVELS[level(job.name)]}."
-            " The levels are not built yet. A test run never makes a change, so I started"
-            " nothing.")
+            " A test run never makes a change, so I started nothing.")
 
 
 class Runner:

@@ -4,9 +4,12 @@ No test here changes a Windows setting. Only the command that reads the radio st
 runs. Everything that would change something gets made-up answers.
 """
 import _winapi
+import contextlib
+import io
 import os
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import closing
@@ -116,7 +119,8 @@ class Setting(unittest.TestCase):
         self.addCleanup(patch.stop)
 
     def change(self, name, task, yes=True, while_asking=lambda: None):
-        def ask(lines, tested):
+        def ask(lines, tested, level):
+            self.assertEqual(level, 2)     # level 1 gets the quick yes while it has a window
             self.shown, self.tested = lines, tested
             while_asking()
             return yes
@@ -332,6 +336,20 @@ class Theme(Setting):
         with self.assertRaisesRegex(worker.PartlyMade, "may be made.*should be.*rex.theme dark dark"):
             self.switch()
         self.assertFalse(self.passed("theme_set"))
+
+
+class PutBack(unittest.TestCase):
+    def test_the_command_to_put_it_back_does_not_promise_a_code(self):
+        for module, argv, result in [
+                (bluetooth, ["on"], {"old": "Off", "new": "On"}),
+                (theme, ["light"], {"old": {"apps": "dark", "windows": "dark"},
+                                    "new": {"apps": "light", "windows": "light"}})]:
+            with mock.patch.object(sys, "argv", ["x", *argv]), \
+                 mock.patch.object(worker, "run", return_value=result), \
+                 contextlib.redirect_stdout(io.StringIO()) as said:
+                module.main()
+            self.assertIn("put it back", said.getvalue())
+            self.assertNotIn("code", said.getvalue())
 
 
 if __name__ == "__main__":

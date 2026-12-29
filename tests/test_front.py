@@ -181,6 +181,13 @@ class InTheBox(Boxed):
         self.assertEqual(self.words(), "turn on bluetooth")
         self.assertEqual(len(self.started), 1)
 
+    def test_the_box_says_how_the_window_asks(self):
+        self.send("update epic")
+        self.box.status({"status": "waiting", "lines": ["x"], "level": 2})
+        self.assertIn("Only Y, pressed there, is a yes", self.output())
+        self.box.status({"status": "waiting", "lines": ["x"], "level": 3})
+        self.assertIn("Only the code that you type there is a yes", self.output())
+
     def test_the_box_stays_open_until_a_change_has_ended(self):
         self.send("update epic")
         self.box.stop()
@@ -254,6 +261,7 @@ class InTheBox(Boxed):
         text = front.result_text("bluetooth_set", {"old": "Off", "new": "On"})
         back = text.splitlines()[-1].strip()
         self.assertEqual(router.route(back, Look()).input, {"state": "off"})
+        self.assertNotIn("code", text)  # putting it back asks at its own level
 
 
 class ApprovalOpens(unittest.TestCase):
@@ -264,6 +272,7 @@ class ApprovalOpens(unittest.TestCase):
         code = "KQZM"
         with mock.patch.object(approve.time, "monotonic", lambda: clock[0]), \
                 mock.patch.object(approve, "keyboards", lambda: {keyboard}), \
+                mock.patch.object(approve, "_queued", lambda: 0.0), \
                 mock.patch.multiple(win32gui, GetForegroundWindow=lambda: front_window[0],
                                     InvalidateRect=lambda *a: None):
             asks = approve._Window(("x",), True)

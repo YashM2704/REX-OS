@@ -37,6 +37,9 @@ MOST_BUTTONS = router.BUTTONS
 SHELL = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "XamlExplorerHostIslandWindow",
          "MultitaskingViewFrame", "TaskSwitcherWnd", "ForegroundStaging",
          "Windows.UI.Core.CoreWindow"}
+ASKING = {2: "I am asking you in the approval window. Only Y, pressed there, is a yes.",
+          3: "I am asking you in the approval window. Only the code that you type there is a"
+             " yes."}
 WAIT_FOR_CHANGE = ("A change is still waiting or running, so I stay open to tell you how it ends."
                    " To say no, use the approval window.")
 
@@ -159,7 +162,7 @@ def result_text(name, result):
                 f" use the terminal:\n  python -m rex.theme {old['apps']} {old['windows']}")
     else:
         return text.getvalue().rstrip()
-    return (f"{text.getvalue()}Keep it, or put it back? To put it back, with a new code, type:\n"
+    return (f"{text.getvalue()}Keep it, or put it back? To put it back, type:\n"
             f"  {print_back}")
 
 
@@ -431,8 +434,7 @@ class Box:
     def status(self, status):
         kind = status["status"]
         if kind == "waiting":
-            self.say(self.lines("I am asking you in the approval window. Only the code that you"
-                                " type there is a yes."))
+            self.say(self.lines(ASKING[2 if status.get("level") == 2 else 3]))
         elif kind == "progress" and "message" in status:
             self.output.config(state="normal")
             self.output.insert("end", "\n" + status["message"])

@@ -131,9 +131,12 @@ def _change(capability, db, task_input, send):
 
     def plan():
         return capability.run(db, task_input, lambda **f: send("progress", **f))
+    # The level comes from this registry, never from whoever started the worker. Level 1 has
+    # no window only when it is built; until then it gets the quick yes.
+    level = max(capability.level, 2)
     try:
-        while True:     # usually once. Each step has its own window and its own code
-            planned, result = _one_step(capability, plan, code, tested, send)
+        while True:     # usually once. Each step has its own window and its own yes
+            planned, result = _one_step(capability, plan, code, tested, send, level)
             if not planned.then:
                 break
             _restore(capability, old_result, send)  # the last step is the real change
@@ -179,8 +182,9 @@ def _save_test(capability, code, failure, send):
         send("progress", message=f"I could not save the test result: {error}")
 
 
-def _one_step(capability, plan, code, tested, send):
-    """Plan, show, wait for the code, and make one change. Return it and its result."""
+def _one_step(capability, plan, code, tested, send, level):
+    """Plan, show, wait for the yes of this level, and make one change. Return it and its
+    result."""
     threads = threading.active_count()
     failure = None
     with sandbox.planning():  # the limits stay on until the code has been typed
@@ -200,8 +204,8 @@ def _one_step(capability, plan, code, tested, send):
             notepad = note.notepad_path()
             lines += (f"Then open this file in Notepad: {notepad}",)
         before = [_identity(path) for path in planned.paths]
-        send("waiting", lines=lines)
-        if not approve.ask(lines, tested):
+        send("waiting", lines=lines, level=level)
+        if not approve.ask(lines, tested, level):
             raise NoAnswer("You did not approve it, so I changed nothing")
         after = [_identity(path) for path in planned.paths]
         for path, old, new in zip(planned.paths, before, after):

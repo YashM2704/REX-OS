@@ -1432,7 +1432,7 @@ def _match(words, look, text, split=True, memo=None):
         answer = Guess(f"{said} {INSTEAD}", jobs) if jobs else Nothing(f"{said} {I_CAN}")
     yes = _said_yes(fresh(span, names))
     if yes and any(CAPABILITIES[job.name].risk != "read" for job in jobs):
-        never = f"{NEVER_A_YES} The approval window will ask you for its own code."
+        never = NEVER_A_YES     # what the yes is depends on the job's level
         if isinstance(answer, Job):
             return Guess(f"{never} If you want this, press its button.", jobs)
         return Guess(f"{never}\n\n{answer.question}", jobs)
