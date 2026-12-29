@@ -14,6 +14,7 @@ import ctypes
 import io
 import os
 import queue
+import re
 import sys
 import threading
 import tkinter as tk
@@ -59,7 +60,11 @@ _user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.W
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _kernel32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
 _kernel32.GetDriveTypeW.restype = wintypes.UINT
+_kernel32.QueryDosDeviceW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+_kernel32.QueryDosDeviceW.restype = wintypes.DWORD
 DRIVE_UNKNOWN, DRIVE_REMOTE = 0, 4      # what GetDriveTypeW says
+NAME_LINK = 0x20000000      # in a reparse tag: this entry stands for another name (a link)
+MOST_LINKS = 63             # Windows too stops after 63 links in one path
 FILE_SELECTED = "A file is selected, not a folder. Do you mean the folder that it is in?"
 IN_ITS_FOLDER = " For a file, I offer the folder that it is in."
 
@@ -67,6 +72,13 @@ IN_ITS_FOLDER = " For a file, I offer the folder that it is in."
 def _drive_type(root):
     """What kind of drive "D:\\" is, as Windows reports it."""
     return _kernel32.GetDriveTypeW(root)
+
+
+def _device(drive):
+    """What a drive letter ("D:") stands for: "\\Device\\HarddiskVolume3" for a disk, or
+    "\\??\\C:\\folder" for a drive made with subst. "" if Windows does not say."""
+    text = ctypes.create_unicode_buffer(1024)
+    return text.value if _kernel32.QueryDosDeviceW(drive, text, len(text)) else ""
 
 
 def _on_this_computer(path):
@@ -77,9 +89,60 @@ def _on_this_computer(path):
         DRIVE_UNKNOWN, DRIVE_REMOTE)
 
 
+def _here(path, links=None):
+    """The same path with each link in it (a junction, a symbolic link, or a drive made with
+    subst) replaced by where it points, or None if a part of it is on another computer, or REX can't tell. Each part is
+    looked at alone with lstat, which does not follow a link, and a link's target is read from
+    the link itself. So no link is followed before REX knows that it stays on this computer."""
+    links = [0] if links is None else links
+    path = os.path.normpath(path)
+    if not _on_this_computer(path):
+        return None
+    drive, rest = os.path.splitdrive(path)
+    parts = [part for part in rest.split(os.sep) if part]
+    if any(":" in part or part.endswith((".", " ")) for part in parts):
+        # "z:foo" would be read as drive Z:, and "foo.." as "foo" by some calls but not others
+        return None
+    if (device := _device(drive)).startswith("\\??\\"):
+        # A drive made with subst stands for a folder, and the folder may hold a link. Windows
+        # says it is a disk, so it is looked through like a link.
+        links[0] += 1
+        folder = device[4:]
+        if links[0] > MOST_LINKS or not re.match(r"[a-zA-Z]:\\", folder):
+            return None
+        return _here(os.sep.join([folder.rstrip(os.sep), *parts]), links)
+    here = drive + os.sep
+    for i, part in enumerate(parts):
+        here = here.rstrip(os.sep) + os.sep + part
+        try:
+            tag = os.lstat(files.long_path(here)).st_reparse_tag
+        except (FileNotFoundError, NotADirectoryError):
+            return os.sep.join([here, *parts[i + 1:]])     # not there, so there is no more link
+        except (OSError, ValueError):
+            return None         # REX may not read it, so it can't tell what is behind it
+        if not tag & NAME_LINK:
+            continue
+        links[0] += 1
+        if links[0] > MOST_LINKS:
+            return None
+        try:
+            target = os.readlink(files.long_path(here))
+        except (OSError, ValueError):       # ValueError: a link that Windows can't read, from WSL
+            return None
+        if target.startswith(("\\\\?\\", "\\??\\")):
+            target = target[4:]
+            if not re.match(r"[a-zA-Z]:\\", target):    # UNC\server\share, or Volume{...}
+                return None
+        here = _here(os.path.join(os.path.dirname(here), target), links)
+        if here is None:
+            return None
+    return here
+
+
 def _is_folder(path):
     """Is this a folder? None, without looking, if it is not on this computer."""
-    return os.path.isdir(path) if _on_this_computer(path) else None
+    here = _here(path)
+    return None if here is None else os.path.isdir(files.long_path(here))
 
 
 def result_text(name, result):
@@ -113,11 +176,11 @@ class Look:
 
     def exists(self, path):
         """Is this path there? Only for a path typed without quotation marks, then "folder" or
-        "file". None, without looking, for a network path and for a drive that Windows says is a
-        network drive (Z: mapped to \\\\server\\share), so that typing one never reaches another
-        computer. Not caught: a link inside a folder on this computer that leads to another
-        one. Windows follows such a link when it looks."""
-        return os.path.exists(path) if _on_this_computer(path) else None
+        "file". None, without looking, for a network path, for a drive that Windows says is a
+        network drive (Z: mapped to \\\\server\\share), and for a path through a link that leads
+        to another computer, so that typing one never reaches another computer. See _here."""
+        here = _here(path)
+        return None if here is None else os.path.exists(files.long_path(here))
 
     def programs(self, name):
         with closing(store.connect()) as db:

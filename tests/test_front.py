@@ -4,6 +4,7 @@ The box is made, but never shown. No test reads your real foreground window, you
 selection or your keys, and none uses the real shortcut. The worker is a stand-in, except in
 the "nothing saved" test, where a real worker looks for a file that does not exist.
 """
+import _winapi
 import ast
 import os
 import secrets
@@ -385,13 +386,155 @@ class LookUps(unittest.TestCase):
         kinds = {"Z:\\": front.DRIVE_REMOTE, "Y:\\": front.DRIVE_UNKNOWN, "D:\\": 3}
         looked = []
         with mock.patch.object(front, "_drive_type", side_effect=kinds.get), \
+                mock.patch.object(front.os, "lstat", side_effect=FileNotFoundError), \
                 mock.patch.object(front.os.path, "exists", side_effect=looked.append):
             for path in (r"Z:\shared folder", r"Y:\x folder", r"\\server\share\x folder",
                          "//server/share/x folder"):
                 self.assertIsNone(front.Look(5).exists(path), path)
             self.assertEqual(looked, [])
             front.Look(5).exists(r"D:\New folder")
-        self.assertEqual(looked, [r"D:\New folder"])
+        self.assertEqual([plain(path) for path in looked], [r"d:\new folder"])
+
+
+def plain(path):
+    """A path as the tests compare it: without \\\\?\\, which lets Windows open a long path."""
+    return os.path.normcase(path.removeprefix("\\\\?\\"))
+
+
+class Links(unittest.TestCase):
+    """The guard itself, on real links (junctions) in a throwaway folder. A link to another
+    computer is made up: only what reading the link says is changed, so nothing reaches one."""
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.target = os.path.join(temp.name, "target")
+        os.makedirs(os.path.join(self.target, "inside"))
+        self.link = self.junction(os.path.join(temp.name, "link"), self.target)
+
+    def junction(self, link, target):
+        _winapi.CreateJunction(target, link)
+        self.addCleanup(os.rmdir, link)     # takes away the link, not what it points to
+        return link
+
+    def far(self, *links):
+        """os.readlink, but these links say that they point to another computer."""
+        real, far = os.readlink, {os.path.normcase(link) for link in links}
+        return lambda path: (r"\\?\UNC\server\share" if plain(path) in far else real(path))
+
+    def test_a_link_on_this_computer_is_looked_through(self):
+        inside = os.path.join(self.link, "inside")
+        self.assertTrue(front._is_folder(self.link))
+        self.assertTrue(front._is_folder(inside))
+        self.assertTrue(front.Look(5).exists(inside))
+        self.assertFalse(front.Look(5).exists(os.path.join(self.link, "missing")))
+        self.assertFalse(front._is_folder(os.path.join(self.link, "missing")))
+
+    def test_a_link_to_another_computer_is_never_followed(self):
+        deeper = self.junction(os.path.join(self.target, "deeper"), os.path.join(self.target,
+                                                                                 "inside"))
+        looked, lstat = [], os.lstat
+
+        def counted(path, *args, **kwargs):
+            looked.append(plain(path))
+            return lstat(path, *args, **kwargs)
+        cases = {self.link: (self.link, os.path.join(self.link, "inside", "x")),
+                 deeper: (deeper, os.path.join(self.link, "deeper", "x"))}
+        for link, paths in cases.items():
+            with mock.patch.object(front.os, "readlink", self.far(link)), \
+                    mock.patch.object(front.os, "lstat", counted), \
+                    mock.patch.object(front.os.path, "isdir", side_effect=AssertionError), \
+                    mock.patch.object(front.os.path, "exists", side_effect=AssertionError):
+                for path in paths:
+                    self.assertIsNone(front._is_folder(path), path)
+                    self.assertIsNone(front.Look(5).exists(path), path)
+            beyond = os.path.normcase(link) + os.sep
+            self.assertEqual([p for p in looked if p.startswith(beyond)], [], link)
+
+    def test_a_part_that_names_a_drive_or_can_not_be_read_stops_the_look(self):
+        looked, lstat = [], os.lstat
+
+        def counted(path, *args, **kwargs):
+            looked.append(plain(path))
+            if plain(path).startswith("z:"):
+                raise FileNotFoundError(path)       # never sent to a real drive Z:
+            if plain(path) == os.path.normcase(self.link):
+                raise PermissionError(path)
+            return lstat(path, *args, **kwargs)
+        with mock.patch.object(front.os, "lstat", counted), \
+                mock.patch.object(front.os.path, "isdir", side_effect=AssertionError), \
+                mock.patch.object(front.os.path, "exists", side_effect=AssertionError):
+            # "z:foo" is a part, not drive Z:, which may be on another computer.
+            for path in (self.target + "\\z:foo", os.path.join(self.link, "x")):
+                self.assertIsNone(front._is_folder(path), path)
+                self.assertIsNone(front.Look(5).exists(path), path)
+        self.assertFalse([p for p in looked if p.startswith("z:")])
+
+    def test_a_drive_made_with_subst_is_looked_through(self):
+        """X: made with subst stands for a folder. Windows reports it as a disk, so only what
+        the letter stands for tells where it leads. X: is made up: nothing is added to Windows."""
+        looked, lstat = [], os.lstat
+
+        def counted(path, *args, **kwargs):
+            looked.append(plain(path))
+            return lstat(path, *args, **kwargs)
+        for folder, inside in ((self.target, True), (self.link, None)):
+            looked.clear()
+            with mock.patch.object(front, "_device",
+                                   lambda drive: "\\??\\" + folder if drive == "X:" else ""), \
+                    mock.patch.object(front, "_drive_type", return_value=3), \
+                    mock.patch.object(front.os, "lstat", counted), \
+                    mock.patch.object(front.os, "readlink", self.far(self.link)):
+                self.assertEqual(front._is_folder("X:\\inside"), inside, folder)
+                self.assertEqual(front.Look(5).exists("X:\\inside"), inside, folder)
+            self.assertFalse([p for p in looked if p.startswith("x:")], folder)
+
+    def test_a_part_that_ends_in_a_dot_or_a_space_stops_the_look(self):
+        """Windows reads "foo.." as "foo" in some calls and not in others. So the part that was
+        looked at could be another part than the one that is opened."""
+        with mock.patch.object(front.os.path, "isdir", side_effect=AssertionError), \
+                mock.patch.object(front.os.path, "exists", side_effect=AssertionError):
+            for part in ("foo..", "foo.", "foo "):
+                path = os.path.join(self.target, part, "bar")
+                self.assertIsNone(front._is_folder(path), part)
+                self.assertIsNone(front.Look(5).exists(path), part)
+
+    def test_a_link_that_can_not_be_read_stops_the_look(self):
+        def wsl(path):      # what os.readlink says for a WSL link
+            raise ValueError("not a symbolic link")
+        with mock.patch.object(front.os, "readlink", wsl):
+            self.assertIsNone(front._is_folder(os.path.join(self.link, "inside")))
+            self.assertIsNone(front.Look(5).exists(os.path.join(self.link, "inside")))
+
+    def test_a_long_path_through_a_link_is_found(self):
+        """As if long paths were off in Windows: a path of more than 260 characters opens
+        only with \\\\?\\ before it."""
+        deep = files.long_path(os.path.join(self.target, *["d" * 50] * 5))
+        os.makedirs(os.path.join(deep, "inside"))
+        link = self.junction(os.path.join(os.path.dirname(self.target), "deep"),
+                             deep.removeprefix("\\\\?\\"))
+        real = {name: getattr(os, name) for name in ("lstat", "readlink")}
+        real["isdir"], real["exists"] = os.path.isdir, os.path.exists
+
+        def short_only(name):
+            def call(path, *args, **kwargs):
+                if len(path) > 259 and not path.startswith("\\\\?\\"):
+                    raise FileNotFoundError(path)
+                return real[name](path, *args, **kwargs)
+            return call
+        with mock.patch.object(front.os, "lstat", short_only("lstat")), \
+                mock.patch.object(front.os, "readlink", short_only("readlink")), \
+                mock.patch.object(front.os.path, "isdir", short_only("isdir")), \
+                mock.patch.object(front.os.path, "exists", short_only("exists")):
+            self.assertTrue(front._is_folder(os.path.join(link, "inside")))
+            self.assertTrue(front.Look(5).exists(os.path.join(link, "inside")))
+
+    def test_links_that_go_round_in_a_circle_end(self):
+        real = os.readlink
+        with mock.patch.object(front.os, "readlink",
+                               lambda path: self.link if plain(path) == os.path.normcase(
+                                   self.link) else real(path)):
+            self.assertIsNone(front._is_folder(self.link))
+            self.assertIsNone(front.Look(5).exists(os.path.join(self.link, "inside")))
 
 
 class TheShortcut(unittest.TestCase):
