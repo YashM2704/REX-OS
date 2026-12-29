@@ -312,6 +312,9 @@ class Clicks(unittest.TestCase):
             self.assertIsNone(click(asks, device=None, wait=0.1))   # sent by a program, then
             self.assertEqual(asks.note, approve.TOO_SOON_QUICK)
             self.assertNotIn("Y", approve.NOT_A_MOUSE)          # it never tells you to say yes
+            for words in ("no device that Windows names", "A laptop touchpad can look like that",
+                          "Use a mouse, or the keyboard"):
+                self.assertIn(words, approve.NOT_A_MOUSE)
             clock[0] += 0.9         # a program can't make you wait: the second counts on
             for device in (None, 0, 99):                        # sent by a program, or unknown
                 self.assertIsNone(click(asks, device=device))

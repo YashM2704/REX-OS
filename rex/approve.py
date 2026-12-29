@@ -56,8 +56,9 @@ YES_KEY, NO_KEY = ord("Y"), ord("N")     # the quick yes, and its no
 NOT_VISIBLE = ("This window is not fully visible, so your keys don't count. Press Esc and start"
                " again.")
 CLICK_NOT_VISIBLE = "This window is not fully visible, so your click doesn't count."
-NOT_A_MOUSE = ("That click came from no mouse or touchpad that Windows names, so it doesn't"
-               " count.")      # like TOO_SOON_QUICK, it never names the yes
+NOT_A_MOUSE = ("That click came from no device that Windows names, so it doesn't count. A"
+               " laptop touchpad can look like that. Use a mouse, or the keyboard.")
+               # like TOO_SOON_QUICK, it never names the yes
 LIT = 0xF7E4CC          # the light blue of the button under the pointer, as Windows writes it
 ALREADY_THERE = ("The pointer was already there when this window came up, so that click"
                  " doesn't count.")     # and nor does this one

@@ -7,7 +7,9 @@ Each record names the device it came from. A key or click that a program sends (
 names no device, and a message that a program posts to a window is no Raw Input at all. So a
 record from a device that Windows lists was made by a person, unless a driver imitates a
 device. A touchpad's records may name no device too; then its clicks don't count, like a
-program's. Nothing here is saved.
+program's. On a laptop measured on 30 December 2026, the touchpad's taps and presses gave no
+click that names a device, so none of them counted; the external mouse's clicks did. Nothing
+here is saved.
 """
 import ctypes
 from ctypes import wintypes
