@@ -519,6 +519,17 @@ class Router(unittest.TestCase):
             self.assertIn("I offer neither", answer.reason, text)
         answer = route("turn on bluetooth. wait, off. how big is steam?", Look())
         self.assertEqual(answer.jobs, (steam,))
+        # A sentence about something else takes nothing back, even with "on", "off", "start".
+        on = Job("bluetooth_set", {"state": "on"}, "Turn Bluetooth on")
+        off = Job("bluetooth_set", {"state": "off"}, "Turn Bluetooth off")
+        dark = route("turn on dark mode", Look())
+        for text, job in (("turn on dark mode. start steam", dark),
+                          ("turn on bluetooth. turn off wifi", on),
+                          ("turn off bluetooth. show me what's on my desktop", off),
+                          ("turn on bluetooth. can you tell me why it's off?", on)):
+            answer = route(text, Look())
+            self.assertIn(job, getattr(answer, "jobs", ()), text)
+            self.assertNotIn("take it back", answer.question, text)
         # "It" that points ahead is only a guess, so even a check is not started: it is offered.
         for text, job in (("how big is it? steam", steam),
                           ("is it on? bluetooth", router.CHECKS["bluetooth"])):
@@ -535,13 +546,16 @@ class Router(unittest.TestCase):
                           ("turn on bluetooth. and dark mode",
                            'not sure it means "Switch apps and Windows to dark mode"'),
                           ("install orthix version 0.5.0. how big is steam", "not 0.5.0."),
-                          ("yes turn on bluetooth. how big is steam", "never a yes")):
+                          ("yes turn on bluetooth. how big is steam", "never a yes"),
+                          ("how big is steam. turn bluetooth on or off", "on or off"),
+                          ("turn on bluetooth. can you tell me why it's off?", "No job")):
             answer = route(text, Look())
             lines = [line for line in answer.question.split("\n") if line.startswith("Not clear")]
             self.assertEqual(len(lines), 1, text)
             self.assertIn(why, lines[0], text)
             self.assertNotIn("button", lines[0], text)
-            self.assertNotIn("?", lines[0].split('". ', 1)[1], text)
+            if "on or off" not in why:      # with no button at all, its question is the why
+                self.assertNotIn("?", lines[0].split('". ', 1)[1], text)
 
     def test_this_before_a_thing_or_a_time_points_to_nothing_else(self):
         """ "this folder", "this week" say what they are. Only a "this" or "that" that stands
@@ -554,21 +568,25 @@ class Router(unittest.TestCase):
         for text, jobs in (("how big is this folder? turn bluetooth off", (folder, off)),
                            ("list files i changed this week. turn on bluetooth", (week, on)),
                            ("is bluetooth on? how big is this folder", (check, folder)),
-                           ("turn off bluetooth. list files i changed this week", (off, week))):
+                           ("turn off bluetooth. list files i changed this week", (off, week)),
+                           ("turn on bluetooth. list files that i changed this week", (on, week))):
             answer = route(text, Look())
             self.assertEqual((answer.question, answer.jobs), (router.ONE_FIRST, jobs), text)
-        # A sentence that points is still named. Its why never says that REX did not
-        # understand a word that REX added from the other sentence.
+        # A sentence that points is still named, with its own why. That never says that REX
+        # did not understand a word that REX added from the other sentence.
         for text, named, why in (
-                ("is bluetooth on? turn that off", "turn that off",
-                 'not sure it means "Turn Bluetooth off"'),
+                ("is bluetooth on? turn that off", "turn that off", "I did not understand: that"),
                 ("is bluetooth on? how big is it", "how big is it", 'what "it" is'),
-                ("turn off bluetooth. how big is this", "how big is this", 'what "this" is')):
+                ("turn off bluetooth. how big is this", "how big is this", 'what "this" is'),
+                ("is bluetooth on? delete it", "delete it", "can't delete"),
+                ("is bluetooth on? yes turn it off", "yes turn it off", "never a yes"),
+                ("is bluetooth on? turn it off tomorrow", "turn it off tomorrow",
+                 "I did not understand: tomorrow")):
             answer = route(text, Look())
             line = next(line for line in answer.question.split("\n")
                         if line.startswith(f'Not clear: "{named}"'))
             self.assertIn(why, line, text)
-            self.assertNotIn("understand", line, text)
+            self.assertNotRegex(line, r"understand: [^.]*bluetooth", text)
 
     def test_on_this_machine_or_drive_is_not_part_of_a_name(self):
         steam = route("how big is steam", Look())
@@ -593,14 +611,29 @@ class Router(unittest.TestCase):
             self.assertIn("Which one is this drive?", route(text, Look()).question, text)
         self.assertIsInstance(route("how much space is left on this drive", Look()), Nothing)
 
+        class Epic(Look):
+            def programs(self, name):
+                return [(i, full) for i, full in {12: "Epic Games Launcher"}.items()
+                        if name.lower() in full.lower()]
+        self.assertIn("Which one is this drive?",
+                      route("how much space do games take on this drive", Epic()).question)
+
     def test_called_names_a_file_only_in_a_request_to_write_a_note(self):
         steam = route("how big is steam", Look())
         for text in ("how big is the program called steam", "how big is the app named steam",
                      "how much space does the program called steam take",
                      "how big is the program called steam on this machine"):
             self.assertEqual(route(text, Look()), steam, text)
-        self.assertEqual(route("which is bigger, the app called steam or 7-zip", Look()),
-                         route("which is bigger, steam or 7-zip", Look()))
+        for text in ("which is bigger, the app called steam or 7-zip",
+                     "which is bigger, the application called steam or 7-zip"):
+            self.assertEqual(route(text, Look()), route("which is bigger, steam or 7-zip", Look()),
+                             text)
+        # The words before "called" still count: no part of the order is dropped, and a job
+        # that is not sure is never started at once.
+        for text in ("turn off bluetooth and tell me how big the program called steam is",
+                     "is bluetooth on and how big is the app named steam",
+                     "write hi in a note called a. how big is steam"):
+            self.assertNotIsInstance(route(text, Look()), Job, text)
         self.assertEqual(route("how big is the program called update", Named()),
                          route("how big is microsoft update health tools", Named()))
         # In a request to write a note, it still names the file.

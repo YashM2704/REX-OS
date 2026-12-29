@@ -573,6 +573,7 @@ def _compare(rest, look):
     small = {*FILLER, "is", "are", "what", "which", "one", "program", "app", "folder", "file",
              "called", "named"}
     for part in parts:
+        part[:] = _after_called(part)
         while part and part[0].kind == "word" and part[0].low in small:
             part.pop(0)
         while part and part[-1].kind == "word" and part[-1].low in small:
@@ -620,7 +621,12 @@ def _size(rest, look):
         if [trial.take(phrase) for phrase in HERE] != [None] * len(HERE) and _a_program(
                 trial, look, small):
             rest.words = trial.words
-    words = _after_called([w for w in rest.words if w is not _GAP])
+    every = [w for w in rest.words if w is not _GAP]
+    words = _after_called(every)
+    # "Turn off bluetooth and tell me how big the program called steam is": what comes before
+    # "called" is not part of the name, but it is part of the order.
+    before = tuple(w.text for w in every[:len(every) - len(words)] if w.kind == "word"
+                   and w.low not in {*small, *KINDS, "called", "named", "and"})
     while words and words[0].low in small:
         words.pop(0)
     tail = []
@@ -658,9 +664,12 @@ def _size(rest, look):
                        " path. I started nothing.")
     whole = re.search(rf"(?<!\w){re.escape(name)}(?!\w)", programs[0][1], re.I)
     if len(programs) == 1 and whole:
-        return _Found(jobs[0], ())
+        return _Found(jobs[0], before)
     more = f" There are {len(programs) - 8} more." if len(programs) > 8 else ""
     return Guess(f"Which program do you mean?{more}", jobs)
+
+
+KINDS = "program", "app", "application", "software", "game", "tool"    # "the app called steam"
 
 
 def _after_called(words):
@@ -678,10 +687,13 @@ def _a_program(rest, look, small):
         words.pop(0)
     while words and words[-1].low in small:
         words.pop()
+    name = " ".join(w.text for w in words)
     try:
-        return bool(words) and bool(look.programs(" ".join(w.text for w in words)))
+        programs = look.programs(name) if words else []
     except Unsure:
         return any(w.low not in SPELLED for w in words)
+    # "steam", "visual studio", but not "games" for Epic Games Launcher
+    return any(re.match(rf"{re.escape(name)}(?!\w)", full, re.I) for _, full in programs)
 
 
 def _language(rest, look):
@@ -1080,6 +1092,10 @@ AGAIN = "Type again the one you want."
 
 
 POINTERS = "it", "its", "that", "this", "them"
+AFTER_POINTER = {*ON, *OFF, *STATE}     # "turn that off", "is this on": not "files that i ..."
+# What may stand with "off" in a sentence that takes back "turn on bluetooth": "wait, off".
+TAKE_BACK = {*POINTS_BACK, *THEME, *BLUETOOTH_WORDS, "wait", "no", "nope", "actually", "sorry",
+             "instead", "turn", "switch"}
 
 
 def _points(sentence):
@@ -1090,7 +1106,7 @@ def _points(sentence):
         return None
     low = [w.low for w in sentence]
     if pointer := next((word for i, word in enumerate(low) if word in POINTERS and (
-            word not in ("this", "that") or i + 1 == len(low) or low[i + 1] in POINTS_BACK)),
+            word not in ("this", "that") or i + 1 == len(low) or low[i + 1] in AFTER_POINTER)),
             None):
         return pointer
     if all(w.low in POINTS_BACK for w in sentence):
@@ -1098,17 +1114,35 @@ def _points(sentence):
     return None
 
 
-def _why(answer):
+def _why(answer, added=frozenset()):
     """Why one sentence was not a clear job, in its own answer's words, without the list of
     what REX can do and without "I started nothing": the whole answer says that once. Its
-    questions and its buttons are left out, because its jobs are not offered."""
+    questions and its buttons are left out, because its jobs are not offered. added: words
+    that REX added to the sentence ("turn it off" + "bluetooth"). A why about them is left out:
+    you did not type them there."""
     said = answer.reason if isinstance(answer, Nothing) else answer.question
     said = " ".join(said.split(" I can:")[0].split())
     said = re.sub(r",? so I (?:picked no job and )?started nothing|\s*I started nothing\.?", "",
                   said)
-    why = " ".join(part for part in re.split(r"(?<=[.?!])\s+", said)
-                   if part and "button" not in part and not part.endswith("?"))
-    return why or _not_sure(getattr(answer, "jobs", ()))
+    parts = [part for part in re.split(r"(?<=[.?!])\s+", said) if part and "button" not in part]
+    why = " ".join(part for part in parts if not part.endswith("?"))
+    jobs = getattr(answer, "jobs", ())
+    if added:
+        if any(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", _without(" ".join(parts), added),
+                         re.I) for word in added):
+            return _not_sure(jobs)      # it answers the words REX added, not yours
+        why = _without(why, added)
+    # With no button, its question is the why: "Should Bluetooth be on or off?"
+    asks = [part for part in parts if part.endswith("?")]
+    return why or _not_sure(jobs) or ("" if jobs else " ".join(asks[:1]))
+
+
+def _without(why, added):
+    """The why, without "I did not understand" for the words that REX added itself."""
+    def keep(found):
+        left = [w for w in found.group(1).split(", ") if w.lower() not in added]
+        return f"I did not understand: {', '.join(left)}." if left else ""
+    return re.sub(r"I did not understand: ([^.]*)\.?", keep, why).strip()
 
 
 def _not_sure(jobs):
@@ -1121,7 +1155,7 @@ def _takes_back(sentence, job):
     bluetooth. wait, off", "switch to dark mode. light, please": you may have changed your
     mind. A question ("why is it on?") asks about the switch, so it takes nothing back."""
     about, low = _subject(sentence), {w.low for w in sentence}
-    if sentence[0].low in QUESTION:
+    if sentence[0].low in QUESTION or not low <= TAKE_BACK:      # it is about something else
         return False
     if job.name == "bluetooth_set" and about in (None, "bluetooth"):
         return bool(low & {*(OFF if job.input["state"] == "on" else ON)})
@@ -1220,15 +1254,14 @@ def _each_sentence(words, look, text, memo=None):
     said = [guessed] if guessed and jobs else []
     for sentence, as_read, answer in unclear:
         pointer, filled = _points(sentence), answer is not None and len(as_read) > len(sentence)
-        if filled and getattr(answer, "jobs", ()):
-            why = _not_sure(answer.jobs)    # not its why: that may name the words REX added
-        elif pointer:
-            why = (f'I don\'t know what "{pointer}" is there.' if pointer in POINTERS else
-                   f'I don\'t know what "{pointer}" is for.') + (
-                f" {_why(answer)}" if isinstance(answer, Nothing) and answer.reason != CAN
-                and not filled else "")
-        else:
-            why = _why(answer)
+        added = {w.low for w in as_read[len(sentence):]} if filled else frozenset()
+        why = _why(answer, added) if answer is not None else ""
+        if pointer and (not filled and not isinstance(answer, Nothing) or answer == Nothing(CAN)):
+            why = ""        # "No job I have fits that" says less than what "it" is
+        if pointer and (not why or not filled):
+            # Nothing was added for "it", or what was added did not help: it is not known.
+            why = " ".join([f'I don\'t know what "{pointer}" is there.' if pointer in POINTERS
+                            else f'I don\'t know what "{pointer}" is for.', *[why][:bool(why)]])
         said.append(NOT_CLEAR.format(_shown(sentence, text), why))
     said += changed
     if not said:
