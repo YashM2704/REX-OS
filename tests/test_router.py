@@ -135,7 +135,6 @@ class Router(unittest.TestCase):
         for text, jobs in (
                 ("turn bluetooth off and turn on dark mode", [off, dark]),
                 ("switch to dark mode and turn bluetooth off", [off, dark]),
-                ("is bluetooth on? if so, turn it off", [state, off]),
                 ("is bluetooth on, if yes turn it off", [state, off]),
                 ("stop bluetooth if it is on", [state, off]),
                 ("enable bluetooth if it is off", [state, on]),
@@ -672,6 +671,25 @@ class Router(unittest.TestCase):
             found, question = says(text)
             self.assertEqual(found, jobs, text)
             self.assertNotIn("did not understand", question, text)
+
+    def test_an_if_in_one_sentence_keeps_the_other_sentences(self):
+        # Each sentence alone: "if so, turn it off" is an "if", which REX can't do, so it is
+        # named and its change is not offered. With a comma it is one sentence, read as before.
+        answer = route("is bluetooth on? if so, turn it off", Look())
+        self.assertEqual(answer.jobs, (router.CHECKS["bluetooth"],))
+        self.assertIn('Not clear: "if so, turn it off". I can\'t do "if" yet', answer.question)
+        for text, other in (("update epic. if it is on, turn off bluetooth", "update epic"),
+                            ("turn on bluetooth. if it is sunny, switch to dark mode",
+                             "turn on bluetooth"),
+                            ("how big is steam. if bluetooth is off, turn it on", "how big is steam")):
+            answer, alone = route(text, Look()), route(other, Look())
+            for job in (alone,) if isinstance(alone, Job) else alone.jobs:
+                self.assertIn(job, answer.jobs, text)
+            self.assertIn('Not clear: "if', answer.question, text)
+            self.assertNotRegex(answer.question, r"understand: [^\n]*(steam|epic)", text)
+        # One sentence with "if" is read as before.
+        self.assertEqual(route("if it's off, turn on bluetooth", Look()).question.split(".")[0],
+                         router.IF.split(".")[0])
 
     def test_many_sentences_look_for_a_note_once(self):
         # Short sentences with a word for a note, such as "make": the note's own text is looked

@@ -1390,10 +1390,11 @@ def _match(words, look, text, split=True, memo=None):
     cant = cant_do(fresh(span, names))
     if unclear and not cant:
         return Guess(QUOTE_IT)
-    answer = _conditional([w for w in words if w not in names and not (
-        span and span[0] <= w.start and w.end <= span[1])], look, text, memo)
-    each = (_each_sentence(words, look, text, memo) if answer is None and note is None and split
-            else None)
+    # Sentences first: an "if" in one sentence never takes the place of the others.
+    each = _each_sentence(words, look, text, memo) if note is None and split else None
+    answer = None if each is not None else _conditional(
+        [w for w in words if w not in names and not (span and span[0] <= w.start
+                                                      and w.end <= span[1])], look, text, memo)
     if each is not None:
         # Each sentence was read whole, with its own names, unknown words and refusals.
         answer, cant = each, []
