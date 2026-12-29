@@ -111,6 +111,8 @@ CAPITALS = ("in all capitals", "in capital letters", "in capitals", "in capital"
 THIS = ("this file", "that file", "selected file", "current file", "this folder", "that folder",
         "selected folder", "current folder", "this")
 THIS_FOLDER = tuple(words for words in THIS if "folder" in words)
+# Where a program is, not a path: "how big is steam on this machine".
+HERE = "on this machine", "on my machine", "on this drive", "on my drive"
 PLACES = {"downloads folder": "Downloads", "downloads": "Downloads", "desktop folder": "Desktop",
           "desktop": "Desktop", "documents folder": "Documents", "pictures folder": "Pictures",
           "pictures": "Pictures", "videos folder": "Videos", "music folder": "Music",
@@ -132,7 +134,7 @@ PERIODS = ("day before yesterday", "today", "yesterday", "this week", "last week
            "this month", "last month")
 SPELLED = {word for phrases in (
     FILLER, BLUETOOTH, SWITCH, ON, OFF, ASKS, MODES, SYSTEM, EPIC, ORTHIX, UPDATE, NEWEST, INSTALL,
-    PACKAGE, VERSION, SIZE, SIZE_WORDS, FREE, LANGUAGE, WRITTEN, STRUCTURE, INSIDE, FILES, USED,
+    PACKAGE, VERSION, SIZE, SIZE_WORDS, FREE, HERE, LANGUAGE, WRITTEN, STRUCTURE, INSIDE, FILES, USED,
     RECENT, MOST, THINGS, WRITE, NOTE, NOTE_WORDS, CAPITALS, THIS, PLACES, DAYS, PERIODS,
     ("light", "dark", "last", "past", "days", "between", "until", "till"), COMPARE, BETWEEN, CANT,
     YES, MAYBE_YES,
@@ -608,9 +610,16 @@ def _size(rest, look):
         return None
     if rest.take("this program", "this app", "this application"):
         return Guess("Which program? Type its name.")
-    words = [w for w in rest.words if w is not _GAP]
     small = {*FILLER, *SIZE_WORDS, "what's", "whats", "what", "is", "are", "does", "do", "check",
              "show", "up"}
+    if not _Rest(rest.words).take(*FREE, *MOST):     # "space left on this drive" stays
+        # "How big is steam on this machine": where the program is. But in "how much space is
+        # used on this drive" the drive is what you ask about, and the phrase stays.
+        trial = _Rest(rest.words)
+        if [trial.take(phrase) for phrase in HERE] != [None] * len(HERE) and _a_program(
+                trial, look, small):
+            rest.words = trial.words
+    words = [w for w in rest.words if w is not _GAP]
     while words and words[0].low in small:
         words.pop(0)
     tail = []
@@ -651,6 +660,21 @@ def _size(rest, look):
         return _Found(jobs[0], ())
     more = f" There are {len(programs) - 8} more." if len(programs) > 8 else ""
     return Guess(f"Which program do you mean?{more}", jobs)
+
+
+def _a_program(rest, look, small):
+    """Do the words left, without small words at either end, name a program that REX knows?
+    If the programs have not been scanned, REX can't tell: then a word that it knows for
+    something else ("used") is not a name."""
+    words = [w for w in rest.words if w is not _GAP]
+    while words and words[0].low in small:
+        words.pop(0)
+    while words and words[-1].low in small:
+        words.pop()
+    try:
+        return bool(words) and bool(look.programs(" ".join(w.text for w in words)))
+    except Unsure:
+        return any(w.low not in SPELLED for w in words)
 
 
 def _language(rest, look):

@@ -570,6 +570,29 @@ class Router(unittest.TestCase):
             self.assertIn(why, line, text)
             self.assertNotIn("understand", line, text)
 
+    def test_on_this_machine_or_drive_is_not_part_of_a_name(self):
+        steam = route("how big is steam", Look())
+        for text in ("how big is steam on this machine", "how big is steam on my machine",
+                     "how much space does steam take on this drive", "how big is steam on my drive"):
+            self.assertEqual(route(text, Look()), steam, text)
+        # The words are known, so REX never says it did not understand them.
+        self.assertEqual(route("how big is visual studio on this machine", Look()),
+                         route("how big is visual studio", Look()))
+        self.assertEqual(route("how big is steam on this machien", Look()),
+                         Guess('I read "machien" as "machine". Do you mean this?', (steam,)))
+
+        class NotScanned(Look):
+            def programs(self, name):
+                raise Unsure("I have not scanned this computer yet.")
+        self.assertEqual(route("how big is steam on this machine", NotScanned()),
+                         route("how big is steam", NotScanned()))
+        # Where "this drive" is what you ask about, it stays.
+        for text in ("what takes the most space on this drive", "how big is this drive",
+                     "how much space is used on this drive", "how much space is on this drive",
+                     "how much space is taken on this drive"):
+            self.assertIn("Which one is this drive?", route(text, Look()).question, text)
+        self.assertIsInstance(route("how much space is left on this drive", Look()), Nothing)
+
     def test_many_sentences_look_for_a_note_once(self):
         # Short sentences with a word for a note, such as "make": the note's own text is looked
         # for once in the whole request, not once more for each sentence. Each look reads the
