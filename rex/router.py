@@ -802,9 +802,14 @@ def _weekdays(rest, today):
             first, last = DAYS.index(a.low), DAYS.index(b.low)
             if last < first:
                 return ASK      # "Friday to Monday": of which week?
+            # "Between Monday and Wednesday last week": only a week right after the days is
+            # theirs. "... and the file I worked on last week" is another time.
+            after = [w.low for w in rest.words[i + 3:i + 6] if w.low != "of"][:2]
+            week = " ".join(after) if " ".join(after) in ("last week", "this week") else None
             rest.words[i:i + 3] = [_GAP]
             rest.take("between")
-            week = rest.take("last week", "this week")
+            if week:
+                rest.take(week)
             break
     else:
         # Only right next to it: in "last week except Friday", Friday is not the day.
@@ -828,6 +833,10 @@ def _recent(rest, look):
     if period == ASK:
         return Guess("Which days? Name the first one first, for example: between Monday and"
                      " Wednesday last week.") if used or _Rest(rest.words).take(*FILES) else None
+    # "My recent files and files I opened on Monday": two times, so ask which. But "recent files
+    # since Monday" is one time.
+    two = period and recent and not start and any(w.low == "and" for w in rest.words)
+    more = [(today - timedelta(days=6), today)] if two else []
     if not period and recent:
         period = today - timedelta(days=6), today
     if not period:
@@ -846,8 +855,10 @@ def _recent(rest, look):
     if not (rest.take(*FILES) or used):
         return None
     rest.drop(*ASKS, *USED, *FILES, "folder", "during", "and")
-    periods = [period]
-    if start and period[1] < today:
+    periods = list(dict.fromkeys([period, *more]))
+    if len(periods) > 1:
+        question = question or "You named more than one time. Which one?"
+    elif start and period[1] < today:
         until_now = period[0], today
         if start == "since":
             periods = [until_now]

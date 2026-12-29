@@ -691,6 +691,31 @@ class Router(unittest.TestCase):
         self.assertEqual(route("if it's off, turn on bluetooth", Look()).question.split(".")[0],
                          router.IF.split(".")[0])
 
+    def test_two_times_in_one_request_are_asked_about(self):
+        def days(answer):
+            return [(job.input["first_day"], job.input["last_day"]) for job in answer.jobs]
+        # "Last week" here is not the week of Tuesday to Thursday: it is another time, so the
+        # job is only a guess, and "last week" is named.
+        answer = route("files i changed between tuesday and thursday and where is the file i"
+                       " worked on last week?", Look())
+        self.assertIsInstance(answer, Guess)
+        self.assertEqual(days(answer), [("2026-12-22", "2026-12-24")])
+        self.assertIn("last, week", answer.question)
+        answer = route("show my recent files and files i opened on monday", Look())
+        self.assertIsInstance(answer, Guess)
+        self.assertEqual(sorted(days(answer)),
+                         [("2026-12-20", "2026-12-26"), ("2026-12-21", "2026-12-21")])
+        # "Recent" with "since" or "from" is one time, read as before: Monday until today.
+        for text in ("show my recent files since monday", "files i recently changed since monday"):
+            answer = route(text, Look())
+            self.assertEqual(days(answer) if isinstance(answer, Guess) else [
+                (answer.input["first_day"], answer.input["last_day"])],
+                [("2026-12-21", "2026-12-26")], text)
+        # "Last week" right after the days is their week, as before.
+        answer = route("files i changed between tuesday and thursday last week", Look())
+        self.assertEqual((answer.input["first_day"], answer.input["last_day"]),
+                         ("2026-12-15", "2026-12-17"))
+
     def test_many_sentences_look_for_a_note_once(self):
         # Short sentences with a word for a note, such as "make": the note's own text is looked
         # for once in the whole request, not once more for each sentence. Each look reads the
