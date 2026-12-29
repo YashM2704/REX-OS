@@ -641,6 +641,27 @@ class Router(unittest.TestCase):
             self.assertEqual([job.input["name"] for job in route(text, Look()).jobs],
                              ["steam.txt"], text)
 
+    def test_one_on_or_off_for_bluetooth_and_dark_mode_joined_by_and_or_or(self):
+        def says(text):
+            answer = route(text, Look())
+            return {job.says for job in getattr(answer, "jobs", ())}, answer.question
+        on, off = "Turn Bluetooth on", "Turn Bluetooth off"
+        dark, light = "Switch apps and Windows to dark mode", "Switch apps and Windows to light mode"
+        check, theme = "Say whether Bluetooth is on", "Say whether light or dark mode is on"
+        for text, jobs in (("turn on dark mode and bluetooth", {dark, on}),
+                           ("turn on dark mode and blue tooth", {dark, on}),
+                           ("turn off dark mode and bluetooth", {light, off}),
+                           ("is bluetooth or dark mode on", {check, theme}),
+                           # Still the same
+                           ("is dark mode or bluetooth on", {check, theme}),
+                           ("turn on dark mode and check bluetooth", {check, dark}),
+                           ("turn off dark mode and enable bluetooth", {on, light}),
+                           ("turn bluetooth off and turn on dark mode", {off, dark}),
+                           ("turn dark mode and bluetooth off", {off, light})):
+            found, question = says(text)
+            self.assertEqual(found, jobs, text)
+            self.assertNotIn("did not understand", question, text)
+
     def test_many_sentences_look_for_a_note_once(self):
         # Short sentences with a word for a note, such as "make": the note's own text is looked
         # for once in the whole request, not once more for each sentence. Each look reads the

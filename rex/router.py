@@ -343,12 +343,13 @@ class _Rest:
                     break
         return None
 
-    def drop_theirs(self, these, own, other, most=2):
-        """Take out the words of these that sit nearer to a word of other than to one of own."""
+    def drop_theirs(self, these, own, other, most=2, keep=()):
+        """Take out the words of these that sit nearer to a word of other than to one of own,
+        but not those at the places in keep."""
         def at(words):
             return [i for i, w in enumerate(self.words) if w.low in words]
         mine, theirs = at(own), at(other)
-        for i in at(these):
+        for i in set(at(these)) - set(keep):
             to_them = min((abs(i - j) for j in theirs), default=most + 1)
             if to_them <= most and to_them < min((abs(i - j) for j in mine), default=most + 1):
                 self.words[i] = _GAP
@@ -373,9 +374,27 @@ def _day(day):
     return f"{day:%a} {day.day} {day:%b %Y}"
 
 
+def _shared(words):
+    """The places of an "on" or "off" that is for Bluetooth and the theme both: "turn on dark
+    mode and bluetooth", "is bluetooth or dark mode on". Only where "and" or "or" joins a word
+    for Bluetooth to a word for the theme, and that order has no other "on" or "off"."""
+    edges = sorted({0, *(i for i, w in enumerate(words) if w.low in ORDERS), len(words)})
+    shared = []
+    for a, b in zip(edges, edges[1:]):     # each order
+        said = [i for i in range(a, b) if words[i] is not _GAP and words[i].low not in FILLER]
+        states = [i for i in said if words[i].low in (*ON, *OFF)]
+        lows = [words[i].low for i in said]
+        joined = any(lows[n] in ("and", "or") and {lows[n - 1], lows[n + 1]} & {*BLUETOOTH_WORDS}
+                     and {lows[n - 1], lows[n + 1]} & {*THEME} for n in range(1, len(lows) - 1))
+        if len(states) == 1 and joined:
+            shared += states
+    return shared
+
+
 def _bluetooth(rest, look):
-    # In "turn bluetooth off and turn on dark mode", "on" is about dark mode.
-    rest.drop_theirs(ON + OFF, BLUETOOTH_WORDS, THEME)
+    # In "turn bluetooth off and turn on dark mode", "on" is about dark mode. In "turn on dark
+    # mode and bluetooth", it is about both.
+    rest.drop_theirs(ON + OFF, BLUETOOTH_WORDS, THEME, keep=_shared(rest.words))
     verb = rest.verb(SWITCH, (*ON, *OFF, *BLUETOOTH_WORDS, "it", "that", "this"))
     if not rest.take(*BLUETOOTH):
         return None
