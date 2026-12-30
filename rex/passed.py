@@ -58,13 +58,14 @@ def fixed(reason):
 def clean(db, names):
     """An older REX saved the error's text as the reason of a failed change, and it could hold
     the setting from before. These changes keep only fixed words. Writes only if one did not."""
-    old = [name for name, reason in db.execute(
+    old = [(name, reason) for name, reason in db.execute(
         "SELECT capability, reason FROM test_result WHERE NOT passed AND reason IS NOT NULL")
         if name in names and not fixed(reason)]
-    if old:
+    if old:     # only the row that was read: another REX may have saved a new one since
         with db:
-            db.executemany("UPDATE test_result SET reason = ? WHERE capability = ?",
-                           [(FAILED, name) for name in old])
+            db.executemany("UPDATE test_result SET reason = ? WHERE capability = ?"
+                           " AND NOT passed AND reason = ?",
+                           [(FAILED, name, reason) for name, reason in old])
 
 
 def restore(db, name, row):

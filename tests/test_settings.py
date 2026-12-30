@@ -238,6 +238,7 @@ class Bluetooth(Setting):
         with mock.patch.object(powershell, "run", run):
             with self.assertRaisesRegex(worker.PartlyMade, "can't tell.*rex.bluetooth off"):
                 self.switch()
+        self.assertEqual(self.saved()[3], f"{passed.FAILED} (OSError)")
 
     def test_only_one_change_at_a_time(self):
         def second():
@@ -247,7 +248,9 @@ class Bluetooth(Setting):
         self.assertTrue(self.passed("bluetooth_set"))
 
     def saved(self):
-        with closing(store.connect(self.database)) as db:
+        """The row as the worker wrote it: read straight, not through store.connect, which
+        would clean it first."""
+        with closing(sqlite3.connect(self.database)) as db:
             return passed.saved(db, "bluetooth_set")
 
     def test_no_answer_after_the_yes_leaves_the_saved_result_alone(self):
@@ -362,7 +365,7 @@ class Theme(Setting):
         with self.assertRaisesRegex(worker.PartlyMade, "may be made.*should be.*rex.theme dark dark"):
             self.switch()          # all of it is shown, but only fixed words are saved
         self.assertFalse(self.passed("theme_set"))
-        with closing(store.connect(self.database)) as db:
+        with closing(sqlite3.connect(self.database)) as db:    # as the worker wrote it
             self.assertEqual(passed.saved(db, "theme_set")[3], f"{passed.FAILED} (OSError)")
 
     def test_undo_changes_nothing_if_a_value_was_changed_since(self):

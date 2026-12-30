@@ -378,7 +378,7 @@ class RealKeys:
                         made = time.monotonic() - rawinput.waited()
                         self.clicks.append((made, *mouse, *place))
         elif message == win32con.WM_ACTIVATE and wparam & 0xFFFF == win32con.WA_INACTIVE:
-            self.records.clear()            # another window is the active one now
+            self.focus(False)               # another window is the active one now
             self.clicks.clear()
         return _user32.CallWindowProcW(self.tk_procedure, hwnd, message, wparam, lparam)
 
@@ -405,8 +405,8 @@ class RealKeys:
             self.clicks.popleft()
         left, top, right, bottom = box
         for place, (made, mouse, went_down, went_up, button, x, y) in enumerate(self.clicks):
-            if made < self.since:   # made before the buttons that are there now
-                continue
+            if made <= self.since:  # made before the buttons that are there now. The
+                continue            # clock moves in steps of about 16 ms: equal is before
             if (went_down if down else went_up) and left <= x < right and top <= y < bottom:
                 for _ in range(place + 1):
                     self.clicks.popleft()
@@ -475,21 +475,25 @@ class Box:
         self.output.config(state="disabled")
 
     def offer(self, jobs):
-        # A click, or a press, made before these buttons were there is not for them.
-        self.keys.clicks.clear()
-        self.keys.since = time.monotonic()
-        self.pressed = self.clicked = None
-        for button in self.buttons.winfo_children():
-            button.destroy()
-        self.buttons.config(height=1)       # an empty frame does not shrink by itself
-        for job in jobs:
-            says = job.says if len(job.says) <= 300 else job.says[:300] + "..."
-            button = tk.Button(self.buttons, text=says, anchor="w", justify="left",
-                               wraplength=640)
-            button.config(command=lambda job=job, button=button: self.press(job, button))
-            button.bind("<ButtonPress-1>", self.click_down)
-            button.bind("<ButtonRelease-1>", self.click_up)
-            button.pack(fill="x", pady=1)
+        try:
+            for button in self.buttons.winfo_children():
+                button.destroy()
+            self.buttons.config(height=1)       # an empty frame does not shrink by itself
+            for job in jobs:
+                says = job.says if len(job.says) <= 300 else job.says[:300] + "..."
+                button = tk.Button(self.buttons, text=says, anchor="w", justify="left",
+                                   wraplength=640)
+                button.config(command=lambda job=job, button=button: self.press(job, button))
+                button.bind("<ButtonPress-1>", self.click_down)
+                button.bind("<ButtonRelease-1>", self.click_up)
+                button.pack(fill="x", pady=1)
+            self.buttons.update_idletasks()     # the buttons are where they will be clicked
+        finally:
+            # A click, or a press, made before these buttons were there is not for them,
+            # even if making them failed partway.
+            self.keys.clicks.clear()
+            self.keys.since = time.monotonic()
+            self.pressed = self.clicked = None
 
     def click_down(self, event):
         mouse = self.keys.click(True, screen_box(event.widget))
@@ -606,10 +610,10 @@ class Box:
             # record, or a program's key of the same code could get it after the unlock.
             self.keys.real(event.keycode)
             return
+        untyped, self.untyped = self.untyped, True     # until the check has worked
         words = self.entry.get("1.0", "end-1c")
         # New words: nothing of the old ones is left.
-        before = bool(words) and (self.untyped or self.entry.edit_modified())
-        self.untyped = True
+        before = bool(words) and (untyped or self.entry.edit_modified())
         self.length = len(words)
         real = self.keys.real(event.keycode)
         self.key_real, self.untyped = real, before or not real

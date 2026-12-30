@@ -73,19 +73,46 @@ class Store(unittest.TestCase):
     def test_an_old_failure_keeps_no_setting(self):
         """An older REX saved the error's text as the reason of a failed change, and it could
         hold the setting from before. Only fixed words are kept, also when one is put back."""
-        old = "OSError: Before, apps were light and Windows was dark. To put it back: x"
+        old, new = ("OSError: Before, apps were light and Windows was dark. To put it back: x",
+                    passed.failed("OSError"))
         rows = [("theme_set", "code", 0, old, "2026-01-01 00:00:00"),
                 ("bluetooth_set", "code", 0, passed.STOPPED, "2026-01-01 00:00:00"),
                 ("program_update", "code", 1, None, "2026-01-01 00:00:00"),
+                ("package_install", "code", 0, new, "2026-01-01 00:00:00"),
+                ("desktop_note", "code", 0, "it wrote x", "2026-01-01 00:00:00"),  # files only
                 ("path_size", "code", 0, "it gave a wrong answer", "2026-01-01 00:00:00")]
         with closing(store.connect(self.path)) as db, db:
             db.executemany("INSERT OR REPLACE INTO test_result VALUES (?, ?, ?, ?, ?)", rows)
         with closing(store.connect(self.path)) as db:
             self.assertEqual(dict(db.execute("SELECT capability, reason FROM test_result")),
                              {"theme_set": passed.FAILED, "bluetooth_set": passed.STOPPED,
-                              "program_update": None, "path_size": "it gave a wrong answer"})
+                              "program_update": None, "package_install": new,
+                              "desktop_note": "it wrote x", "path_size": "it gave a wrong answer"})
             passed.restore(db, "theme_set", rows[0])
             self.assertEqual(passed.saved(db, "theme_set")[3], passed.FAILED)
+            passed.restore(db, "package_install", rows[3])
+            self.assertEqual(passed.saved(db, "package_install"), rows[3])
+
+    def test_the_clean_up_changes_only_the_failure_it_read(self):
+        """Another REX can save a result between the clean-up's read and its write."""
+        path, old = self.path, "OSError: Before, Bluetooth was On"
+        with closing(store.connect(path)) as db, db:
+            db.execute("INSERT INTO test_result VALUES (?, ?, ?, ?, ?)",
+                       ("bluetooth_set", "code", 0, old, "2026-01-01 00:00:00"))
+        good = ("bluetooth_set", "new code", 1, None, "2026-01-02 00:00:00")
+
+        class Racing(sqlite3.Connection):
+            def execute(self, sql, *args):
+                if not sql.startswith("SELECT capability, reason FROM test_result"):
+                    return super().execute(sql, *args)
+                rows = super().execute(sql, *args).fetchall()
+                with closing(sqlite3.connect(path)) as other, other:    # just then
+                    other.execute("INSERT OR REPLACE INTO test_result VALUES (?, ?, ?, ?, ?)",
+                                  good)
+                return rows
+        with closing(sqlite3.connect(path, factory=Racing)) as db:
+            passed.clean(db, {"bluetooth_set"})
+            self.assertEqual(passed.saved(db, "bluetooth_set"), good)
 
     def test_differences_notices_a_wrong_row(self):
         self.sql("UPDATE command SET name = 'Wrong' WHERE name = 'Open'")

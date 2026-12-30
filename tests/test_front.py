@@ -314,8 +314,10 @@ class RealKeys(Boxed):
             button.invoke()
 
     def mouse(self, down, at, mouse=MOUSE, button=front.rawinput.LEFT):
-        """Raw Input's record of the main button, and where the pointer was."""
-        self.box.keys.clicks.append((time.monotonic(), mouse, down, not down, button, *at))
+        """Raw Input's record of the main button, and where the pointer was. Made after the
+        buttons were there, as a person's click is: here it can be the same tick of the clock."""
+        made = max(time.monotonic(), self.box.keys.since + 0.001)
+        self.box.keys.clicks.append((made, mouse, down, not down, button, *at))
 
     def test_a_real_click_is_one_button_going_down_and_up(self):
         self.write("turn on bluetooth tomorrow")
@@ -393,6 +395,14 @@ class RealKeys(Boxed):
         self.box.submit(mock.Mock(keycode=ENTER, char="\r"))
         self.assertIs(self.box.typed, False)
 
+    def test_a_key_counts_as_not_typed_if_the_words_can_not_be_read(self):
+        self.write("turn bluetooth on")
+        self.assertIs(self.box.untyped, False)
+        with mock.patch.object(self.box.entry, "get", side_effect=tk.TclError("x")), \
+                self.assertRaises(tk.TclError):
+            self.box.key_first(mock.Mock(keycode=ENTER, char="\r"))
+        self.assertIs(self.box.untyped, True)
+
     def test_an_error_forgets_the_checks_at_hand(self):
         self.box.pressed, self.box.clicked, self.box.key_real = (1, 2), (1, 2), True
         self.box.error(ValueError, ValueError("x"), None)
@@ -418,7 +428,7 @@ class RealKeys(Boxed):
         self.box.focus_in()
         self.heard(0x41)
         keys._message(hwnd, win32con.WM_ACTIVATE, win32con.WA_INACTIVE, 0)  # another window
-        self.assertEqual((len(keys.records), len(keys.clicks)), (0, 0))
+        self.assertEqual((len(keys.records), len(keys.clicks), keys.focused), (0, 0, False))
         self.box.focus_in()
         self.box.entry.config(state="disabled")     # while a job runs, no key matches
         self.box.key_real = True                    # nor counts a check from before
@@ -430,14 +440,26 @@ class RealKeys(Boxed):
         self.assertIs(self.box.key_real, False)
 
     def test_a_click_made_before_the_buttons_were_there_does_not_count(self):
-        self.write("turn on bluetooth tomorrow")
-        self.enter()
-        button, = self.box.buttons.winfo_children()
-        at, since = front.screen_box(button)[:2], self.box.keys.since
-        for when, down in ((since - 0.05, True), (since - 0.04, False)):    # made before
-            self.box.keys.clicks.append((when, MOUSE, down, not down, front.rawinput.LEFT, *at))
-        self.click(button, real=False)
-        self.assertIs(self.flags[-1], False)
+        made = time.monotonic()         # a click made before these buttons were there,
+        for before in (True, False):    # or in the same tick of the clock as them
+            self.write("turn on bluetooth tomorrow")
+            self.enter()
+            button, = self.box.buttons.winfo_children()
+            at = front.screen_box(button)[:2]
+            when = made if before else self.box.keys.since
+            for down in (True, False):  # and handled after them: young, but not counted
+                self.box.keys.clicks.append((when, MOUSE, down, not down,
+                                             front.rawinput.LEFT, *at))
+            self.click(button, real=False)
+            self.assertIs(self.flags[-1], False)
+            self.answer({"status": "no_answer", "reason": "x"})
+        ticks, built = iter(range(1000, 2000)), []      # while the buttons are being made
+        pack = tk.Button.pack
+        with mock.patch.object(front.time, "monotonic", lambda: next(ticks)), \
+                mock.patch.object(tk.Button, "pack",
+                                  lambda *a, **k: (built.append(time.monotonic()), pack(*a, **k))):
+            self.box.offer((router.Job("bluetooth_set", {"state": "on"}, "Turn Bluetooth on"),))
+        self.assertGreater(self.box.keys.since, max(built))
         self.box.pressed, self.box.clicked = (button, (MOUSE, 1)), (button, time.monotonic())
         self.mouse(True, at)
         self.box.offer(())                          # new buttons: what was at hand goes
@@ -454,10 +476,22 @@ class RealKeys(Boxed):
             self.root.update()
         self.assertLess(self.box.keys.clicks[-1][0], now - 0.25)
 
+    def test_new_buttons_forget_the_clicks_before_them_even_if_making_them_fails(self):
+        self.mouse(True, (0, 0))
+        self.box.pressed = self.box.clicked = (1, 2)
+        later = self.box.keys.since + 1
+        with mock.patch.object(front.time, "monotonic", lambda: later), \
+                mock.patch.object(front.tk, "Button", side_effect=tk.TclError("x")), \
+                self.assertRaises(tk.TclError):
+            self.box.offer((router.Job("bluetooth_set", {"state": "on"}, "Turn Bluetooth on"),))
+        self.assertEqual((self.box.keys.since, len(self.box.keys.clicks), self.box.pressed,
+                          self.box.clicked), (later, 0, None, None))
+
     def test_if_tk_can_not_get_its_window_back_nothing_is_hooked_again(self):
         keys, hwnd = self.box.keys, self.box.keys.hwnd
         tk_procedure, calls = keys.tk_procedure, []
         self.addCleanup(keys.end)       # the real one, so Tk gets its window back
+        self.mouse(True, (0, 0))
 
         def refused(window, index, procedure):
             calls.append(procedure)
@@ -465,8 +499,8 @@ class RealKeys(Boxed):
         self.heard(0x41)
         with mock.patch.object(front._user32, "SetWindowLongPtrW", refused):
             keys.end()
-            self.assertEqual((keys.hwnd, keys.tk_procedure, len(keys.records)),
-                             (hwnd, tk_procedure, 0))
+            self.assertEqual((keys.hwnd, keys.tk_procedure, len(keys.records),
+                              len(keys.clicks), keys.focused), (hwnd, tk_procedure, 0, 0, False))
             keys.begin(hwnd + 1)        # another window, or the same one again
             keys.begin(hwnd)
         self.assertNotIn(keys.hook, calls)
@@ -1037,6 +1071,11 @@ class RealFocus(unittest.TestCase):
     """The box on the screen. It takes the keyboard for a moment: don't type while it runs."""
 
     def test_the_words_get_the_keyboard_when_the_box_opens(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        database = mock.patch.object(passed, "DATABASE", Path(temp.name) / "rex.db")
+        database.start()        # an Enter pressed by mistake opens a throwaway file
+        self.addCleanup(database.stop)
         root = tk.Tk()
         self.addCleanup(root.destroy)
         box = front.Box(root, start=lambda *a: self.fail("a job started"))
