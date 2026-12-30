@@ -56,11 +56,14 @@ def statuses(process):
     yield from process.says
 
 
-def join_readers():
-    """Wait for the box's reader threads to end."""
+def join_readers(seconds=10):
+    """Wait for the box's reader threads to end. One that doesn't is a failure, not a wait that
+    every later test would make again."""
     for thread in threading.enumerate():
         if thread.name.endswith("(_read)"):
-            thread.join(10)
+            thread.join(seconds)
+            if thread.is_alive():
+                raise AssertionError(f"{thread.name} did not end")
 
 
 class Boxed(unittest.TestCase):
@@ -289,14 +292,14 @@ class InTheBox(Boxed):
 
     def test_an_error_does_not_show_your_words_or_lock_the_box(self):
         self.send("is bluetooth on")
-        self.process.says = [{"status": "done", "result": {}}]
+        self.process.says = [{"status": "progress", "files": "many"}]   # not a number
         self.process.go.set()
         self.root.after(1, self.box.poll)
         end = time.monotonic() + 5
         while "went wrong" not in self.output() and time.monotonic() < end:
             self.root.update()
             time.sleep(0.01)
-        self.assertIn("Something went wrong inside REX: KeyError", self.output())
+        self.assertIn("Something went wrong inside REX: ValueError", self.output())
         self.assertEqual(self.box.entry["state"], "normal")
         self.assertIsNone(self.box.job)
 
@@ -324,6 +327,11 @@ class InTheBox(Boxed):
                                                "new": {"apps": "dark", "windows": "dark"}})
         self.assertIn("press Undo above, or use the terminal:", text)
         self.assertIn("python -m rex.theme dark light", text)
+        text = front.result_text("theme_set", {"old": {"apps": "dark", "windows": "light"},
+                                               "new": {"apps": "dark", "windows": "dark"}},
+                                 undo=False)            # when Undo can't be offered
+        self.assertIn("to put it back, use the terminal:", text)
+        self.assertNotIn("Undo", text)
 
 
 KEYBOARD, ENTER, TAB, INSERT = 7, 0x0D, 0x09, 0x2D   # a keyboard that Windows names, here
@@ -547,19 +555,38 @@ class RealKeys(Boxed):
                 self.assertIn("Read back: it is On now", self.output())
                 self.assertTrue(self.output().endswith(
                     "\nUndo can't be offered (ZeroDivisionError)"), self.output())
+                self.assertNotIn("Undo above", self.output())   # it isn't there
+                self.assertIn("To put it back, type:\n  turn bluetooth off", self.output())
                 self.assertIsNone(self.box.job)                 # the box is free again
                 self.assertEqual(self.box.buttons.winfo_children(), [])
         self.assertEqual(len(offered), 1)                       # it tried
 
-    def test_a_key_ends_rex_even_while_undo_is_offered(self):
-        """Only a failure is caught there. Ctrl+C in the terminal still stops REX."""
+    def test_a_done_change_says_so_even_if_its_result_can_not_be_shown(self):
         self.write("turn bluetooth on")
         self.enter()
-        stopped = []
-        with mock.patch.object(self.box, "offer", side_effect=KeyboardInterrupt), \
-                mock.patch.object(self.box, "stop", lambda: stopped.append(1)):
+        with mock.patch.dict(front.SHOW, bluetooth_set=lambda result: 1 / 0):
             self.through_tk({"status": "done", "result": {"old": "Off", "new": "On"}})
-        self.assertEqual(stopped, [1])
+        self.assertEqual(self.output(), "I understood: Turn Bluetooth on\n\n"
+                         "It is done, but I can't show its result (ZeroDivisionError).")
+        button, = self.box.buttons.winfo_children()
+        self.assertEqual(button["text"], "Undo: turn Bluetooth off")
+
+    def test_ctrl_c_still_stops_rex_while_a_result_is_shown(self):
+        """Only a failure is caught there, while the result or Undo is made. Ctrl+C in the
+        terminal still stops REX."""
+        stopped = []
+        for part, interrupted in (
+                ("the result", mock.patch.dict(front.SHOW, bluetooth_set=mock.Mock(
+                    side_effect=KeyboardInterrupt))),
+                ("Undo", mock.patch.object(self.box, "offer", side_effect=KeyboardInterrupt))):
+            with self.subTest(part):
+                self.box.entry.delete("1.0", "end")
+                self.write("turn bluetooth on")
+                self.enter()
+                stop = mock.patch.object(self.box, "stop", lambda: stopped.append(part))
+                with interrupted, stop:
+                    self.through_tk({"status": "done", "result": {"old": "Off", "new": "On"}})
+        self.assertEqual(stopped, ["the result", "Undo"])
 
     def test_old_records_go_even_when_no_key_or_click_comes(self):
         keys, old = self.box.keys, time.monotonic() - 1
@@ -917,9 +944,15 @@ class NothingSaved(Boxed):
         word = "zq" + secrets.token_hex(8)              # new, so no older file can hold it
         real, processes = worker.start, []
 
+        def stop(process):
+            if process.poll() is None:
+                process.kill()
+            process.wait(10)
+
         def start(name, job_input, database, typed=False):
             self.assertEqual(name, "path_size")         # it only reads
             processes.append(real(name, job_input, database, typed))
+            self.addCleanup(stop, processes[-1])        # also if the test fails before close()
             return processes[-1]
         self.box.start = start
         for text in (word, f"turn on bluetooth {word}", f"how big is {word}",
@@ -1212,6 +1245,43 @@ class Rules(unittest.TestCase):
             self.assertEqual({"approve", "sandbox", "probe", "passed", "test_change"} & names,
                              set(), name)
 
+
+
+class Threads(unittest.TestCase):
+    def test_the_shortcut_holds_no_box(self):
+        """Its thread may live on for a moment after main() ends. If it held the box's last
+        use, Tk would be freed in that thread: see front._read. Here the shortcut is never
+        asked for, so main() stops at once, as when Windows refuses it."""
+        self.addCleanup(gc.collect)     # Tk is freed in this thread
+        made = []
+
+        class Shortcut:
+            def __init__(self, on_press):
+                made.append(on_press)
+
+            def begin(self):
+                raise OSError("the shortcut is taken")
+        with mock.patch.object(front, "Shortcut", Shortcut), \
+                mock.patch.object(sys, "argv", ["rex.front"]), \
+                mock.patch.object(threading, "excepthook", threading.excepthook), \
+                mock.patch.object(ctypes.windll, "shcore", mock.Mock()), \
+                self.assertRaises(SystemExit):
+            front.main()
+        on_press, = made
+        held = [cell.cell_contents for cell in on_press.__closure__ or ()]
+        self.assertFalse([thing for thing in held if isinstance(thing, front.Box)])
+        events, = held
+        on_press(7)
+        self.assertEqual(events.get_nowait(), (None, 7))
+
+    def test_a_reader_that_does_not_end_fails_the_test(self):
+        go = threading.Event()
+        stuck = threading.Thread(target=go.wait, args=(10,), name="Thread-0 (_read)")
+        stuck.start()
+        self.addCleanup(stuck.join, 10)
+        self.addCleanup(go.set)
+        with self.assertRaises(AssertionError):
+            join_readers(0.05)
 
 
 @unittest.skipUnless(desktop.ON, "opens the box and gives it the keyboard")

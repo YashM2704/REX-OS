@@ -204,10 +204,12 @@ UNDO_SAYS = {
 }
 
 
-def result_text(name, result):
-    """The same words that the terminal command prints."""
+def result_text(name, result, undo=True):
+    """The same words that the terminal command prints. undo: whether the box offers Undo, so
+    that the words may point to it."""
     with contextlib.redirect_stdout(io.StringIO()) as text:
         SHOW[name](result)
+    press = "press Undo above, or " if undo else ""
     if name == "bluetooth_set":
         print_back = f"turn bluetooth {result['old'].lower()}"
     elif name == "theme_set" and result["old"]["apps"] == result["old"]["windows"]:
@@ -215,13 +217,21 @@ def result_text(name, result):
     elif name == "theme_set":
         old = result["old"]
         return (f"{text.getvalue()}Keep it, or put it back? Apps and Windows were different, so"
-                f" to put it back, press Undo above, or use the terminal:\n"
+                f" to put it back, {press}use the terminal:\n"
                 f"  python -m rex.theme {old['apps']} {old['windows']}")
     else:
         return text.getvalue().rstrip()
-    return (f"{text.getvalue()}Keep it, or put it back? To put it back, press Undo above, or"
-            f" type:\n"
+    return (f"{text.getvalue()}Keep it, or put it back? To put it back, {press}type:\n"
             f"  {print_back}")
+
+
+def done_text(name, result, undo):
+    """The result's words. If they can't be made, the job is done all the same: say that much,
+    because for a change it means that the change was made and read back."""
+    try:
+        return result_text(name, result, undo)
+    except Exception as error:      # Tk's own handler would say only that something went wrong
+        return f"It is done, but I can't show its result ({type(error).__name__})."
 
 
 class Look:
@@ -756,8 +766,8 @@ class Box:
             self.unlock()       # first, so an error below can't leave the box locked
             undo = None
             if kind == "done":
-                text = result_text(job.name, status["result"])
                 undo = CAPABILITIES[job.name].undo      # level 1 only
+                text = done_text(job.name, status["result"], undo is not None)
             elif kind == "no_answer":
                 text = status["reason"]
             else:
@@ -768,7 +778,9 @@ class Box:
                     task = undo(status["result"])
                     self.offer((router.Job(job.name, task, UNDO_SAYS[job.name](task)),))
                 except Exception as error:      # Tk's own handler would replace the result
-                    self.say_more(f"Undo can't be offered ({type(error).__name__})")
+                    text = done_text(job.name, status["result"], False)     # no "press Undo"
+                    self.say(f"I understood: {job.says}\n\n{text}\n"
+                             f"Undo can't be offered ({type(error).__name__})")
 
 
 def _read(events, process, number):
@@ -799,7 +811,8 @@ def main():
         finally:
             print(box.tally())
         return
-    shortcut = Shortcut(lambda hwnd: box.events.put((None, hwnd)))
+    events = box.events     # the shortcut's thread holds this, not the box: see _read
+    shortcut = Shortcut(lambda hwnd: events.put((None, hwnd)))
     try:
         shortcut.begin()
     except OSError as error:
