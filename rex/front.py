@@ -323,7 +323,8 @@ class RealKeys:
 
     def __init__(self):
         self.records = collections.deque(maxlen=64)     # (when, keyboard, key)
-        self.clicks = collections.deque(maxlen=16)  # (when, mouse, down, up, x, y on the screen)
+        # (when, mouse, down, up, which button, x, y on the screen)
+        self.clicks = collections.deque(maxlen=16)
         self.hwnd = self.tk_procedure = None
         self.procedure = _WINDOW_PROCEDURE(self._message)   # kept: Windows calls it
         self.hook = ctypes.cast(self.procedure, ctypes.c_void_p).value
@@ -378,18 +379,18 @@ class RealKeys:
         return False
 
     def click(self, down, box):
-        """The mouse whose main button went down (or up) just now inside this box on the screen,
-        if Windows names it, else None. A record somewhere else, from a real click elsewhere,
-        does not count here. Each record counts once."""
+        """The mouse and button whose main button went down (or up) just now inside this box on
+        the screen, if Windows names the mouse, else None. A record somewhere else, from a real
+        click elsewhere, does not count here. Each record counts once."""
         now = time.monotonic()
         while self.clicks and now - self.clicks[0][0] > MATCH_SECONDS:
             self.clicks.popleft()
         left, top, right, bottom = box
-        for place, (_, mouse, went_down, went_up, x, y) in enumerate(self.clicks):
+        for place, (_, mouse, went_down, went_up, button, x, y) in enumerate(self.clicks):
             if (went_down if down else went_up) and left <= x < right and top <= y < bottom:
                 for _ in range(place + 1):
                     self.clicks.popleft()
-                return mouse if mouse and mouse in rawinput.mice() else None
+                return (mouse, button) if mouse and mouse in rawinput.mice() else None
         return None
 
 
@@ -408,7 +409,8 @@ class Box:
         self.length = 0         # of the words, just before the key that Tk handles now
         self.typed = False      # the request sent last: was it typed?
         self.asked_typed = False    # the request that the buttons now are for: was it typed?
-        self.pressed = self.clicked = None  # a real click on a button: (button, mouse or when)
+        # A real click on a button: (button, (mouse, which button)), then (button, when).
+        self.pressed = self.clicked = None
         self.trying, self.sent = False, collections.Counter()   # the try-out, counts only
         root.title("REX")
         root.report_callback_exception = self.error
@@ -468,7 +470,8 @@ class Box:
         self.pressed, self.clicked = (event.widget, mouse) if mouse else None, None
 
     def click_up(self, event):
-        """Before the button's command: was this a real click, down and up on this button?"""
+        """Before the button's command: was this a real click, down and up on this button, with
+        the same button of the same mouse?"""
         mouse = self.keys.click(False, screen_box(event.widget))
         pressed, self.pressed = self.pressed, None
         if mouse and pressed == (event.widget, mouse):

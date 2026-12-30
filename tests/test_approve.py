@@ -178,6 +178,80 @@ class Keys(unittest.TestCase):
             press(Y, 1.1)
             self.assertIs(window.typed.answer, True)
 
+    def test_a_key_dropped_as_too_soon_stays_held_until_it_is_let_go(self):
+        """Windows waits up to about a second before a held key repeats. That first repeat is
+        still the same press, not a new one, even after the second has passed."""
+        clock, known, view = [100.0], [{KEYBOARD, 9}], [True]
+        with mock.patch.object(approve.time, "monotonic", lambda: clock[0]), \
+             mock.patch.object(approve, "keyboards", lambda: known[0]), \
+             mock.patch.object(approve, "_queued", lambda: 0.0), \
+             mock.patch.object(approve, "_key_down", lambda key: False), \
+             mock.patch.multiple(win32gui, GetForegroundWindow=lambda: 5,
+                                 InvalidateRect=lambda *a: None):
+            for level, key in ((2, Y), (3, K)):
+                window = approve._Window(("x",), True, level=level)
+                window.hwnd, window.in_full_view = 5, lambda: view[0]
+                window.window_above = lambda: False
+
+                def press(down, wait, keyboard=KEYBOARD):
+                    clock[0] += wait
+                    with mock.patch.object(approve, "read_key", lambda _: (keyboard, key, down)):
+                        window._input(5, 0)
+
+                def nothing_yet():
+                    self.assertEqual((window.typed.answer, window.typed.text), (None, ""), level)
+                press(True, 0.1)                # too soon: dropped
+                press(True, 1.2)                # its first repeat, after the second
+                press(False, 0.1, keyboard=9)   # the same key let go on another keyboard
+                press(True, 0.1)
+                nothing_yet()
+                press(False, 0.1)               # let go
+                view[0] = False                 # dropped: the window is not fully visible
+                press(True, 1.1)
+                view[0] = True
+                press(True, 1.2)
+                nothing_yet()
+                press(False, 0.1)
+                known[0] = set()                # Windows' list of keyboards failed just then
+                press(True, 1.1)
+                known[0] = {KEYBOARD, 9}
+                press(True, 1.2)
+                nothing_yet()
+                press(False, 0.1)
+                press(True, 1.1)                # a new press counts
+                self.assertEqual((window.typed.answer, window.typed.text),
+                                 (True, "") if level == 2 else (None, "K"), level)
+
+    def test_a_y_down_already_as_the_window_comes_up_counts_only_after_it_is_let_go(self):
+        """Y held in another window: its repeats come about a second later at most, maybe
+        after the window's first second. Windows says that Y is down, but not on which
+        keyboard, so only a release of Y from a keyboard that Windows names ends it."""
+        clock, down_now = [100.0], [True]
+        with mock.patch.object(approve.time, "monotonic", lambda: clock[0]), \
+             mock.patch.object(approve, "keyboards", lambda: {KEYBOARD}), \
+             mock.patch.object(approve, "_queued", lambda: 0.0), \
+             mock.patch.object(approve, "_key_down", lambda key: down_now[0] and key == Y), \
+             mock.patch.object(approve, "_pointer_now", lambda: (0, 0)), \
+             mock.patch.multiple(win32gui, GetForegroundWindow=lambda: 5,
+                                 InvalidateRect=lambda *a: None,
+                                 ScreenToClient=lambda hwnd, point: point):
+            window = approve._Window(("x",), True, level=2)
+            window.hwnd, window.in_full_view = 5, lambda: True
+            window.came_to_front(clock[0])
+
+            def press(down, wait, keyboard=KEYBOARD):
+                clock[0] += wait
+                with mock.patch.object(approve, "read_key", lambda _: (keyboard, Y, down)):
+                    window._input(5, 0)
+            press(True, 1.2)                    # its first repeat
+            down_now[0] = False
+            press(False, 0.1, keyboard=None)    # a program says that Y was let go
+            press(True, 0.1)
+            self.assertIsNone(window.typed.answer)
+            press(False, 0.1)                   # let go on the keyboard
+            press(True, 1.1)
+            self.assertIs(window.typed.answer, True)
+
     def test_the_window_says_how_to_answer(self):
         quick, code = approve._Window(("x",), True, level=2), approve._Window(("x",), True)
         self.assertIn("press Y or click Yes", quick.how())
@@ -231,21 +305,22 @@ class Clicks(unittest.TestCase):
         def get(lparam, command, buffer, size, header):
             ctypes.memmove(buffer, ctypes.byref(record), ctypes.sizeof(record))
             return ctypes.sizeof(record)
-        with mock.patch.object(rawinput._user32, "GetRawInputData", get):
-            self.assertEqual(rawinput.read_mouse(1), (9, True, False))
+        with mock.patch.object(rawinput._user32, "GetRawInputData", get), \
+             mock.patch.object(rawinput, "_swapped", lambda: False):   # not this PC's setting
+            self.assertEqual(rawinput.read_mouse(1), (9, True, False, rawinput.LEFT))
             self.assertIsNone(rawinput.read_key(1))         # a click is no key
             record.buttons = rawinput.LEFT_UP
-            self.assertEqual(rawinput.read_mouse(1), (9, False, True))
+            self.assertEqual(rawinput.read_mouse(1), (9, False, True, rawinput.LEFT))
             record.buttons = 0                              # it only moved
-            self.assertEqual(rawinput.read_mouse(1), (9, False, False))
+            self.assertEqual(rawinput.read_mouse(1), (9, False, False, rawinput.LEFT))
             record.type, record.buttons = rawinput.KEYBOARD, rawinput.LEFT_DOWN
             self.assertIsNone(rawinput.read_mouse(1))
             # With the buttons swapped in Windows' settings, the right one is the main one.
             record.type = rawinput.MOUSE
             with mock.patch.object(rawinput, "_swapped", lambda: True):
-                self.assertEqual(rawinput.read_mouse(1), (9, False, False))
+                self.assertEqual(rawinput.read_mouse(1), (9, False, False, rawinput.RIGHT))
                 record.buttons = rawinput.RIGHT_DOWN
-                self.assertEqual(rawinput.read_mouse(1), (9, True, False))
+                self.assertEqual(rawinput.read_mouse(1), (9, True, False, rawinput.RIGHT))
 
     def test_raw_input_works_inside_the_limits_of_a_change(self):
         with sandbox.planning():    # the window is open while these limits are on
@@ -255,6 +330,7 @@ class Clicks(unittest.TestCase):
             self.assertIsInstance(rawinput.keyboards(), set)
             self.assertIsInstance(approve._queued(), float)
             self.assertIsInstance(rawinput._swapped(), bool)
+            self.assertIsInstance(approve._key_down(approve.YES_KEY), bool)
             self.assertEqual(len(approve._pointer()), 2)
 
     def test_the_window_hears_the_mouse_only_for_the_quick_yes(self):
@@ -276,6 +352,7 @@ class Clicks(unittest.TestCase):
     def test_only_a_real_click_on_yes_is_a_yes(self):
         clock, pointer, known, parked = [100.0], [(30, 30)], {MOUSE}, [(200, 200)]
         with mock.patch.object(approve.time, "monotonic", lambda: clock[0]), \
+             mock.patch.object(approve, "_key_down", lambda key: False), \
              mock.patch.object(approve, "_pointer_now", lambda: parked[0]), \
              mock.patch.object(approve, "mice", lambda: known), \
              mock.patch.object(approve, "_queued", lambda: 0.0), \
@@ -295,7 +372,8 @@ class Clicks(unittest.TestCase):
 
             def move(on, to, device=MOUSE):
                 pointer[0] = to
-                with mock.patch.object(approve, "read_mouse", lambda _: (device, False, False)):
+                with mock.patch.object(approve, "read_mouse",
+                                       lambda _: (device, False, False, rawinput.LEFT)):
                     on._input(5, 0)
 
             def click(on, at=(30, 30), device=MOUSE, wait=1.1, up_at=None):
@@ -303,7 +381,7 @@ class Clicks(unittest.TestCase):
                 for down, place in ((True, at), (False, up_at or at)):
                     pointer[0] = place
                     with mock.patch.object(approve, "read_mouse",
-                                           lambda _: (device, down, not down)):
+                                           lambda _: (device, down, not down, rawinput.LEFT)):
                         on._input(5, 0)
                 return on.typed.answer
 
@@ -338,10 +416,12 @@ class Clicks(unittest.TestCase):
             asks = window()
             clock[0] += 1.1
             pointer[0] = (30, 30)
-            with mock.patch.object(approve, "read_mouse", lambda _: (MOUSE, True, False)):
+            with mock.patch.object(approve, "read_mouse",
+                                   lambda _: (MOUSE, True, False, rawinput.LEFT)):
                 asks._input(5, 0)
             asks.message(5, win32con.WM_CLOSE, 0, 0)
-            with mock.patch.object(approve, "read_mouse", lambda _: (MOUSE, False, True)):
+            with mock.patch.object(approve, "read_mouse",
+                                   lambda _: (MOUSE, False, True, rawinput.LEFT)):
                 asks._input(5, 0)
             self.assertIs(asks.typed.answer, False)
 
@@ -387,6 +467,71 @@ class Clicks(unittest.TestCase):
             self.assertIs(click(asks, at=(80, 30), device=None, wait=0.1), False)
             self.assertIn("clicked No", asks.typed.reason)
             self.assertIsNone(click(window(level=3)))           # a code has no Yes to click
+
+    def test_a_click_is_one_button_of_one_mouse_going_down_and_up(self):
+        clock, pointer, queued, parked = [100.0], [(30, 30)], [0.0], [(200, 200)]
+        yes, no, off = (30, 30), (80, 30), (200, 200)
+        left, right = rawinput.LEFT, rawinput.RIGHT
+        with mock.patch.object(approve.time, "monotonic", lambda: clock[0]), \
+             mock.patch.object(approve, "_key_down", lambda key: False), \
+             mock.patch.object(approve, "_pointer_now", lambda: parked[0]), \
+             mock.patch.object(approve, "mice", lambda: {MOUSE}), \
+             mock.patch.object(approve, "_queued", lambda: queued[0]), \
+             mock.patch.object(approve, "read_key", lambda _: None), \
+             mock.patch.object(approve, "_pointer", lambda: pointer[0]), \
+             mock.patch.multiple(win32gui, GetForegroundWindow=lambda: 5,
+                                 InvalidateRect=lambda *a: None,
+                                 ScreenToClient=lambda hwnd, point: point):
+            def window():
+                made = approve._Window(("x",), True, level=2)
+                made.hwnd, made.in_full_view = 5, lambda: True
+                made.yes_box, made.no_box = (10, 10, 50, 50), (60, 10, 100, 50)
+                made.came_to_front()
+                return made
+
+            def record(on, at, down=False, up=False, device=MOUSE, button=left, wait=0.0):
+                clock[0] += wait
+                pointer[0] = at
+                with mock.patch.object(approve, "read_mouse",
+                                       lambda _: (device, down, up, button)):
+                    on._input(5, 0)
+                return on.typed.answer
+
+            # A press on No is not undone by another device or button, nor by a program.
+            asks = window()
+            record(asks, no, down=True, wait=1.1)
+            record(asks, off, down=True, device=None)
+            for device, button in ((None, left), (99, left), (MOUSE, right)):
+                record(asks, no, up=True, device=device, button=button)
+            self.assertIsNone(asks.typed.answer)
+            self.assertIs(record(asks, no, up=True), False)
+
+            # The buttons swapped between the press and the release: the other button's
+            # release is no click.
+            asks = window()
+            record(asks, yes, down=True, wait=1.1)
+            self.assertIsNone(record(asks, yes, up=True, button=right))
+            self.assertIs(record(asks, yes, down=True, up=True, wait=0.1), True)
+
+            # The pointer was on Yes as the window came up. A move made before that, but
+            # handled after it, does not count as the mouse taking the pointer off Yes.
+            parked[0] = yes
+            asks = window()
+            queued[0] = 0.5
+            record(asks, off, wait=0.2)
+            queued[0] = 0.0
+            self.assertIsNone(record(asks, yes, down=True, up=True, wait=1.1))
+            self.assertEqual(asks.note, approve.ALREADY_THERE)
+            record(asks, off)
+            self.assertIs(record(asks, yes, down=True, up=True), True)
+
+            # Windows could not say where the pointer was: that is no move off Yes.
+            asks = window()
+            with mock.patch.object(win32gui, "ScreenToClient",
+                                   side_effect=win32gui.error(0, "ScreenToClient", "")):
+                record(asks, off)
+            self.assertIsNone(record(asks, yes, down=True, up=True, wait=1.1))
+            self.assertEqual(asks.note, approve.ALREADY_THERE)
 
     def test_the_window_is_drawn_light_whatever_the_theme(self):
         """Its text is dark, so its background must be light, even in a dark contrast theme,

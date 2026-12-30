@@ -21,6 +21,7 @@ USAGE = {MOUSE: 2, KEYBOARD: 6}     # in the generic desktop page (1)
 REMOVE = 0x00000001
 LEFT_DOWN, LEFT_UP = 0x0001, 0x0002     # what the left button did
 RIGHT_DOWN, RIGHT_UP = 0x0004, 0x0008
+LEFT, RIGHT = "left", "right"     # which physical button is the main one
 SM_SWAPBUTTON = 23
 
 _user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -109,14 +110,17 @@ def read_key(lparam):
 
 
 def read_mouse(lparam):
-    """Return (mouse or None, main button went down, main button went up), or None if this is
-    no mouse record. Both are False when it only moved. The main button is the left one,
-    unless Windows' settings swap them."""
+    """Return (mouse or None, main button went down, main button went up, which button is the
+    main one: LEFT or RIGHT), or None if this is no mouse record. Both are False when it only
+    moved. The main button is the left one, unless Windows' settings swap them. A click needs
+    the same button to go down and come up, in case the settings change in between."""
     raw = _read(lparam, MOUSE, _RawMouse)
     if raw is None:
         return None
-    down, up = (RIGHT_DOWN, RIGHT_UP) if _swapped() else (LEFT_DOWN, LEFT_UP)
-    return raw.device, bool(raw.buttons & down), bool(raw.buttons & up)
+    swapped = _swapped()
+    down, up = (RIGHT_DOWN, RIGHT_UP) if swapped else (LEFT_DOWN, LEFT_UP)
+    return (raw.device, bool(raw.buttons & down), bool(raw.buttons & up),
+            RIGHT if swapped else LEFT)
 
 
 def listen(hwnd, kinds, on):

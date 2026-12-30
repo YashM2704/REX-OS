@@ -309,9 +309,25 @@ class RealKeys(Boxed):
         if then:
             button.invoke()
 
-    def mouse(self, down, at, mouse=MOUSE):
+    def mouse(self, down, at, mouse=MOUSE, button=front.rawinput.LEFT):
         """Raw Input's record of the main button, and where the pointer was."""
-        self.box.keys.clicks.append((time.monotonic(), mouse, down, not down, *at))
+        self.box.keys.clicks.append((time.monotonic(), mouse, down, not down, button, *at))
+
+    def test_a_real_click_is_one_button_going_down_and_up(self):
+        self.write("turn on bluetooth tomorrow")
+        self.enter()
+        button, = self.box.buttons.winfo_children()
+        at = front.screen_box(button)[:2]
+        self.mouse(True, at)
+        self.mouse(False, at, button=front.rawinput.RIGHT)  # the buttons were swapped between
+        self.click(button, real=False)
+        self.assertIs(self.flags[-1], False)
+        self.answer({"status": "no_answer", "reason": "x"})
+        self.write("turn on bluetooth tomorrow")
+        self.enter()
+        button, = self.box.buttons.winfo_children()
+        self.click(button)
+        self.assertIs(self.flags[-1], True)
 
     def test_a_click_counts_only_where_the_pointer_was_on_the_button(self):
         self.write("turn on bluetooth tomorrow")
@@ -510,7 +526,8 @@ class RealKeys(Boxed):
         self.assertEqual(self.listening, [(hwnd, both, True)])
         everywhere = (-10 ** 6, -10 ** 6, 10 ** 6, 10 ** 6)
         with mock.patch.object(front.rawinput, "read_key", lambda _: None), \
-                mock.patch.object(front.rawinput, "read_mouse", lambda _: (MOUSE, True, False)):
+                mock.patch.object(front.rawinput, "read_mouse",
+                                  lambda _: (MOUSE, True, False, front.rawinput.LEFT)):
             # A click on another program's window, even one over the box, is not kept.
             with mock.patch.object(front, "_window_at", lambda point: hwnd + 1):
                 win32gui.PostMessage(hwnd, front.rawinput.WM_INPUT, 0, 0)
@@ -519,9 +536,11 @@ class RealKeys(Boxed):
             with mock.patch.object(front, "_window_at", lambda point: hwnd):
                 win32gui.PostMessage(hwnd, front.rawinput.WM_INPUT, 0, 0)
                 self.root.update()
-            self.assertEqual(self.box.keys.click(True, everywhere), MOUSE)
+            self.assertEqual(self.box.keys.click(True, everywhere),
+                             (MOUSE, front.rawinput.LEFT))
         with mock.patch.object(front.rawinput, "read_key", lambda _: None), \
-                mock.patch.object(front.rawinput, "read_mouse", lambda _: (MOUSE, False, False)):
+                mock.patch.object(front.rawinput, "read_mouse",
+                                  lambda _: (MOUSE, False, False, front.rawinput.LEFT)):
             win32gui.PostMessage(hwnd, front.rawinput.WM_INPUT, 0, 0)    # it only moved
             self.root.update()
             self.assertEqual(len(self.box.keys.clicks), 0)

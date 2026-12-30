@@ -105,6 +105,12 @@ def _pointer_now():
     return win32api.GetCursorPos()
 
 
+def _key_down(key):
+    """Is this key down now, as Windows says? It names no keyboard, and a key that a program
+    sent counts too. So it may only hold back a yes, never give one."""
+    return bool(win32api.GetAsyncKeyState(key) & 0x8000)
+
+
 def new_code():
     return "".join(secrets.choice(CODE_LETTERS) for _ in range(4))
 
@@ -116,19 +122,26 @@ class Typed:
 
     def __init__(self, code, level=3):
         self.code, self.level = code, level
-        self.text, self.answer, self.refused, self.held = "", None, 0, set()
+        self.text, self.answer, self.refused = "", None, 0
+        self.held = set()           # (keyboard, key): went down, and not up yet
+        self.down_before = set()    # keys that Windows said were down as the window came up
         self.reason = "The window was closed"   # why it was a no. Never the code or the keys
 
     def key(self, keyboard, code, down, known):
-        if not keyboard or keyboard not in known:
-            self.refused += down
-            return
+        which, named = (keyboard, code), bool(keyboard) and keyboard in known
         if not down:
-            self.held.discard(code)
+            self.held.discard(which)
+            if named:       # a program's release does not end a key held from before
+                self.down_before.discard(code)
             return
-        if self.answer is not None or code in self.held:  # a held key repeats; count it once
+        if not named:
+            self.refused += 1
+            if keyboard:    # Windows' list of keyboards may have failed just then
+                self.held.add(which)
             return
-        self.held.add(code)
+        if self.answer is not None or which in self.held or code in self.down_before:
+            return          # a held key repeats; count it once
+        self.held.add(which)
         if code == win32con.VK_ESCAPE:
             self.answer, self.reason = False, "You pressed Esc"
         elif self.level == 2:
@@ -181,7 +194,8 @@ class _Window:
         self.fonts = []
         self.hwnd = None
         self.yes_box = self.no_box = None   # where Yes and No are, in the window's own pixels
-        self.pressed = None     # the mouse, and Yes or No, where the main button went down
+        self.pressed = {}       # (mouse, button): Yes or No, where that button went down
+        self.came_up = self.start   # when the window last came to the front
         self.away = False       # has the pointer been off Yes since the window came up?
         self.hover = None       # "yes", "no" or None: the button under the pointer, lit
         self.clicks = collections.Counter()     # counted or why not. Never where
@@ -303,10 +317,11 @@ class _Window:
         if now - self.start >= SECONDS:
             self.typed.answer, self.typed.reason = False, "Time ran out"
             return
-        early = now - _queued() - self.front_since < SETTLE
+        made = now - _queued()      # when the key or click was made
+        early = made - self.front_since < SETTLE
         if click:
             before = self.note, self.hover, self.typed.answer
-            self._click(*click, now, early)
+            self._click(*click, now, early, made < self.came_up)
             if (self.note, self.hover, self.typed.answer) != before:  # not at every move
                 win32gui.InvalidateRect(hwnd, None, True)
             return
@@ -317,6 +332,9 @@ class _Window:
         # level 2, N: a no is always safe.
         says_no = code == win32con.VK_ESCAPE or (self.typed.level == 2 and code == NO_KEY)
         if down and not says_no and keyboard in known and (early or hidden):
+            # Held until it is let go: Windows may wait up to about a second before the key
+            # repeats, and that repeat is the same press, not a new one.
+            self.typed.held.add((keyboard, code))
             if code not in Typed.IGNORED:
                 # Drop the rest of this typing too, or a code without its first letter
                 # would look like a wrong one.
@@ -330,23 +348,27 @@ class _Window:
             self.note = ""
         win32gui.InvalidateRect(hwnd, None, True)
 
-    def _click(self, mouse, down, up, now, early):
+    def _click(self, mouse, down, up, button, now, early, before_front=False):
         """The main button went down or up, as Raw Input says. A yes needs both on Yes, from a
-        mouse or touchpad that Windows names, a second after the window came to the front."""
+        mouse or touchpad that Windows names, a second after the window came to the front.
+        Each mouse and button has its own press: another one's release does not end it.
+        before_front: the record was made before the window last came to the front."""
         try:    # where the pointer was when the button moved, not where it is now
-            where = self.area(win32gui.ScreenToClient(self.hwnd, _pointer()))
+            where, placed = self.area(win32gui.ScreenToClient(self.hwnd, _pointer())), True
         except win32gui.error:
-            where = None
+            where, placed = None, False     # not known, so no evidence for a yes
         self.hover = where
-        if where != "yes" and not self.away and mouse and mouse in mice():
+        if (placed and where != "yes" and not self.away and not before_front
+                and mouse and mouse in mice()):     # the list only until this is True
             self.away = True    # the mouse took the pointer off Yes
+        which = mouse, button
         if down:
-            self.pressed = None
+            self.pressed.pop(which, None)
             named = bool(mouse) and mouse in mice()
             if early and named:     # clicking went on from before: wait a second again. Not
                 self.front_since = now  # for a program's click, or it could make you wait
             if where == "no":
-                self.pressed = mouse, where     # a no is always safe
+                self.pressed[which] = where     # a no is always safe
             elif where == "yes":
                 if early:
                     self.note, why = TOO_SOON_QUICK, "too soon"
@@ -357,12 +379,12 @@ class _Window:
                 elif not self.in_full_view():
                     self.note, why = CLICK_NOT_VISIBLE, "not fully visible"
                 else:
-                    self.pressed, why = (mouse, where), None
+                    self.pressed[which], why = where, None
                 if why:
                     self.clicks[why] += 1
         if up:
-            pressed, self.pressed = self.pressed, None
-            if pressed != (mouse, where):
+            pressed = self.pressed.pop(which, None)
+            if pressed is None or pressed != where:
                 return
             if where == "no":
                 self.typed.answer, self.typed.reason = False, "You clicked No"
@@ -374,8 +396,12 @@ class _Window:
         """The window came to the front, or something was over it. A click on Yes counts
         only once the mouse has taken the pointer off Yes since then: a click where it
         already was was meant for whatever was there before."""
-        self.front_since = time.monotonic() if now is None else now
-        self.pressed = None
+        self.front_since = self.came_up = time.monotonic() if now is None else now
+        self.pressed = {}
+        # A Y held down in another window would repeat here, maybe after the first second.
+        # Windows says only that it is down, not on which keyboard.
+        self.typed.down_before = ({YES_KEY} if self.typed.level == 2 and _key_down(YES_KEY)
+                                  else set())
         try:
             point = win32gui.ScreenToClient(self.hwnd, _pointer_now())
         except win32gui.error:
