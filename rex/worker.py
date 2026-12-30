@@ -2,8 +2,9 @@
 
 The task arrives as one line of JSON. Every status goes back as one line of JSON:
     started, then progress (any number), then one of: done, no_answer, failed.
-A change also sends "waiting" while the approval window is open, and "approved" after a
-yes. Only this file calls Change.apply for a real change. Tests go through sandbox.py,
+A change also sends "waiting" while the approval window is open, and "approved" just before it
+is made: after a yes, or at once for a level 1 change (see _change). Only this file calls
+Change.apply for a real change. Tests go through sandbox.py,
 which can't reach the user's files.
 If the process dies without a last status, the caller sees "crashed". REX does not
 restart a crashed worker, so a crash cannot repeat in a loop.
@@ -26,13 +27,17 @@ MAYBE = "The change may be made, or partly made."
 TYPES = {"integer": int, "string": str}
 
 
-def start(capability, task_input, database):
-    """Start a job and return at once. Read its progress with statuses()."""
+def start(capability, task_input, database, typed=False):
+    """Start a job and return at once. Read its progress with statuses().
+
+    typed: the box's word that the request was typed on a keyboard that Windows names. It
+    counts only for a level 1 change (see _change)."""
     process = subprocess.Popen(
         [sys.executable, "-m", "rex.worker", str(Path(database).resolve())],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8",
         cwd=Path(__file__).resolve().parent.parent, creationflags=subprocess.CREATE_NO_WINDOW)
-    process.stdin.write(json.dumps({"capability": capability, "input": task_input}) + "\n")
+    process.stdin.write(json.dumps({"capability": capability, "input": task_input,
+                                    "typed": typed is True}) + "\n")
     process.stdin.close()
     return process
 
@@ -108,15 +113,15 @@ def save_test(name, code, failure):
         passed.record(records, name, code, failure)
 
 
-def change(capability, db, task_input, send):
-    """Show one change, wait for the typed code, then make exactly that change."""
+def change(capability, db, task_input, send, typed=False):
+    """Show one change, wait for the yes of its level, then make exactly that change."""
     # One at a time, from the plan to the saved result, so two can't mix up their results.
     database = os.path.normcase(os.path.realpath(passed.DATABASE))
     with approve.only_one("REX change " + hashlib.sha256(database.encode()).hexdigest()):
-        return _change(capability, db, task_input, send)
+        return _change(capability, db, task_input, send, typed)
 
 
-def _change(capability, db, task_input, send):
+def _change(capability, db, task_input, send, typed):
     if capability.risk != "write":
         raise NoAnswer("I can't do anything destructive yet. That needs Windows Hello, which"
                        " is not built")
@@ -131,9 +136,12 @@ def _change(capability, db, task_input, send):
 
     def plan():
         return capability.run(db, task_input, lambda **f: send("progress", **f))
-    # The level comes from this registry, never from whoever started the worker. Level 1 has
-    # no window only when it is built; until then it gets the quick yes.
-    level = max(capability.level, 2)
+    # The level comes from this registry, never from whoever started the worker. The box's
+    # word "typed" counts only for a level 1 change that passed with this code: then it is
+    # made at once. Otherwise level 1 gets the quick yes. The first change after REX or
+    # Windows was updated is checked in the window, and so records the pass again. The word
+    # is whoever started this worker's: see rex/capabilities.py for why that is enough here.
+    level = 1 if capability.level == 1 and typed is True and tested else max(capability.level, 2)
     try:
         while True:     # usually once. Each step has its own window and its own yes
             planned, result = _one_step(capability, plan, code, tested, send, level)
@@ -204,9 +212,12 @@ def _one_step(capability, plan, code, tested, send, level):
             notepad = note.notepad_path()
             lines += (f"Then open this file in Notepad: {notepad}",)
         before = [_identity(path) for path in planned.paths]
-        send("waiting", lines=lines, level=level)
-        if not approve.ask(lines, tested, level):
-            raise NoAnswer("You did not approve it, so I changed nothing")
+        if level == 1 and planned.warns:
+            level = 2       # a warning is always shown before the change
+        if level != 1:      # level 1 is never a change to files: see rex/capabilities.py
+            send("waiting", lines=lines, level=level)
+            if not approve.ask(lines, tested, level):
+                raise NoAnswer("You did not approve it, so I changed nothing")
         after = [_identity(path) for path in planned.paths]
         for path, old, new in zip(planned.paths, before, after):
             if old[1] is None and new[1] is not None:
@@ -258,7 +269,7 @@ def main():
                     result = capability.run(db, task["input"],
                                             lambda **f: send("progress", **f))
             else:
-                result = change(capability, db, task["input"], send)
+                result = change(capability, db, task["input"], send, task.get("typed") is True)
         send("done", result=result)
     except NoAnswer as answer:
         send("no_answer", reason=str(answer))

@@ -80,7 +80,7 @@ class Boxed(unittest.TestCase):
                       mock.patch.object(front.rawinput, "listen", self.listen)):
             patch.start()
             self.addCleanup(patch.stop)
-        self.in_front, self.looks, self.listening = 5, [], []
+        self.in_front, self.looks, self.listening, self.flags = 5, [], [], []
 
         def make_look(hwnd):
             self.looks.append(hwnd)
@@ -106,8 +106,9 @@ class Boxed(unittest.TestCase):
         self.listening.append((hwnd, kinds, on))
         return True
 
-    def start(self, name, job_input, database):
+    def start(self, name, job_input, database, typed=False):
         self.started.append((name, job_input))
+        self.flags.append(typed)
         self.process = Process()
         self.addCleanup(self.process.go.set)    # so its thread ends with the test
         return self.process
@@ -272,6 +273,7 @@ class InTheBox(Boxed):
 
 
 KEYBOARD, ENTER, TAB, INSERT = 7, 0x0D, 0x09, 0x2D   # a keyboard that Windows names, here
+MOUSE = 8                                           # and a mouse
 
 
 class RealKeys(Boxed):
@@ -279,10 +281,111 @@ class RealKeys(Boxed):
     a keyboard that Windows names, and nothing was pasted or put in another way."""
 
     def setUp(self):
-        super().setUp()
-        patch = mock.patch.object(front.rawinput, "keyboards", lambda: {KEYBOARD})
+        patch = mock.patch.object(worker, "statuses", statuses)     # answer() says them
         patch.start()
         self.addCleanup(patch.stop)
+        super().setUp()
+        for patch in (mock.patch.object(front.rawinput, "keyboards", lambda: {KEYBOARD}),
+                      mock.patch.object(front.rawinput, "mice", lambda: {MOUSE})):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def click(self, button, real=True, mouse=MOUSE, at=None, up_at=None, then=True):
+        """A click on a button: Raw Input's records if it is real, where the pointer was (by
+        default inside the button), then Tk's press, release and the button's own command."""
+        left, top, *_ = front.screen_box(button)
+        at = at or (left, top)
+        if real:
+            self.mouse(True, at, mouse)
+            self.mouse(False, up_at or at, mouse)
+        event = mock.Mock(widget=button)
+        self.box.click_down(event)
+        self.box.click_up(event)
+        if then:
+            button.invoke()
+
+    def mouse(self, down, at, mouse=MOUSE):
+        """Raw Input's record of the main button, and where the pointer was."""
+        self.box.keys.clicks.append((time.monotonic(), mouse, down, not down, *at))
+
+    def test_a_click_counts_only_where_the_pointer_was_on_the_button(self):
+        self.write("turn on bluetooth tomorrow")
+        self.enter()
+        button, = self.box.buttons.winfo_children()
+        left, top, right, bottom = front.screen_box(button)
+        outside = (right + 50, bottom + 50)
+        # A real click somewhere else in the box, then a program's click on the button.
+        self.mouse(True, outside)
+        self.mouse(False, outside)
+        self.click(button, real=False)
+        self.assertIs(self.flags[-1], False)
+        self.answer({"status": "no_answer", "reason": "x"})
+        # Pressed on the button and let go outside it: the command does not run. Then the
+        # button pressed with a key, or by a program.
+        self.write("turn on bluetooth tomorrow")
+        self.enter()
+        button, = self.box.buttons.winfo_children()
+        self.click(button, up_at=outside, then=False)
+        button.invoke()
+        self.assertIs(self.flags[-1], False)
+        self.answer({"status": "no_answer", "reason": "x"})
+        # A real click that Tk has finished with is not kept for a later key.
+        self.write("turn on bluetooth tomorrow")
+        self.enter()
+        button, = self.box.buttons.winfo_children()
+        self.click(button, then=False)
+        self.root.update_idletasks()
+        button.invoke()
+        self.assertIs(self.flags[-1], False)
+
+    def test_the_worker_hears_whether_the_request_was_typed(self):
+        self.write("turn bluetooth on")
+        self.enter()
+        self.assertEqual(self.started, [("bluetooth_set", {"state": "on"})])
+        self.answer({"status": "no_answer", "reason": "x"})
+        self.send("turn bluetooth on")          # no key at all
+        self.assertEqual(self.flags, [True, False])
+
+    def test_a_button_counts_as_typed_only_with_a_real_click(self):
+        for how, typed in (({}, True), ({"real": False}, False), ({"mouse": None}, False),
+                           ({"mouse": 99}, False)):     # 99: a mouse Windows does not name
+            self.box.clear()
+            self.write("turn on bluetooth tomorrow")
+            self.enter()
+            button, = self.box.buttons.winfo_children()
+            self.assertTrue(button.bind("<ButtonPress-1>") and button.bind("<ButtonRelease-1>"))
+            self.click(button, **how)
+            self.assertIs(self.flags[-1], typed, how)
+            self.answer({"status": "no_answer", "reason": "x"})
+        self.send("turn on bluetooth tomorrow")     # a real click, for words not typed
+        button, = self.box.buttons.winfo_children()
+        self.click(button)
+        self.assertIs(self.flags[-1], False)
+
+    def test_after_a_level_1_change_the_box_offers_undo(self):
+        self.write("turn bluetooth on")
+        self.enter()
+        self.answer({"status": "done", "result": {"old": "Off", "new": "On"}})
+        undo, = self.box.buttons.winfo_children()
+        self.assertTrue(undo["text"].startswith("Undo"))
+        self.click(undo)
+        self.assertEqual(self.started[-1], ("bluetooth_set", {"state": "off"}))
+        self.assertIs(self.flags[-1], True)     # Undo has the same checks
+        self.answer({"status": "done", "result": {"old": "On", "new": "Off"}})
+        undo, = self.box.buttons.winfo_children()
+        undo.invoke()                           # pressed with no real click
+        self.assertIs(self.flags[-1], False)
+        self.answer({"status": "done", "result": {"old": "Off", "new": "On"}})
+        self.box.close()                        # Undo is kept in memory only, until then
+        self.box.open(5)
+        self.assertEqual(self.box.buttons.winfo_children(), [])
+        self.write("switch to dark mode")
+        self.enter()
+        self.answer({"status": "done", "result": {"old": {"apps": "dark", "windows": "light"},
+                                                  "new": {"apps": "dark", "windows": "dark"}}})
+        undo, = self.box.buttons.winfo_children()
+        self.click(undo)
+        self.assertEqual(self.started[-1], ("theme_set", {"apps": "dark", "windows": "light"}))
 
     def heard(self, code, keyboard=KEYBOARD, age=0.0):
         """Windows' Raw Input record for a key, as the box's window hears it."""
@@ -398,14 +501,32 @@ class RealKeys(Boxed):
     def test_the_box_hears_raw_input_on_its_own_window_only_while_open(self):
         hwnd = self.box.keys.hwnd
         self.assertEqual(hwnd, self.box._own_window())
-        self.assertEqual(self.listening, [(hwnd, (front.rawinput.KEYBOARD,), True)])
+        both = (front.rawinput.KEYBOARD, front.rawinput.MOUSE)
+        self.assertEqual(self.listening, [(hwnd, both, True)])
+        everywhere = (-10 ** 6, -10 ** 6, 10 ** 6, 10 ** 6)
+        with mock.patch.object(front.rawinput, "read_key", lambda _: None), \
+                mock.patch.object(front.rawinput, "read_mouse", lambda _: (MOUSE, True, False)):
+            # A click on another program's window, even one over the box, is not kept.
+            with mock.patch.object(front, "_window_at", lambda point: hwnd + 1):
+                win32gui.PostMessage(hwnd, front.rawinput.WM_INPUT, 0, 0)
+                self.root.update()
+            self.assertIsNone(self.box.keys.click(True, everywhere))
+            with mock.patch.object(front, "_window_at", lambda point: hwnd):
+                win32gui.PostMessage(hwnd, front.rawinput.WM_INPUT, 0, 0)
+                self.root.update()
+            self.assertEqual(self.box.keys.click(True, everywhere), MOUSE)
+        with mock.patch.object(front.rawinput, "read_key", lambda _: None), \
+                mock.patch.object(front.rawinput, "read_mouse", lambda _: (MOUSE, False, False)):
+            win32gui.PostMessage(hwnd, front.rawinput.WM_INPUT, 0, 0)    # it only moved
+            self.root.update()
+            self.assertEqual(len(self.box.keys.clicks), 0)
         with mock.patch.object(front.rawinput, "read_key", lambda _: (KEYBOARD, 0x41, True)):
             win32gui.PostMessage(hwnd, front.rawinput.WM_INPUT, 0, 0)
             self.root.update()
             self.assertIs(self.box.keys.real(0x41), True)
             hooked = self.box.keys.hook
             self.box.close()
-            self.assertEqual(self.listening[-1], (hwnd, (front.rawinput.KEYBOARD,), False))
+            self.assertEqual(self.listening[-1], (hwnd, both, False))
             self.assertNotEqual(_procedure(hwnd), hooked)   # Tk's own again
             win32gui.PostMessage(hwnd, front.rawinput.WM_INPUT, 0, 0)
             self.root.update()
@@ -475,9 +596,9 @@ class NothingSaved(Boxed):
         word = "zq" + secrets.token_hex(8)              # new, so no older file can hold it
         real, processes = worker.start, []
 
-        def start(name, job_input, database):
+        def start(name, job_input, database, typed=False):
             self.assertEqual(name, "path_size")         # it only reads
-            processes.append(real(name, job_input, database))
+            processes.append(real(name, job_input, database, typed))
             return processes[-1]
         self.box.start = start
         for text in (word, f"turn on bluetooth {word}", f"how big is {word}",

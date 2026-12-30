@@ -77,7 +77,7 @@ class Live(unittest.TestCase):
         self.addCleanup(stop_timers)
         return runner
 
-    def start(self, name, job_input, database):
+    def start(self, name, job_input, database, typed=False):
         self.started.append(name)
         process = test_front.Process()
         if self.jobs_end:

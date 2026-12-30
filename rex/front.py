@@ -5,13 +5,20 @@ tells REX about the shortcut only, and REX does not see keys meant for other pro
 
 While the box is open and in front, it also reads Raw Input for its own window (see RealKeys
 below and rex/rawinput.py), to tell keys typed on a keyboard that Windows names from keys that
-a program sent. A request counts as typed only if every key of it, and the Enter that sent it,
-came from such a keyboard, and no words were pasted or put in another way. Words from an input
-method (IME) count as not typed. For now only the try-out shows this; nothing else uses it.
+a program sent, and real clicks from clicks that a program made: a real click on a button goes
+down and up with the pointer on that button, from a mouse that Windows names. A request counts
+as typed only if every key of it, and the Enter that sent it, came from such a keyboard, and no
+words were pasted or put in another way. Words from an input method (IME) count as not typed.
+
+Every change is made by a worker, a separate process that takes only the job from this box,
+and one word: whether the request was typed (for a button: typed, and the button pressed with
+a real click). The worker uses that word only for a level 1 change (see rex/capabilities.py)
+whose test went well with today's code: then it makes the change at once, with no window.
+Every other change opens the approval window. After a level 1 change, the box offers Undo,
+with the same checks. What Undo puts back is kept in memory only, until the box closes.
 
 Your words are dropped when the box closes and never written anywhere, except text that you
-ask REX to save in a file. A typed request is never a yes: every change still opens the
-approval window, in a separate process that takes nothing from this box except the job.
+ask REX to save in a file.
 
 Run:  python -m rex.front       then press Ctrl+Alt+R in any program
       python -m rex.front keys  try the check of typed requests. It starts no job.
@@ -75,6 +82,7 @@ _user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void
 _user32.CallWindowProcW.restype = ctypes.c_ssize_t
 _user32.CallWindowProcW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT,
                                     wintypes.WPARAM, wintypes.LPARAM]
+_user32.GetMessagePos.restype = wintypes.DWORD
 _WINDOW_PROCEDURE = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT,
                                        wintypes.WPARAM, wintypes.LPARAM)
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -283,6 +291,23 @@ class Shortcut(threading.Thread):
             self.join(5)
 
 
+def _message_place():
+    """Where the pointer was when the message handled now was made, on the screen."""
+    both = _user32.GetMessagePos()
+    return ctypes.c_short(both & 0xFFFF).value, ctypes.c_short(both >> 16).value
+
+
+def _window_at(point):
+    """The top window at this point on the screen, as Windows sees it now."""
+    return win32gui.GetAncestor(win32gui.WindowFromPoint(point), win32con.GA_ROOT)
+
+
+def screen_box(widget):
+    """Where a widget is on the screen: left, top, right, bottom."""
+    left, top = widget.winfo_rootx(), widget.winfo_rooty()
+    return left, top, left + widget.winfo_width(), top + widget.winfo_height()
+
+
 class RealKeys:
     """Which keys in the box came from a keyboard that Windows names.
 
@@ -296,6 +321,7 @@ class RealKeys:
 
     def __init__(self):
         self.records = collections.deque(maxlen=64)     # (when, keyboard, key)
+        self.clicks = collections.deque(maxlen=16)  # (when, mouse, down, up, x, y on the screen)
         self.hwnd = self.tk_procedure = None
         self.procedure = _WINDOW_PROCEDURE(self._message)   # kept: Windows calls it
         self.hook = ctypes.cast(self.procedure, ctypes.c_void_p).value
@@ -309,24 +335,30 @@ class RealKeys:
         tk_procedure = _user32.SetWindowLongPtrW(hwnd, GWLP_WNDPROC, self.hook)
         if tk_procedure:
             self.hwnd, self.tk_procedure = hwnd, tk_procedure
-            rawinput.listen(hwnd, (rawinput.KEYBOARD,), True)
+            rawinput.listen(hwnd, (rawinput.KEYBOARD, rawinput.MOUSE), True)
 
     def end(self):
         """Stop the Raw Input, and give Tk its window back."""
         if self.hwnd is None:
             return
-        rawinput.listen(self.hwnd, (rawinput.KEYBOARD,), False)
+        rawinput.listen(self.hwnd, (rawinput.KEYBOARD, rawinput.MOUSE), False)
         if win32gui.IsWindow(self.hwnd):
             _user32.SetWindowLongPtrW(self.hwnd, GWLP_WNDPROC, self.tk_procedure)
         self.hwnd = None
         self.records.clear()
+        self.clicks.clear()
 
     def _message(self, hwnd, message, wparam, lparam):
         if message == rawinput.WM_INPUT:
             with contextlib.suppress(Exception):    # a record that can't be read matches no key
                 key = rawinput.read_key(lparam)
+                mouse = None if key else rawinput.read_mouse(lparam)
                 if key and key[2]:
                     self.records.append((time.monotonic(), key[0], key[1]))
+                elif mouse and (mouse[1] or mouse[2]):     # a move is no click
+                    place = _message_place()
+                    if _window_at(place) == self.hwnd:  # not a click on a window over the box
+                        self.clicks.append((time.monotonic(), *mouse, *place))
         return _user32.CallWindowProcW(self.tk_procedure, hwnd, message, wparam, lparam)
 
     def real(self, key):
@@ -343,6 +375,21 @@ class RealKeys:
                 return keyboard in rawinput.keyboards()
         return False
 
+    def click(self, down, box):
+        """The mouse whose main button went down (or up) just now inside this box on the screen,
+        if Windows names it, else None. A record somewhere else, from a real click elsewhere,
+        does not count here. Each record counts once."""
+        now = time.monotonic()
+        while self.clicks and now - self.clicks[0][0] > MATCH_SECONDS:
+            self.clicks.popleft()
+        left, top, right, bottom = box
+        for place, (_, mouse, went_down, went_up, x, y) in enumerate(self.clicks):
+            if (went_down if down else went_up) and left <= x < right and top <= y < bottom:
+                for _ in range(place + 1):
+                    self.clicks.popleft()
+                return mouse if mouse and mouse in rawinput.mice() else None
+        return None
+
 
 class Box:
     def __init__(self, root, start=worker.start, make_look=Look):
@@ -358,6 +405,8 @@ class Box:
         self.key_real = False
         self.length = 0         # of the words, just before the key that Tk handles now
         self.typed = False      # the request sent last: was it typed?
+        self.asked_typed = False    # the request that the buttons now are for: was it typed?
+        self.pressed = self.clicked = None  # a real click on a button: (button, mouse or when)
         self.trying, self.sent = False, collections.Counter()   # the try-out, counts only
         root.title("REX")
         root.report_callback_exception = self.error
@@ -405,8 +454,36 @@ class Box:
         self.buttons.config(height=1)       # an empty frame does not shrink by itself
         for job in jobs:
             says = job.says if len(job.says) <= 300 else job.says[:300] + "..."
-            tk.Button(self.buttons, text=says, anchor="w", justify="left", wraplength=640,
-                      command=lambda job=job: self.run(job)).pack(fill="x", pady=1)
+            button = tk.Button(self.buttons, text=says, anchor="w", justify="left",
+                               wraplength=640)
+            button.config(command=lambda job=job, button=button: self.press(job, button))
+            button.bind("<ButtonPress-1>", self.click_down)
+            button.bind("<ButtonRelease-1>", self.click_up)
+            button.pack(fill="x", pady=1)
+
+    def click_down(self, event):
+        mouse = self.keys.click(True, screen_box(event.widget))
+        self.pressed, self.clicked = (event.widget, mouse) if mouse else None, None
+
+    def click_up(self, event):
+        """Before the button's command: was this a real click, down and up on this button?"""
+        mouse = self.keys.click(False, screen_box(event.widget))
+        pressed, self.pressed = self.pressed, None
+        if mouse and pressed == (event.widget, mouse):
+            self.clicked = event.widget, time.monotonic()
+            # Only for the command that Tk runs now, if you let go on the button. Not for a key
+            # that presses it later.
+            self.root.after_idle(self.forget_click)
+
+    def forget_click(self):
+        self.clicked = None
+
+    def press(self, job, button):
+        """A button was pressed: with a real click, or with a key, or by a program."""
+        clicked, self.clicked = self.clicked, None
+        real = (clicked is not None and clicked[0] is button
+                and time.monotonic() - clicked[1] <= MATCH_SECONDS)
+        self.run(job, typed=self.asked_typed and real)
 
     def lines(self, text):
         return f"I understood: {self.job.says}\n{text}"
@@ -533,11 +610,12 @@ class Box:
             self.entry.delete("1.0", "end")
             return "break"
         if not self.job:
+            self.asked_typed = self.typed
             self.offer(())
             # A new Look for each request, so "this file" is what is selected now.
             answer = router.route(self.entry.get("1.0", "end-1c"), self.make_look(self.last_window))
             if isinstance(answer, router.Job):
-                self.run(answer)
+                self.run(answer, typed=self.typed)
             elif isinstance(answer, router.Guess):
                 more = len(answer.jobs) - MOST_BUTTONS
                 self.say(answer.question
@@ -550,14 +628,15 @@ class Box:
                 self.say(answer.reason)
         return "break"          # so Enter does not also start a new line
 
-    def run(self, job):
-        """Start the worker. For a change, the worker asks you in the approval window."""
+    def run(self, job, typed=False):
+        """Start the worker. For a change, the worker asks you in the approval window, except
+        for a level 1 change of a typed request (see the top of this file)."""
         if self.job:
             return
         self.offer(())
         self.number += 1
         store.connect().close()         # makes sure the database exists. Nothing goes in
-        self.process = self.start(job.name, job.input, store.DATABASE)
+        self.process = self.start(job.name, job.input, store.DATABASE, typed)
         self.job = job
         self.entry.config(state="disabled")     # keys typed from now on go nowhere
         self.say(self.lines("Working..."))
@@ -601,6 +680,10 @@ class Box:
             self.unlock()       # first, so an error below can't leave the box locked
             if kind == "done":
                 text = result_text(job.name, status["result"])
+                undo = CAPABILITIES[job.name].undo      # level 1 only
+                if undo:
+                    self.offer((router.Job(job.name, undo(status["result"]),
+                                           f'Undo: put it back as it was before "{job.says}"'),))
             elif kind == "no_answer":
                 text = status["reason"]
             else:

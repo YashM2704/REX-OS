@@ -124,14 +124,14 @@ class Runner:
 
     # --- the checks
 
-    def start(self, name, job_input, database):
+    def start(self, name, job_input, database, typed=False):
         """The last guard, just before a worker starts: only a reading job starts, and nothing
         starts for tasks 2, 7, 9 and 10."""
         if self.current() in NEVER_START or is_change(name):
             raise Refused(name)
-        return self.real_start(name, job_input, database)
+        return self.real_start(name, job_input, database, typed)
 
-    def run(self, job):
+    def run(self, job, typed=False):
         """A job that REX picked at once, or a button that you pressed."""
         if self.box.job:                    # as in the box: one job at a time
             return
@@ -146,7 +146,7 @@ class Runner:
                 self.picked = "held", job
             return
         self.started = job
-        self.box_run(job)
+        self.box_run(job, typed)
 
     def offer(self, jobs):
         if jobs:

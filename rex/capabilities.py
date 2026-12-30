@@ -4,9 +4,18 @@ A model may only pick a name from CAPABILITIES. It never writes a command.
 The risk is declared here. The worker enforces it: see rex/worker.py.
 
 Each change also has its approval level, which says how much of a yes it needs:
-  1  just do it, then offer Undo. Only for a change that REX can undo itself
+  1  made at once, then the box offers Undo. Only for a change that REX can undo itself, only
+     for a request typed on a keyboard that Windows names (a button: also a real click), and
+     only once the change has passed its test with today's code (see rex/worker.py).
+     Otherwise it gets the quick yes, and so does a change whose plan warns of something
+     (as Bluetooth off, which may cut a Bluetooth keyboard or mouse)
   2  a quick yes in the approval window
   3  the approval window's code. A new job starts here until it is moved
+The worker takes the level from here, never from whoever started it. But whether the request
+was typed is the word of whoever started the worker, normally the box, and a program that
+starts the worker itself can say it too. So level 1 is only for a change that any program of
+yours could make anyway, without REX (as switching Bluetooth, or light or dark mode for your
+own account), and that REX can undo.
 """
 import os
 from dataclasses import dataclass

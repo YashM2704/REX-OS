@@ -118,14 +118,14 @@ class Setting(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def change(self, name, task, yes=True, while_asking=lambda: None):
+    def change(self, name, task, yes=True, while_asking=lambda: None, typed=False):
         def ask(lines, tested, level):
-            self.assertEqual(level, 2)     # level 1 gets the quick yes while it has a window
+            self.assertEqual(level, 2)     # level 1 gets the quick yes when it has a window
             self.shown, self.tested = lines, tested
             while_asking()
             return yes
         with mock.patch.object(approve, "ask", ask):
-            return worker.change(CAPABILITIES[name], None, task, lambda *a, **k: None)
+            return worker.change(CAPABILITIES[name], None, task, lambda *a, **k: None, typed)
 
     def passed(self, name):
         with closing(store.connect(self.database)) as db:
@@ -150,6 +150,16 @@ class Bluetooth(Setting):
 
     def switch(self, state="on", **options):
         return self.change("bluetooth_set", {"state": state}, **options)
+
+    def test_a_typed_switch_is_made_at_once_unless_it_warns(self):
+        self.switch()                       # checked in the window, so it records the pass
+        self.shown = None
+        self.assertEqual(self.switch("off", typed=True), {"old": "On", "new": "Off"})
+        self.assertIn("Everything that uses Bluetooth stops working, also a Bluetooth keyboard"
+                      " or mouse", self.shown)  # so it still asks: maybe nothing is left to undo
+        self.shown = None
+        self.assertEqual(self.switch("on", typed=True), {"old": "Off", "new": "On"})
+        self.assertIsNone(self.shown)       # no window
 
     def test_on_and_back(self):
         self.assertEqual(self.switch(), {"old": "Off", "new": "On"})

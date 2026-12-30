@@ -50,6 +50,8 @@ class Change:
     notepad: bool = False   # afterwards, open the one file in Notepad. The worker does it
     then: Callable = None   # then(result) plans the next Change, which gets its own window
                             # and code. Not for changes that are tested without a yes
+    warns: bool = False     # its lines warn of something, so it is always shown and asked,
+                            # with at least the quick yes, even at level 1
 
 
 def full_path(text):

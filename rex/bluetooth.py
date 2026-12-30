@@ -80,7 +80,7 @@ def bluetooth_set(db, task_input, report):
     if want == "Off":
         lines.append("Everything that uses Bluetooth stops working, also a Bluetooth keyboard"
                      " or mouse")
-    return Change(tuple(lines), apply)
+    return Change(tuple(lines), apply, warns=want == "Off")   # it may cut your keyboard
 
 
 def show(r):

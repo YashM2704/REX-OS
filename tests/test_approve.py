@@ -437,13 +437,16 @@ class Base(unittest.TestCase):
         with closing(store.connect(self.db)) as db:
             passed.record(db, name, passed.fingerprint(), None)
 
-    def start(self, name, *how):
+    def start(self, name, *how, typed=None):
+        task = {"capability": name, "input": {"path": str(self.file)}}
+        if typed is not None:
+            task["typed"] = typed       # the box's word that the request was typed
         process = subprocess.Popen(
             [sys.executable, str(Path(__file__).with_name("demo_worker.py")), str(self.db), *how],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW,
             env={**os.environ, "PYTHONPATH": str(Path(rex.__path__[0]).parent)})
-        process.stdin.write(json.dumps({"capability": name, "input": {"path": str(self.file)}}))
+        process.stdin.write(json.dumps(task))
         process.stdin.close()
         self.addCleanup(process.stderr.close)
         return process
@@ -452,8 +455,8 @@ class Base(unittest.TestCase):
 class Gate(Base):
     """The window is replaced by a fixed answer here, in tests/demo_worker.py."""
 
-    def ask(self, name, answer):
-        process = self.start(name, answer)
+    def ask(self, name, answer, typed=None):
+        process = self.start(name, answer, typed=typed)
         reports = list(worker.statuses(process))
         return [r["status"] for r in reports], reports[-1], process.stderr.read()
 
@@ -571,6 +574,32 @@ class Gate(Base):
     def test_the_window_asks_at_the_level_of_the_registry(self):
         for name, level in [("demo_setting", 3), ("demo_quick", 2), ("demo_switch", 2)]:
             self.assertIn(f"level: {level}", self.ask(name, "no")[2], name)
+        self.assertFalse(self.file.exists())
+
+    def test_level_1_runs_at_once_only_if_typed_and_passed_with_this_code(self):
+        # Not passed with this code yet: the quick yes, even for a typed request.
+        steps, _, said = self.ask("demo_switch", "no", typed=True)
+        self.assertEqual(steps, ["started", "waiting", "no_answer"])
+        self.assertIn("level: 2", said)
+        # That checked change records the pass.
+        self.assertEqual(self.ask("demo_switch", "yes", typed=True)[0],
+                         ["started", "waiting", "approved", "done"])
+        self.file.unlink()
+        # Now a typed request makes it at once, with no window.
+        steps, last, said = self.ask("demo_switch", "no", typed=True)
+        self.assertEqual(steps, ["started", "approved", "done"])
+        self.assertNotIn("level:", said)
+        self.assertEqual(last["result"], {"path": str(self.file)})
+        self.file.unlink()
+        # Not typed, or anything but true: the quick yes.
+        for typed in (None, False, 1, "yes"):
+            steps, _, said = self.ask("demo_switch", "no", typed=typed)
+            self.assertEqual(steps, ["started", "waiting", "no_answer"], typed)
+            self.assertIn("level: 2", said)
+        # The word "typed" never skips the window of a job that the registry puts higher.
+        for name, level in (("demo_quick", 2), ("demo_setting", 3)):
+            self.set_passed(name)
+            self.assertIn(f"level: {level}", self.ask(name, "no", typed=True)[2], name)
         self.assertFalse(self.file.exists())
 
     def test_first_real_change_of_a_setting_is_its_test(self):
