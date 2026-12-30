@@ -58,6 +58,14 @@ class Live(unittest.TestCase):
                       mock.patch.object(front._user32, "AllowSetForegroundWindow", create=True)):
             patch.start()
             self.addCleanup(patch.stop)
+        self.processes = []
+        self.addCleanup(self.finish)    # before Tk goes, so after self.end in this list
+
+    def finish(self):
+        """See test_front's Boxed.finish."""
+        for process in self.processes:
+            process.go.set()
+        test_front.join_readers()
 
     def end(self):
         try:
@@ -86,7 +94,7 @@ class Live(unittest.TestCase):
         if self.jobs_end:
             process.says.append(ENDED)
             process.go.set()
-        self.addCleanup(process.go.set)     # so its thread ends with the test
+        self.processes.append(process)      # so its thread ends with the test
         return process
 
     def pump(self, until, seconds=10):

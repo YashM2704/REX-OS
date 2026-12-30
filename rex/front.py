@@ -71,7 +71,6 @@ SHOW = {"path_size": lambda r: about.show("size", r),
         "package_version": package.show, "package_install": package.show}
 
 
-
 def need_64_bit(pointer_size):
     """The box puts its own procedure in front of Tk's with SetWindowLongPtrW, which 32-bit
     Windows does not have under that name. So say what is wrong, not that a name is missing."""
@@ -497,6 +496,13 @@ class Box:
         self.output.insert("1.0", text)
         self.output.config(state="disabled")
 
+    def say_more(self, line):
+        """Add a line under what the box shows."""
+        self.output.config(state="normal")
+        self.output.insert("end", "\n" + line)
+        self.output.see("end")
+        self.output.config(state="disabled")
+
     def offer(self, jobs):
         try:
             for button in self.buttons.winfo_children():
@@ -719,14 +725,8 @@ class Box:
         self.entry.config(state="disabled")     # keys typed from now on go nowhere
         self.say(self.lines("Working..."))
         _user32.AllowSetForegroundWindow(self.process.pid)  # so the approval window can come up
-        threading.Thread(target=self._read, args=(self.process, self.number), daemon=True).start()
-
-    def _read(self, process, number):
-        try:
-            for status in worker.statuses(process):
-                self.events.put((number, status))
-        except Exception as error:      # its text could hold your words
-            self.events.put((number, {"status": "failed", "reason": type(error).__name__}))
+        threading.Thread(target=_read, args=(self.events, self.process, self.number),
+                         daemon=True).start()
 
     def poll(self):
         """Handle what the shortcut and the worker sent. Runs again every 50 milliseconds."""
@@ -748,10 +748,7 @@ class Box:
         if kind == "waiting":
             self.say(self.lines(ASKING[2 if status.get("level") == 2 else 3]))
         elif kind == "progress" and "message" in status:
-            self.output.config(state="normal")
-            self.output.insert("end", "\n" + status["message"])
-            self.output.see("end")
-            self.output.config(state="disabled")
+            self.say_more(status["message"])
         elif kind == "progress" and "files" in status:
             self.say(self.lines(f"{status['files']:,} files read so far"))
         elif kind in worker.FINAL:
@@ -767,8 +764,21 @@ class Box:
                 text = f"The job {kind}. {status['reason']}"
             self.say(f"I understood: {job.says}\n\n{text}")
             if undo:    # after the result, so nothing here can hide that the change was made
-                task = undo(status["result"])
-                self.offer((router.Job(job.name, task, UNDO_SAYS[job.name](task)),))
+                try:
+                    task = undo(status["result"])
+                    self.offer((router.Job(job.name, task, UNDO_SAYS[job.name](task)),))
+                except Exception as error:      # Tk's own handler would replace the result
+                    self.say_more(f"Undo can't be offered ({type(error).__name__})")
+
+
+def _read(events, process, number):
+    """Pass on what the worker says. Not a method of the box: a thread that held the box's last
+    use would free Tk in that thread, and Tcl stops the whole program when that happens."""
+    try:
+        for status in worker.statuses(process):
+            events.put((number, status))
+    except Exception as error:      # its text could hold your words
+        events.put((number, {"status": "failed", "reason": type(error).__name__}))
 
 
 def main():

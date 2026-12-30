@@ -6,7 +6,6 @@ the "nothing saved" test, where a real worker looks for a file that does not exi
 """
 import _winapi
 import ast
-import contextlib
 import ctypes
 import gc
 import os
@@ -17,6 +16,7 @@ import threading
 import time
 import tkinter as tk
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -56,6 +56,13 @@ def statuses(process):
     yield from process.says
 
 
+def join_readers():
+    """Wait for the box's reader threads to end."""
+    for thread in threading.enumerate():
+        if thread.name.endswith("(_read)"):
+            thread.join(10)
+
+
 class Boxed(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -92,6 +99,8 @@ class Boxed(unittest.TestCase):
         self.box = front.Box(self.root, self.start, make_look)
         self.box.open(5)
         self.box.focus_in()     # what Tk does when the box has the keyboard. Not here: hidden
+        self.processes = []
+        self.addCleanup(self.finish)    # before Tk goes, so after self.end in this list
 
     def end(self):
         if self.alive():
@@ -120,15 +129,16 @@ class Boxed(unittest.TestCase):
         self.flags.append(typed)
         self.databases.append(database)
         self.process = Process()
-        self.addCleanup(self.finish, self.process)
+        self.processes.append(self.process)
         return self.process
 
-    def finish(self, process):
-        """Its thread ends with the test, before Tk goes, so it never holds Tk's last use."""
-        process.go.set()
-        for thread in threading.enumerate():
-            if thread.name.endswith("(_read)"):
-                thread.join(10)
+    def finish(self):
+        """Every reader ends with the test, before Tk goes, so no garbage collection in its
+        thread frees Tk. All are told to end first, so no join waits for one not told yet. A
+        real worker that a test started itself ends by itself, and its reader with it."""
+        for process in self.processes:
+            process.go.set()
+        join_readers()
 
     def type(self, text):
         self.box.entry.insert("1.0", text)
@@ -138,18 +148,31 @@ class Boxed(unittest.TestCase):
         self.type(text)
         self.box.submit()
 
-    def answer(self, *says):
+    def ended(self, *says):
         """The stand-in worker says this and ends."""
         with mock.patch.object(worker, "statuses", statuses):
             self.process.says = says
             self.process.go.set()
-            for thread in threading.enumerate():
-                if thread.name.endswith("(_read)"):
-                    thread.join(10)
+            join_readers()
+
+    def answer(self, *says):
+        self.ended(*says)
         while not self.box.events.empty():
             number, status = self.box.events.get()
             if number == self.box.number:
                 self.box.status(status)
+
+    def through_tk(self, *says):
+        """The same, but the box hears it in poll, called by Tk as in the real box. So an error
+        there goes to Tk's own handler."""
+        self.ended(*says)
+        before = self.box.timer
+        self.root.after(0, self.box.poll)
+        end = time.monotonic() + 5
+        while self.box.timer == before and time.monotonic() < end:
+            self.root.update()
+        self.assertNotEqual(self.box.timer, before, "poll did not run")
+        self.root.after_cancel(self.box.timer)
 
     def output(self):
         return self.box.output.get("1.0", "end-1c")
@@ -173,6 +196,15 @@ class InTheBox(Boxed):
         self.assertIn("Bluetooth: Off", self.output())
         self.send("is dark mode on")            # the box is free again
         self.assertEqual(len(self.started), 2)
+
+    def test_a_reader_holds_no_box(self):
+        """If a reader held the box's last use, Tk would be freed in the reader's thread. Tcl
+        stops the whole program when Tk is freed outside the thread that made it."""
+        self.send("is bluetooth on")
+        thread, = (t for t in threading.enumerate()
+                   if t.name.endswith("(_read)") and self.box.process in t._args)
+        held = [getattr(thing, "__self__", thing) for thing in (thread._target, *thread._args)]
+        self.assertFalse([thing for thing in held if thing is self.box])
 
     def test_what_starts_nothing(self):
         for text in (*UNSURE, *NO_JOB, *(f"dont {text}" for text in CLEAR)):
@@ -496,15 +528,38 @@ class RealKeys(Boxed):
         self.assertLess(self.box.keys.clicks[-1][0], now - 0.25)
 
     def test_the_result_shows_even_if_undo_can_not_be_offered(self):
-        """The change is made: you must hear of it, whatever goes wrong with its Undo."""
+        """The change is made: you must hear of it, whatever goes wrong with its Undo. Tk's own
+        handler would put "Something went wrong" in the result's place."""
+        offered = []
+        broken = replace(CAPABILITIES["bluetooth_set"], undo=lambda result: 1 / 0)
+        for part, failing in (
+                ("what it puts back", mock.patch.dict(front.CAPABILITIES, bluetooth_set=broken)),
+                ("its button", mock.patch.object(self.box, "offer",
+                                                 lambda jobs: offered.append(jobs) or 1 / 0)),
+                ("its words", mock.patch.dict(front.UNDO_SAYS,
+                                              bluetooth_set=lambda task: 1 / 0))):
+            with self.subTest(part):
+                self.box.entry.delete("1.0", "end")         # the words stay after a job
+                self.write("turn bluetooth on")
+                self.enter()
+                with failing:
+                    self.through_tk({"status": "done", "result": {"old": "Off", "new": "On"}})
+                self.assertIn("Read back: it is On now", self.output())
+                self.assertTrue(self.output().endswith(
+                    "\nUndo can't be offered (ZeroDivisionError)"), self.output())
+                self.assertIsNone(self.box.job)                 # the box is free again
+                self.assertEqual(self.box.buttons.winfo_children(), [])
+        self.assertEqual(len(offered), 1)                       # it tried
+
+    def test_a_key_ends_rex_even_while_undo_is_offered(self):
+        """Only a failure is caught there. Ctrl+C in the terminal still stops REX."""
         self.write("turn bluetooth on")
         self.enter()
-        offered = []
-        with mock.patch.object(self.box, "offer", lambda jobs: offered.append(jobs) or 1 / 0):
-            with contextlib.suppress(ZeroDivisionError):    # the stand-in worker ends first
-                self.answer({"status": "done", "result": {"old": "Off", "new": "On"}})
-        self.assertEqual(len(offered), 1)                       # it tried
-        self.assertIn("Read back: it is On now", self.output())
+        stopped = []
+        with mock.patch.object(self.box, "offer", side_effect=KeyboardInterrupt), \
+                mock.patch.object(self.box, "stop", lambda: stopped.append(1)):
+            self.through_tk({"status": "done", "result": {"old": "Off", "new": "On"}})
+        self.assertEqual(stopped, [1])
 
     def test_old_records_go_even_when_no_key_or_click_comes(self):
         keys, old = self.box.keys, time.monotonic() - 1
@@ -1163,43 +1218,40 @@ class Rules(unittest.TestCase):
 class RealFocus(unittest.TestCase):
     """The box on the screen. It takes the keyboard for a moment: don't type while it runs."""
 
-    def test_the_words_get_the_keyboard_when_the_box_opens(self):
+    def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         database = mock.patch.object(passed, "DATABASE", Path(temp.name) / "rex.db")
         database.start()        # an Enter pressed by mistake opens a throwaway file
         self.addCleanup(database.stop)
-        root = tk.Tk()
-        self.addCleanup(root.destroy)
-        box = front.Box(root, start=lambda *a: self.fail("a job started"))
-        self.addCleanup(box.keys.end)
-        box.open(0)
+        self.root = tk.Tk()
+        self.addCleanup(self.end)
+        self.box = front.Box(self.root, start=lambda *a: self.fail("a job started"))
+        self.addCleanup(self.box.keys.end)
+        self.box.open(0)
         end = time.monotonic() + 5
-        while not box.keys.focused and time.monotonic() < end:
-            root.update()
+        while not self.box.keys.focused and time.monotonic() < end:
+            self.root.update()
             time.sleep(0.02)
-        self.assertTrue(box.keys.focused)
+
+    def end(self):
+        """Tk is freed in this thread: see Boxed.end."""
+        self.root.destroy()
+        self.box = self.root = None
+        gc.collect()
+
+    def test_the_words_get_the_keyboard_when_the_box_opens(self):
+        self.assertTrue(self.box.keys.focused)
 
     def test_a_key_goes_through_the_checks_before_and_after_tk(self):
         """Through the real bindings, with event_generate: no key is sent to Windows."""
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        database = mock.patch.object(passed, "DATABASE", Path(temp.name) / "rex.db")
-        database.start()
-        self.addCleanup(database.stop)
-        root = tk.Tk()
-        self.addCleanup(root.destroy)
-        box = front.Box(root, start=lambda *a: self.fail("a job started"))
-        self.addCleanup(box.keys.end)
-        box.open(0)
-        end = time.monotonic() + 5
-        while not box.keys.focused and time.monotonic() < end:
-            root.update()
-            time.sleep(0.02)
+        box = self.box
+        self.assertTrue(box.keys.focused)       # else this would test nothing
+        self.assertTrue(box.entry.winfo_ismapped())
         checked = []
         with mock.patch.object(box.keys, "real", lambda key: checked.append(key) or False):
             box.entry.event_generate("<KeyPress>", keysym="a", keycode=0x41, when="now")
-            root.update()
+            self.root.update()
         self.assertEqual(checked, [0x41])                       # before Tk: it arrived
         self.assertEqual(box.entry.get("1.0", "end-1c"), "a")  # Tk put it in
         self.assertFalse(box.entry.edit_modified())             # after Tk
