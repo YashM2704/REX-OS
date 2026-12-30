@@ -252,6 +252,37 @@ class Keys(unittest.TestCase):
             press(True, 1.1)
             self.assertIs(window.typed.answer, True)
 
+    def test_y_held_on_one_keyboard_is_not_ended_by_another_keyboard(self):
+        """Y held on one keyboard repeats in the window's first second, so that repeat is
+        dropped and held. A tap of Y on another keyboard then does not end it. Left open: if
+        the first repeat comes only after the first second, the tap could end it. That needs
+        the slowest repeat delay and Y pressed just before the window came up."""
+        clock, other = [100.0], KEYBOARD + 1
+        with mock.patch.object(approve.time, "monotonic", lambda: clock[0]), \
+             mock.patch.object(approve, "keyboards", lambda: {KEYBOARD, other}), \
+             mock.patch.object(approve, "_queued", lambda: 0.0), \
+             mock.patch.object(approve, "_key_down", lambda key: key == Y), \
+             mock.patch.object(approve, "_pointer_now", lambda: (0, 0)), \
+             mock.patch.multiple(win32gui, GetForegroundWindow=lambda: 5,
+                                 InvalidateRect=lambda *a: None,
+                                 ScreenToClient=lambda hwnd, point: point):
+            window = approve._Window(("x",), True, level=2)
+            window.hwnd, window.in_full_view = 5, lambda: True
+            window.came_to_front(clock[0])      # Y is held on the first keyboard
+
+            def press(down, wait, keyboard=KEYBOARD):
+                clock[0] += wait
+                with mock.patch.object(approve, "read_key", lambda _: (keyboard, Y, down)):
+                    window._input(5, 0)
+            press(True, 0.3)                    # its repeat in the first second
+            press(True, 1.2, keyboard=other)    # a tap of Y on the other keyboard
+            press(False, 0.1, keyboard=other)
+            press(True, 0.1)                    # the first keyboard's Y still repeats
+            self.assertIsNone(window.typed.answer)
+            press(False, 0.1)                   # let go
+            press(True, 1.1)
+            self.assertIs(window.typed.answer, True)
+
     def test_the_window_says_how_to_answer(self):
         quick, code = approve._Window(("x",), True, level=2), approve._Window(("x",), True)
         self.assertIn("press Y or click Yes", quick.how())
@@ -534,13 +565,53 @@ class Clicks(unittest.TestCase):
             record(asks, off)
             self.assertIs(record(asks, yes, down=True, up=True), True)
 
+            # An early press starts the second again. A move made after the window came up,
+            # though before that new start, is still the mouse taking the pointer off Yes.
+            asks = window()
+            record(asks, yes, down=True, up=True, wait=0.5)
+            queued[0] = 0.3
+            record(asks, off, wait=0.2)
+            queued[0] = 0.0
+            self.assertIs(record(asks, yes, down=True, up=True, wait=1.1), True)
+
+            # A no made before the window came up still counts: a no is always safe.
+            asks = window()
+            queued[0] = 0.5
+            self.assertIs(record(asks, no, down=True, up=True, wait=0.2), False)
+            queued[0] = 0.0
+            parked[0] = off
+
+            # Coming to the front again forgets a press, so its release alone is no click.
+            asks = window()
+            record(asks, yes, down=True, wait=1.1)
+            asks.came_to_front()
+            self.assertIsNone(record(asks, yes, up=True, wait=1.1))
+
+            # A release off Yes ends the press: a later release on Yes, with no new press,
+            # is no click.
+            asks = window()
+            record(asks, yes, down=True, wait=1.1)
+            record(asks, off, up=True)
+            self.assertIsNone(record(asks, yes, up=True))
+
             # Windows could not say where the pointer was: that is no move off Yes.
+            parked[0] = yes
             asks = window()
             with mock.patch.object(win32gui, "ScreenToClient",
                                    side_effect=win32gui.error(0, "ScreenToClient", "")):
                 record(asks, off)
             self.assertIsNone(record(asks, yes, down=True, up=True, wait=1.1))
             self.assertEqual(asks.note, approve.ALREADY_THERE)
+
+            # Windows' list of mice is asked for at a move only until the mouse has taken
+            # the pointer off Yes, not at every move after that.
+            asked = []
+            with mock.patch.object(approve, "mice", lambda: asked.append(1) or {MOUSE}):
+                asks = window()
+                record(asks, off)
+                for at in (yes, off, yes, off):
+                    record(asks, at)
+            self.assertEqual(len(asked), 1)
 
     def test_the_window_is_drawn_light_whatever_the_theme(self):
         """Its text is dark, so its background must be light, even in a dark contrast theme,
