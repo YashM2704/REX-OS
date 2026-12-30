@@ -115,6 +115,15 @@ def connect(path=None):
     return db
 
 
+def _owner(library, programs):
+    """Who owns a library: 'program', 'windows' or 'unknown', and for a program its source and
+    key, else None and None."""
+    who = typelibs.owner(library, programs)
+    if who == "Windows":
+        return "windows", None, None
+    return ("program", who.source, who.key) if who else ("unknown", None, None)
+
+
 def save(db, programs, loaded, failed):
     """Write one scan. All of it is saved, or none of it."""
     with db:
@@ -125,9 +134,8 @@ def save(db, programs, loaded, failed):
         ids = {(source, key): i for i, source, key in
                db.execute("SELECT id, source, key FROM program")}
         for lib, error in [*((lib, None) for lib in loaded), *failed]:
-            who = typelibs.owner(lib, programs)
-            owner = "windows" if who == "Windows" else "program" if who else "unknown"
-            program_id = ids[who.source, who.key] if owner == "program" else None
+            owner, source, key = _owner(lib, programs)
+            program_id = ids[source, key] if owner == "program" else None
             library_id = db.execute(SAVE_LIBRARY, (
                 lib.guid, lib.version, lib.lcid, lib.name, lib.path, owner, program_id, error,
                 scan)).fetchone()[0]
@@ -142,11 +150,12 @@ def differences(db, programs, loaded, failed):
     saved_programs = {discover.Program(*row[:6], bool(row[6])) for row in db.execute(
         "SELECT source, key, name, version, publisher, install_path, is_component FROM program")}
     saved_libraries = set(db.execute(
-        "SELECT guid, version, lcid, name, path, error FROM library"))
+        "SELECT guid, l.version, lcid, l.name, path, owner, p.source, p.key, error"
+        " FROM library l LEFT JOIN program p ON p.id = program_id"))
     saved_commands = set(db.execute(
         "SELECT guid, l.version, lcid, object, c.name, kind"
         " FROM command c JOIN library l ON l.id = library_id"))
-    libraries = {(x.guid, x.version, x.lcid, x.name, x.path, error)
+    libraries = {(x.guid, x.version, x.lcid, x.name, x.path, *_owner(x, programs), error)
                  for x, error in [*((x, None) for x in loaded), *failed]}
     commands = {(x.guid, x.version, x.lcid, c.object, c.name, c.kind)
                 for x, found in loaded.items() for c in found}

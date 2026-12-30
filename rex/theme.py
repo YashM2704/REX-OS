@@ -1,6 +1,9 @@
-"""Switch Windows between light and dark mode, after a typed code.
+"""Switch Windows between light and dark mode. From the terminal it always asks first, with
+the quick yes. From the box, a request that you typed can switch it at once, with Undo.
 
-Windows keeps two values: one for apps, one for its own parts such as the taskbar.
+Windows keeps two values: one for apps, one for its own parts such as the taskbar. Undo changes
+nothing if either was changed after REX's change. A change made between REX's last read and its
+write can't be seen, and neither can one changed and changed back.
 
 Run:  python -m rex.theme                 which one is on? Changes nothing
       python -m rex.theme light           both light (or: dark)

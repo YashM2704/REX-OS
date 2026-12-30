@@ -20,19 +20,21 @@ tested, but has not made a real change yet. The rest is specified, not built.** 
 Bluetooth and light mode switches were checked on screen, in both directions.
 
 What runs today is below. Most of it only reads from Windows, and the only files it writes
-are REX's own database and throwaway test files. Five commands can change something, each
-time after you approve it: `rex.note`, `rex.bluetooth`, `rex.theme`, `rex.update` and
-`rex.package`. The box, `rex.front`, can start the same five changes. From the box, a
+are REX's own database and throwaway test files. Five commands can change something, and from
+the terminal each one asks you first: `rex.note`, `rex.bluetooth`, `rex.theme`, `rex.update`
+and `rex.package`. The box, `rex.front`, can start the same five changes. From the box, a
 Bluetooth or light and dark switch that you typed can be made at once, with Undo (see the
 approval levels below).
 
-- `python -m rex.discover` lists the installed programs and Store apps.
-- `python -m rex.typelibs` lists the commands those programs say they accept, and
-  which program each one belongs to. These commands are claimed by the programs.
+- `python -m rex.discover` counts the installed programs and Store apps. Add `--list` to
+  list them.
+- `python -m rex.typelibs` counts the commands those programs say they accept, for each
+  program. Add `--show Range` to list the commands of one object, such as Range. These
+  commands are claimed by the programs.
   REX has not tested them yet.
 - `python -m rex.store` saves both lists in a local SQLite database, then reads the
-  file back and compares every row with the scan. The database stays on your
-  computer.
+  file back and compares every row with the scan, including which program owns each
+  library. The database stays on your computer.
 - `python -m rex.size 7-zip` measures how big a program's install folder really is.
   The job runs in its own worker process and reports its status. If REX does not know
   where a program is installed, it says so and does not guess.
@@ -52,7 +54,9 @@ approval levels below).
   With `--wait 5` instead of a path, each of the three answers about "this file".
 - `python -m rex.recent last-week` lists the files you opened or changed last week, from
   two lists Windows already keeps: the Recent folder and Windows Search. `last-7-days`
-  works too. Add `--search D:` to read a whole drive or folder instead.
+  works too. Add `--search D:` to read a whole drive or folder instead. It shows the newest
+  30; add `--all` for every file in the answer. One answer holds at most 500 files, the
+  newest, and always says how many there were.
 - `python -m rex.space D:` shows what takes the most space: folders, files and installed
   programs. For each folder it also shows how much is shared, which means the same file
   has another name outside that folder (a hard link). Deleting the folder would not free
@@ -77,10 +81,13 @@ approval levels below).
   "is Bluetooth on" or "how big is 7-zip", and fixed rules turn it into one of REX's jobs. No
   model is used. If REX isn't sure, it shows its best guess and asks. If no job fits, it says
   so. It runs only while you keep it running, and does not start with Windows.
-- `python -m rex.probe` tests every capability on this computer in a throwaway folder and
-  saves which ones passed. A pass counts only for the same REX code and the same
-  versions of Python, pywin32 and Windows. After a change in any of these, the
-  capability counts as not tested.
+- `python -m rex.probe` tests the 11 jobs that read and the one change that touches only
+  files, the note: 12 of the 16. The note and seven of the reading jobs get a throwaway
+  folder. The other four read this computer as it is and change nothing: Bluetooth, light or
+  dark mode, and two installed versions. It saves which ones passed. A pass counts only for
+  the same REX code and the same versions of Python, pywin32 and Windows. After a change in
+  any of these, the capability counts as not tested. The four other changes are never tested
+  this way (see below).
 
 Sixteen jobs are in the capability registry. Eleven have the risk tier `read`:
 `program_size`, `path_size`, `path_language`, `file_structure`, `recent_files`,
@@ -96,20 +103,26 @@ from there, never from whoever started the job.
   code, new for each question. You type the code and press Enter for that one change. No job
   is at level 3 today; a new job starts there.
 - Level 2, the quick yes: the same window, with a Yes and a No button. Y, or a real click on
-  Yes, is a yes. N, Esc, Enter and every other key are a no. Enter is a no because it is the
-  key people press most to send a message. A note on the Desktop, the Epic update and the
+  Yes, is a yes. N, Esc, Enter and every other key are a no, except Shift and Caps Lock, which
+  are ignored. Enter is a no because it is the key people press most to send a message. A note on the Desktop, the Epic update and the
   orthix install are level 2.
 - Level 1: Bluetooth on or off, and light or dark mode. From the box, such a change is made at
   once, with no window, and the box then offers Undo. Only when the request was typed on a
-  keyboard that Windows names, with nothing pasted (for a button: also pressed with a real
-  click), and only once the change has passed its test with today's code. Otherwise it gets
+  keyboard that Windows names, with nothing put in another way (for a button: also pressed
+  with a real click), and only once the change has passed its test with today's code. Otherwise it gets
   the quick yes. So does Bluetooth off, which may cut a Bluetooth keyboard or mouse, and so
-  does every change started from the terminal. Undo has the same checks, and what it puts
-  back is kept in memory only, until the box closes.
+  does every change started from the terminal. Undo has the same checks, so Undo of
+  Bluetooth on asks with the quick yes. Undo puts back the state that REX read before its
+  change, and only if the setting is still as REX left it: if you changed it since, Undo
+  changes nothing and says so. What it puts back is kept in memory only. The Undo button
+  goes when the box closes, and when you ask for something else.
 
-In the window, anything else means no, no answer in 5 minutes means no, and nothing is
-remembered. REX says why it was a no. Keys and clicks in the first second after the window
-comes to the front don't count, except a no. You can try the window with
+In the window, a key from no keyboard that Windows names is refused: it is no answer at
+all. No answer in 5 minutes means no, and nothing is remembered. REX says why it was a no.
+Keys and clicks in the first second after the window comes to the front don't count, except
+a no. Such a key from a keyboard that Windows names (but not Shift or Caps Lock), or a press
+from a mouse that Windows names, starts the second again.
+You can try the window with
 `python -m rex.approve` (the code) or `python -m rex.approve quick` (the quick yes), and the
 box's check of typed requests with `python -m rex.front keys`. None of them changes anything.
 Jobs that delete things are always refused until Windows Hello is built.
@@ -126,17 +139,31 @@ Known limits of the approval window:
 - It accepts only keys that Windows says came from a keyboard, not keys sent by a
   program. So people who use the on-screen keyboard can't approve yet. Programs that
   change what your keys do, and some remote-control programs, probably won't work either.
-- A click counts only from a mouse that Windows names, with the pointer on Yes, and not where
-  the pointer already was when the window came up: move it off Yes first. On the laptop
+- A click on Yes counts only from a mouse that Windows names, with its press and release on
+  Yes. If the pointer was already on Yes when the window came up, move it off Yes and back
+  first: a click where it already was was meant for what was there before. On the laptop
   where this was measured, the touchpad's taps and presses named no device, so they don't
   count there. Y still works.
+- A click on No needs its press and release on No, from any device, also in the first
+  second: a no is always possible.
 - Another program could move the pointer onto Yes just as you click, or change how the pointer
   looks. The button under the pointer is lit, so you can see which one a click would hit.
 - It protects against a program, or an AI model, that uses REX. It can't stop a harmful
   program that runs under your account and changes REX itself, or that makes its own
   changes without REX. A special driver could also imitate a keyboard.
-- Another program could paint on the window itself. While another window is over it, no key
-  counts, and it can't be moved. But REX can't see paint. Windows Hello would help here.
+- Another program could paint on the window itself. While another window is over it, only a
+  no counts: no key and no click is a yes, and it can't be moved. But REX can't see paint.
+  Windows Hello would help here.
+- REX checks for a window over it in every pass of its loop, which waits 10 milliseconds
+  between passes, and again at each key and at each click on Yes. A window that comes and goes
+  between two checks is not seen. Once a window over it has gone, the first second starts
+  again, a code typed so far is cleared, and a click on Yes counts only after the pointer has
+  left Yes.
+- A Y held down from before the window came up doesn't count until it is let go. That works
+  because the held Y repeats in the window's first second, so its repeat is held too. If no
+  repeat of it comes in that second (one way: Windows' slowest repeat delay, with Y pressed
+  just before the window came up), a tap of Y on a second keyboard could end the hold, and
+  the first keyboard's next repeat would count as a yes.
 - Automated tests show that fake key presses are refused. In them the window refuses every
   key, real ones too, so a person has to test a real answer with `python -m rex.approve` and
   `python -m rex.approve quick`.
@@ -150,7 +177,10 @@ The guard is there to catch mistakes in REX's own code, not code written to get 
 It blocks Python's network use, but not network use by a Windows component.
 
 A change to a setting, Bluetooth or a program is never tested this way. Its first real
-change, made with your yes and then read back, counts as its test.
+change, made with your yes and then read back, counts as its test. If it fails after your
+yes, REX saves only fixed words and the kind of error, such as "it failed after the yes
+(OSError)". It never saves the error's own text, which could hold the setting from before.
+An older REX did: such a reason is rewritten the next time REX opens its database.
 
 Known limits of `rex.note`: its test uses a throwaway folder and never opens Notepad. REX
 starts `notepad.exe` from the Windows folder, but Windows 11 may pass that on to the
@@ -166,6 +196,9 @@ Known limits of `rex.bluetooth` and `rex.theme`:
   one that reads the state may run, and the guard compares its whole command line and its
   environment, which is one fixed variable.
 - With more than one Bluetooth adapter, REX says it can't tell and changes nothing.
+- Undo reads the setting again just before it writes. A change made between that read and
+  the write is not seen. Nor can Undo tell a setting that was changed and changed back from
+  one that nobody touched.
 - After a switch to light or dark, a program that ignores Windows' message keeps its old
   colours until it restarts.
 
@@ -202,8 +235,10 @@ Known limits of `rex.front`, the box:
 
 - The rules know the sentences that REX's author thought of. A sentence said in another way
   becomes a question or "no job fits".
-- A request with "don't", "dont", "do not", "not" or "never" in it starts nothing, even if the
-  word is only in the text of a note. A mistyped one, such as "dotn", makes REX ask.
+- A request with a word such as "don't", "do not", "not", "never", "cannot" or "without" in
+  it starts nothing, even if the word is only in the text of a note. A mistyped one, such as
+  "dotn", makes REX ask. "I can't" is let through only when it says what you can't do, such
+  as "i cant remember" or "i can't find": "i cant let you" still starts nothing.
 - It does one job at a time.
 - Your words are dropped when the box closes and never written anywhere, except text that you
   ask REX to save in a file. Python can't promise that the computer's memory is wiped.
@@ -212,7 +247,9 @@ Known limits of `rex.front`, the box:
   that starts REX's worker itself can say that a request was typed. So level 1 is only for
   changes that any program of yours could make anyway, without REX, and that REX can undo.
 - Words from an input method (IME), pasted words, and keys from the on-screen keyboard count as
-  not typed, so such a change gets the quick yes. Whether every key of every keyboard is
+  not typed, so such a change gets the quick yes. A key counts only while the box's words
+  have the keyboard, and a key whose check goes wrong counts as not typed. A click made
+  before the box's buttons appeared doesn't count for them. Whether every key of every keyboard is
   matched has not been measured: `python -m rex.front keys` shows it, and starts no job.
 
 Known limits of `rex.probe`:
@@ -310,16 +347,17 @@ Explorer:
 
 ## Architecture
 
-Six parts. A request passes through them in this order.
+This is the planned design: six parts, and a request will pass through them in this order.
+The last column says what of each part is built today.
 
-| | Part | What it does |
-| --- | --- | --- |
-| 1 | Front | Always running. Shows the character, holds no logic |
-| 2 | Knowledge store | Local database: every program, what it can do, the file index |
-| 3 | Router | Lookup, calculation, or model? Most questions stop here |
-| 4 | Capability registry | Typed functions with declared risk tiers. The model selects; it never writes |
-| 5 | Workers | Short-lived processes, one per job, reporting status back |
-| 6 | Gate | Nothing changes the machine without approval; destructive actions need Windows Hello |
+| | Part | What it is for | Built today |
+| --- | --- | --- | --- |
+| 1 | Front | Always running. Shows the character, holds no logic | The box, `rex.front`. It runs only while you start it, and has no character |
+| 2 | Knowledge store | Local database: every program, what it can do, the file index | Programs, their type libraries and commands, the jobs and their test results. No file index |
+| 3 | Router | Lookup, calculation, or model? Most questions stop here | Fixed rules, `rex/router.py`. No model |
+| 4 | Capability registry | Typed functions with declared risk tiers. The model selects; it never writes | Sixteen jobs in `rex/capabilities.py`, each with a risk tier and, for a change, an approval level |
+| 5 | Workers | Short-lived processes, one per job, reporting status back | `rex/worker.py`: one process for each job |
+| 6 | Gate | Nothing changes the machine without approval; destructive actions need Windows Hello | The approval window and its levels. No Windows Hello, so jobs that delete things are refused |
 
 ## Next step
 
@@ -336,7 +374,7 @@ just a scheduler, not a rewrite.
 
 ## Platform
 
-Windows 11. 64-bit Python 3.11, pywin32. REX says so if it is started with 32-bit
+Windows 11. 64-bit Python 3.11, pywin32. The box says so if it is started with 32-bit
 Python.
 
 The design depends on what Windows publishes about itself — the registry, COM, UI

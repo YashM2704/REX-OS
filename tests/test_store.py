@@ -124,6 +124,19 @@ class Store(unittest.TestCase):
                                       [(BROKEN, "file is missing")])
         self.assertEqual(wrong, {"program": 0, "library": 0, "command": 2})
 
+    def test_differences_notices_a_library_with_the_wrong_owner(self):
+        """Who owns a library is saved too, so it is read back too: the kind of owner, and
+        which program by its source and key."""
+        found = [APP, OTHER], {LIB: {OPEN, CLOSE}}, [(BROKEN, "file is missing")]
+        for wrong in ("UPDATE library SET program_id = (SELECT id FROM program WHERE key = 'other')"
+                      " WHERE guid = '{A}'",
+                      "UPDATE library SET owner = 'unknown', program_id = NULL WHERE guid = '{A}'",
+                      "UPDATE library SET owner = 'windows' WHERE guid = '{B}'"):
+            self.scan(*found)
+            self.sql(wrong)
+            with closing(store.connect(self.path)) as db:
+                self.assertEqual(store.differences(db, *found)["library"], 2, wrong)
+
 
 if __name__ == "__main__":
     unittest.main()

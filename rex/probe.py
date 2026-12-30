@@ -1,7 +1,10 @@
 """Test every capability on this computer, and remember which ones passed.
 
-Each test gives the real worker a throwaway folder with a known answer. Your own files,
-windows and settings are not used.
+It tests the 11 jobs that read and the one change that touches only files, 12 of the 16.
+Seven of the reading jobs, and the note, get a throwaway folder with a known answer. The other
+four read this computer as it is, and change nothing: Bluetooth, light or dark mode, and the
+installed versions of Epic and orthix. Your own files and windows are not used. The four other
+changes are never tested here: their first real change, made with your yes, is their test.
 
 A pass is tied to a fingerprint of REX's code and the versions of Python, pywin32 and
 Windows, including its monthly updates. If any of them changes, the pass no longer counts.

@@ -7,7 +7,8 @@ Windows already keeps two lists, and REX only reads them:
 Run:  python -m rex.recent                         last week, Monday to Sunday
       python -m rex.recent last-7-days             today and the 6 days before it
       python -m rex.recent last-week --search D:   read a whole folder or drive instead
-Add --all to show every file, not only the newest 30.
+Add --all to show every file in the answer, not only the newest 30. One answer holds at most
+500 files, the newest. The total is always reported.
 """
 import os
 import sys

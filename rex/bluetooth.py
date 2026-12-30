@@ -1,4 +1,8 @@
-"""Turn Bluetooth on or off, after a typed code.
+"""Turn Bluetooth on or off. From the terminal it always asks first, with the quick yes. From
+the box, a request that you typed can turn it on at once, with Undo (see capabilities.py).
+
+Undo changes nothing if Bluetooth was switched after REX's change. A switch made between REX's
+last read and its write can't be seen, and neither can one switched and switched back.
 
 Run:  python -m rex.bluetooth          is it on? Changes nothing
       python -m rex.bluetooth on       (or: off)
