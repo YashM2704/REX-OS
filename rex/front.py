@@ -638,7 +638,7 @@ class Box:
         self.offer(())
         self.number += 1
         store.connect().close()         # makes sure the database exists. Nothing goes in
-        self.process = self.start(job.name, job.input, store.DATABASE, typed)
+        self.process = self.start(job.name, job.input, store.database(), typed)
         self.job = job
         self.entry.config(state="disabled")     # keys typed from now on go nowhere
         self.say(self.lines("Working..."))

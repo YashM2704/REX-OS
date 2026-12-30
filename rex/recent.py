@@ -217,7 +217,7 @@ def main():
         task["folder"] = folder
     store.connect().close()  # makes sure the database exists; nothing about files goes in
     for status in worker.statuses(worker.start("changed_files" if folder else "recent_files",
-                                               task, store.DATABASE)):
+                                               task, store.database())):
         if status["status"] == "progress":
             print(f"  {status['files']:,} files read so far")
     if status["status"] != "done":

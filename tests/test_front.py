@@ -21,7 +21,7 @@ from unittest import mock
 import win32con
 import win32gui
 
-from rex import approve, files, front, refer, router, store, worker
+from rex import approve, files, front, passed, refer, router, worker
 from rex.capabilities import CAPABILITIES
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -65,7 +65,7 @@ class Boxed(unittest.TestCase):
 
         def show():
             self.shown = True
-        for patch in (mock.patch.object(store, "DATABASE", Path(temp.name) / "rex.db"),
+        for patch in (mock.patch.object(passed, "DATABASE", Path(temp.name) / "rex.db"),
                       mock.patch.object(self.root, "deiconify", show),
                       mock.patch.object(self.root, "lift", lambda: None),
                       mock.patch.object(self.root, "focus_force", lambda: None),

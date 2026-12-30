@@ -10,9 +10,8 @@ import sys
 import time
 from contextlib import closing
 
-from rex import discover, typelibs
+from rex import discover, passed, typelibs
 from rex.capabilities import CAPABILITIES
-from rex.passed import DATABASE
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS program (
@@ -89,7 +88,15 @@ ON CONFLICT DO UPDATE SET seen = excluded.seen
 """
 
 
-def connect(path=DATABASE):
+def database():
+    """Where REX's database is: what passed.DATABASE names at this moment. It is the only
+    name for it, so a test that points it at a throwaway file never reaches the real one."""
+    return passed.DATABASE
+
+
+def connect(path=None):
+    """Open REX's database: by default the one that database() names."""
+    path = database() if path is None else path
     path.parent.mkdir(exist_ok=True)
     db = sqlite3.connect(path)
     db.execute("PRAGMA foreign_keys = ON")
@@ -170,7 +177,7 @@ def main():
         tested = db.execute("SELECT count(works) FROM command").fetchone()[0]
     print(f"Programs measured: {measured}. Commands tested: {tested}.")
     print(f"Scan {scanned - start:.1f}s, save {saved - scanned:.1f}s, "
-          f"{DATABASE.stat().st_size / 2**20:.1f} MB, {DATABASE}")
+          f"{database().stat().st_size / 2**20:.1f} MB, {database()}")
     if any(wrong.values()):
         sys.exit("SAVE FAILED: the database does not match the scan")
 

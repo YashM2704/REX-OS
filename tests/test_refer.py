@@ -3,8 +3,8 @@
 The Office tests start Word, Excel and PowerPoint. They are skipped unless you set
 REX_DESKTOP_TESTS=1, and skipped for any of the three that is already running.
 """
-import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,6 +16,9 @@ from win32com.client import DispatchEx
 from rex import refer
 from rex.look import ExplorerTab, Window
 from rex.refer import Answer, Ask, this_file
+
+sys.path.insert(0, str(Path(__file__).parent))
+import desktop  # noqa: E402
 
 TERMINAL = Window(1, "Command Prompt", 1, "C:\\Windows\\cmd.exe")
 EXPLORER = Window(10, "Folder - File Explorer", 1, "C:\\Windows\\explorer.exe")
@@ -85,7 +88,7 @@ class ThisFile(unittest.TestCase):
             self.asks(this_file(WORD, tabs, lambda w: reply))  # and never the Explorer file
 
 
-@unittest.skipUnless(os.environ.get("REX_DESKTOP_TESTS"), "starts Office")
+@unittest.skipUnless(desktop.ON, "starts Office")
 class RealOffice(unittest.TestCase):
     def check(self, exe, prog_id, create, hwnd_of, file_name):
         running = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe}"],

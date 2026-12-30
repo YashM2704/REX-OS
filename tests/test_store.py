@@ -1,11 +1,13 @@
 """Run:  python -m unittest discover tests"""
+import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
-from rex import store
+from rex import passed, store
 from rex.discover import Program
 from rex.typelibs import Command, Library
 
@@ -49,6 +51,24 @@ class Store(unittest.TestCase):
         self.scan([replace(APP, version="2.0"), OTHER], {LIB: {OPEN, CLOSE}}, [])
         self.assertEqual(self.sql("SELECT name, measured_bytes FROM program ORDER BY name"),
                          [("App", None), ("Other", 500)])
+
+    def test_every_connect_uses_the_database_named_at_that_moment(self):
+        """Tests point passed.DATABASE at a throwaway file. connect() with no path must take
+        it then, or a test would open REX's real database and could change it. There is only
+        that one name, so no test can point another one somewhere else."""
+        self.assertFalse(hasattr(store, "DATABASE"))
+        other, opened = self.path.parent / "other.db", []
+
+        def stop(path, *rest, **named):    # nothing is opened, even while this test fails
+            opened.append(Path(path))
+            raise RuntimeError("stopped")
+        with mock.patch.object(passed, "DATABASE", other), \
+             mock.patch.object(sqlite3, "connect", stop), self.assertRaises(RuntimeError):
+            store.connect()
+        self.assertEqual(opened, [other])
+        with mock.patch.object(passed, "DATABASE", other):
+            store.connect().close()
+        self.assertTrue(other.exists())
 
     def test_differences_notices_a_wrong_row(self):
         self.sql("UPDATE command SET name = 'Wrong' WHERE name = 'Open'")

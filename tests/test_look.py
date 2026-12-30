@@ -17,6 +17,9 @@ from win32com.client import Dispatch
 
 from rex import look
 
+sys.path.insert(0, str(Path(__file__).parent))
+import desktop  # noqa: E402
+
 # A made-up desktop, so the result does not depend on what is really open.
 MADE_UP_DESKTOP = """
 import win32gui
@@ -69,7 +72,7 @@ class Look(unittest.TestCase):
                 self.assertEqual(run.returncode == 0, works, run.stderr)
                 self.assertEqual(os.listdir(folder), [])
 
-    @unittest.skipUnless(os.environ.get("REX_DESKTOP_TESTS"), "opens a window")
+    @unittest.skipUnless(desktop.ON, "opens a window")
     def test_explorer_selection(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp).resolve()

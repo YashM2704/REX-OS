@@ -63,7 +63,7 @@ def run(capability, task_input):
 
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     store.connect().close()  # makes sure the database exists
-    for status in statuses(start(capability, task_input, store.DATABASE)):
+    for status in statuses(start(capability, task_input, store.database())):
         if status["status"] == "waiting":
             print("REX is asking you in its own window.", flush=True)
         elif "message" in status:

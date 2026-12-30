@@ -32,6 +32,7 @@ from rex.capabilities import Capability
 
 sys.path.insert(0, str(Path(__file__).parent))
 import demo_worker  # noqa: E402
+import desktop  # noqa: E402
 import sandbox_acts  # noqa: E402
 from demo_worker import CODE, NoKeyCounts  # noqa: E402
 
@@ -678,7 +679,7 @@ foreach($e in @($w)+@($w.FindAll('Descendants',[Windows.Automation.Condition]::T
 """
 
 
-@unittest.skipUnless(os.environ.get("REX_DESKTOP_TESTS"), "opens the approval window")
+@unittest.skipUnless(desktop.ON, "opens the approval window")
 class RealWindow(Base):
     def open(self, seconds="60"):
         self.set_passed()

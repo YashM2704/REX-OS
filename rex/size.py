@@ -51,7 +51,7 @@ def main():
 
     program_id, name = matches[0]
     for status in worker.statuses(worker.start("program_size", {"program_id": program_id},
-                                               store.DATABASE)):
+                                               store.database())):
         if "--raw" in sys.argv:
             print(status)
     if status["status"] == "no_answer":
@@ -66,7 +66,7 @@ def main():
         elif r["shared_with"]:
             print("  Not saved, because the folder holds more than this program")
         else:
-            save_size(store.DATABASE, program_id, r["bytes"])
+            save_size(store.database(), program_id, r["bytes"])
             print("  Saved and checked")
 
 

@@ -54,7 +54,7 @@ def main():
         path = found.path
     store.connect().close()  # makes sure the database exists; nothing about the file goes in
     for status in worker.statuses(worker.start(QUESTIONS[question], {"path": path},
-                                               store.DATABASE)):
+                                               store.database())):
         if "--raw" in sys.argv:
             print(status)
     if status["status"] == "done":

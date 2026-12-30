@@ -288,7 +288,7 @@ def main():
     if not words:
         sys.exit(__doc__)
     store.connect().close()
-    job = worker.start("largest_items", {"folder": full_path(" ".join(words))}, store.DATABASE)
+    job = worker.start("largest_items", {"folder": full_path(" ".join(words))}, store.database())
     for status in worker.statuses(job):
         if status["status"] == "progress" and sys.stderr.isatty():
             print(f"\r  {status['files']:,} file names read", end="", file=sys.stderr)

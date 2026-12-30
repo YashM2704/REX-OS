@@ -16,7 +16,7 @@ from unittest import mock
 
 import win32gui
 
-from rex import front, store, worker
+from rex import front, passed, worker
 from rex.capabilities import CAPABILITIES
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -46,7 +46,7 @@ class Live(unittest.TestCase):
         self.root.withdraw()
         self.addCleanup(self.end)
         self.started, self.jobs_end = [], False
-        for patch in (mock.patch.object(store, "DATABASE", Path(temp.name) / "rex.db"),
+        for patch in (mock.patch.object(passed, "DATABASE", Path(temp.name) / "rex.db"),
                       mock.patch.object(self.root, "deiconify", lambda: None),
                       mock.patch.object(win32gui, "GetForegroundWindow", lambda: 5),
                       mock.patch.object(front.look, "window",
@@ -204,7 +204,7 @@ class Live(unittest.TestCase):
         self.assertIsNone(runner.box.job)
         self.assertEqual(self.started, [])
         with self.assertRaises(live_sentences.Refused):
-            runner.start("bluetooth_set", {"state": "on"}, store.DATABASE)
+            runner.start("bluetooth_set", {"state": "on"}, passed.DATABASE)
         runner.next()
         self.assert_counts(runner, collections.Counter(change=1, buttons=1))
 
@@ -223,7 +223,7 @@ class Live(unittest.TestCase):
             for button in runner.box.buttons.winfo_children():
                 button.invoke()
             with self.assertRaises(live_sentences.Refused):
-                runner.start("program_size", {"program_id": 4}, store.DATABASE)
+                runner.start("program_size", {"program_id": 4}, passed.DATABASE)
         self.assertEqual(self.started, [])
 
     def test_before_b19_it_asks_for_a_harmless_file(self):
