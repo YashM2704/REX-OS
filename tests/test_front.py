@@ -963,6 +963,7 @@ class NothingSaved(Boxed):
         while self.box.job and time.monotonic() < end:
             self.root.update()
             time.sleep(0.01)
+        self.assertIsNone(self.box.job, "the job did not end")     # so the search comes after it
         self.assertEqual(len(processes), 1)
         self.assertIn(f"C:\\{word}", self.output())
 

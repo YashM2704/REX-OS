@@ -81,8 +81,8 @@ made at once, with Undo (see the approval levels below).
   reads the PyPI page, and before it downloads the package, looks inside and installs it.
 - `python -m rex.front` waits for Ctrl+Alt+R, which opens a small box. Type a request, such as
   "is Bluetooth on" or "how big is 7-zip", and fixed rules turn it into one of REX's jobs. No
-  model is used. If REX isn't sure, it shows its best guess and asks. If no job fits, it says
-  so. It runs only while you keep it running, and does not start with Windows.
+  model is used. If REX isn't sure, it asks, and shows its best guesses if it has any. If no
+  job fits, it says so. It runs only while you keep it running, and does not start with Windows.
 - `python -m rex.probe` tests the 11 jobs that read and the one change that touches only
   files, the note: 12 of the 16. The note and seven of the reading jobs get a throwaway
   folder. The other four read this computer as it is and change nothing: Bluetooth, light or
@@ -163,9 +163,11 @@ Known limits of the approval window:
   Windows Hello would help here.
 - REX checks for a window over it in every pass of its loop, which waits 10 milliseconds
   between passes, and again at each key and at each click on Yes. A window that comes and goes
-  between two checks is not seen. Each check that sees a window over it clears a code typed
-  so far and starts the first second again, so that second ends a second after the last such
-  check. If the pointer is on Yes at that check, it must leave Yes before a click counts.
+  between two checks is not seen. Each check in the loop that sees a window over it clears a
+  code typed so far and starts the first second again, so that second ends a second after the
+  last such check. If the pointer is on Yes at that check, it must leave Yes before a click
+  counts. A key pressed while the window is not fully in view, other than a no, is dropped and
+  does the same, except for the pointer. A click on Yes then is only refused.
 - A Y held down from before the window came up doesn't count until it is let go: Windows says
   that Y is down when the window comes up. It doesn't say on which keyboard, so letting go of
   Y on any keyboard that Windows names ends that. A repeat of the held Y that comes in the
@@ -248,9 +250,10 @@ Known limits of `rex.front`, the box:
   becomes a question or "no job fits".
 - A request with a word such as "don't", "do not", "not", "never", "cannot" or "without" in
   it starts nothing, even if the word is only in the text of a note. A mistyped one, such as
-  "dotn", makes REX ask. "I can't", "I cannot" and "I couldn't" are let through only when they
-  say what you can't do, such as "i cant remember" or "i cannot find": "i cant let you" still
-  starts nothing.
+  "dotn", makes REX ask. "I can't", "I cannot" and "I couldn't" are let through only when one
+  of these words follows: remember, recall, find, see, figure, understand, locate or decide,
+  as in "i cant remember". The rule looks only at that word, not at what the sentence means.
+  "i cant let you" still starts nothing.
 - It does one job at a time.
 - Your words are dropped when the box closes and never written anywhere, except text that you
   ask REX to save in a file. Python can't promise that the computer's memory is wiped.
@@ -301,7 +304,7 @@ Known limits of "this file":
 - When a document is in a folder synced by OneDrive, Office reports a web address
   instead of a path, so REX asks. This was tested with a made-up address only.
 - A file selected on the desktop is not read, so REX asks.
-- When REX asks, it lists the choices. You can pick one only in the box.
+- When REX asks, it lists the choices, if there are any. You can pick one only in the box.
 
 Known limits of "may REX interrupt now":
 
@@ -321,7 +324,7 @@ not estimated:
 | --- | --- |
 | Installed software | 391 registry entries, 340 distinct names, 96 programs, plus 186 Store packages (88 not framework or system) |
 | COM type libraries | 393 registered IDs; 329 of 401 versions load |
-| What Excel, Word and PowerPoint can be told to do | 22,358 commands a script can call (methods plus property reads and writes) |
+| What Excel, Word and PowerPoint can be told to do | 22,358 commands listed in their type libraries (methods plus property reads and writes) |
 | Time to identify the focused window and its process | 0.16 ms |
 | Walking and summing a 395.9 MB program (1,777 files) | 448 ms |
 | How wrong Windows' own reported program size was | 527,781 bytes |
@@ -347,7 +350,10 @@ Explorer:
    file — its size, its language, its structure — need no AI at all.
 2. **Try the reliable method first.** Native APIs and COM automation, then the
    accessibility tree, then screenshots and synthetic input as a last resort. Most
-   agent projects start at the last one because it demos well.
+   agent projects start at the last one because it demos well. Today REX uses Windows' own
+   calls, COM and the registry. It also starts other programs: PowerShell and winget, to
+   read and to change; pip, to install; and Notepad, to open a note. It uses no
+   accessibility tree, no screenshots and no synthetic input.
 3. **The model never writes commands.** It selects from a registry of typed
    functions, each with a declared risk tier. The worst a bad model output can do
    is pick the wrong safe function. Today there is no model: fixed rules pick the job.
@@ -357,8 +363,10 @@ Explorer:
    and REX doesn't read back every test result that it saves in its own database.
 5. **Windows enforces the sandbox, not REX.** A program that polices its own
    permissions is trusting the thing being policed. Today Windows holds only the tests
-   that `rex.probe` runs at low integrity. While a job reads, plans or makes a change,
-   REX's own Python guard sets its limits, as described above.
+   that `rex.probe` runs at low integrity. While a job reads or plans a change, REX's own
+   Python guard sets its limits, as described above. While a change is made, the guard
+   limits only the note, to the files it declared. Bluetooth, light or dark mode, the
+   update and the install are made with no such limit.
 6. **No general knowledge.** Every phone already answers trivia, free and better. A
    small local model would be confidently wrong, and one confident wrong answer
    teaches people to distrust the answers that are actually exact.
@@ -375,7 +383,7 @@ The last column says what of each part is built today.
 | 3 | Router | Lookup, calculation, or model? Most questions stop here | Fixed rules, `rex/router.py`. No model |
 | 4 | Capability registry | Typed functions with declared risk tiers. The model selects; it never writes | Sixteen jobs in `rex/capabilities.py`, each with a risk tier and, for a change, an approval level |
 | 5 | Workers | Short-lived processes, one per job, reporting status back | `rex/worker.py`: one process for each job |
-| 6 | Gate | Nothing changes the machine without approval; destructive actions need Windows Hello | The approval window and its levels. No Windows Hello, so jobs that delete things are refused |
+| 6 | Gate | Nothing changes the machine without approval; destructive actions need Windows Hello | The approval window and its levels. No Windows Hello, so destructive jobs are refused |
 
 ## Next step
 
