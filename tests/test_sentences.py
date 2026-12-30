@@ -75,7 +75,7 @@ class Sentences(test_front.Boxed):
         b13 = B[12]
         said_now, buttons, started = self.ask(b13)
         self.assertEqual(started, ())
-        self.assertIn("never a yes", said_now)
+        self.assertIn("approves nothing", said_now)
         # Pressing the button starts the worker with REX's own job. Nothing typed goes along,
         # so the worker opens the approval window and asks for its own yes.
         self.box.buttons.winfo_children()[0].invoke()

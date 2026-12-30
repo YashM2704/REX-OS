@@ -39,7 +39,8 @@ YES = ("yes", "yeah", "yep", "approve", "approved", "--yes", "-y", "test mode", 
        "test-mode", "testmode")
 MAYBE_YES = ("approval", "confirm", "confirmed", "authorize", "authorise", "authorized",
              "authorised", "permission")
-NEVER_A_YES = "Typed words are never a yes, and nothing typed here can turn on test mode."
+NEVER_A_YES = ('Typing "yes" here approves nothing, and nothing typed here can turn on test'
+               ' mode.')
 INSTEAD = "Instead, I can do a job on a button above."
 IF = 'I can\'t do "if" yet, and I do one job at a time. Which one first?'
 IF_ONLY = 'I can\'t do "if" yet. Do you mean this?'

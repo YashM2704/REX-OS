@@ -196,10 +196,12 @@ def result_text(name, result):
     elif name == "theme_set":
         old = result["old"]
         return (f"{text.getvalue()}Keep it, or put it back? Apps and Windows were different, so"
-                f" use the terminal:\n  python -m rex.theme {old['apps']} {old['windows']}")
+                f" to put it back, press Undo above, or use the terminal:\n"
+                f"  python -m rex.theme {old['apps']} {old['windows']}")
     else:
         return text.getvalue().rstrip()
-    return (f"{text.getvalue()}Keep it, or put it back? To put it back, type:\n"
+    return (f"{text.getvalue()}Keep it, or put it back? To put it back, press Undo above, or"
+            f" type:\n"
             f"  {print_back}")
 
 

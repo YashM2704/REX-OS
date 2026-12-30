@@ -270,6 +270,11 @@ class InTheBox(Boxed):
         back = text.splitlines()[-1].strip()
         self.assertEqual(router.route(back, Look()).input, {"state": "off"})
         self.assertNotIn("code", text)  # putting it back asks at its own level
+        self.assertIn("press Undo above, or type:", text)
+        text = front.result_text("theme_set", {"old": {"apps": "dark", "windows": "light"},
+                                               "new": {"apps": "dark", "windows": "dark"}})
+        self.assertIn("press Undo above, or use the terminal:", text)
+        self.assertIn("python -m rex.theme dark light", text)
 
 
 KEYBOARD, ENTER, TAB, INSERT = 7, 0x0D, 0x09, 0x2D   # a keyboard that Windows names, here

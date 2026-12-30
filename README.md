@@ -22,7 +22,9 @@ Bluetooth and light mode switches were checked on screen, in both directions.
 What runs today is below. Most of it only reads from Windows, and the only files it writes
 are REX's own database and throwaway test files. Five commands can change something, each
 time after you approve it: `rex.note`, `rex.bluetooth`, `rex.theme`, `rex.update` and
-`rex.package`. The box, `rex.front`, can start the same five changes, with the same approval.
+`rex.package`. The box, `rex.front`, can start the same five changes. From the box, a
+Bluetooth or light and dark switch that you typed can be made at once, with Undo (see the
+approval levels below).
 
 - `python -m rex.discover` lists the installed programs and Store apps.
 - `python -m rex.typelibs` lists the commands those programs say they accept, and
@@ -64,13 +66,13 @@ time after you approve it: `rex.note`, `rex.bluetooth`, `rex.theme`, `rex.update
 - `python -m rex.theme` says whether apps and Windows use light or dark mode. With `light`
   or `dark` it switches both, after asking, and reads both values back.
 - `python -m rex.update` says which version of Epic Games Launcher is installed. With
-  `epic` it updates it through winget, Windows' package manager. It asks twice, each with
-  its own code: before winget looks up the newest version, and before it downloads and
+  `epic` it updates it through winget, Windows' package manager. It asks twice, each time in
+  the approval window: before winget looks up the newest version, and before it downloads and
   installs anything.
 - `python -m rex.package` says whether the Python package orthix is in its test environment,
   a folder of its own. With `orthix` it installs version 0.4.0 from PyPI, the public
-  collection of Python packages. It asks twice, each with its own code: before it reads the
-  PyPI page, and before it downloads the package, looks inside and installs it.
+  collection of Python packages. It asks twice, each time in the approval window: before it
+  reads the PyPI page, and before it downloads the package, looks inside and installs it.
 - `python -m rex.front` waits for Ctrl+Alt+R, which opens a small box. Type a request, such as
   "is Bluetooth on" or "how big is 7-zip", and fixed rules turn it into one of REX's jobs. No
   model is used. If REX isn't sure, it shows its best guess and asks. If no job fits, it says
@@ -87,13 +89,30 @@ Sixteen jobs are in the capability registry. Eleven have the risk tier `read`:
 `write`: `desktop_note`, `bluetooth_set`, `theme_set`, `program_update` and
 `package_install`.
 
-Before any change, REX opens a small window that shows exactly what will change and a random
-4-letter code, new for each question. You type the code and press Enter for that one
-change. Anything else means no, no answer in 5 minutes means no, and nothing is remembered.
-REX says why it was a no. Keys in the first second after the window comes to the front don't
-count, except Esc, and the window tells you to type the code again. You can try the window with
-`python -m rex.approve`, which changes nothing. Jobs that delete things are always refused
-until Windows Hello is built.
+Each change has an approval level in the registry, `rex/capabilities.py`. The worker takes it
+from there, never from whoever started the job.
+
+- Level 3: REX opens a small window that shows exactly what will change and a random 4-letter
+  code, new for each question. You type the code and press Enter for that one change. No job
+  is at level 3 today; a new job starts there.
+- Level 2, the quick yes: the same window, with a Yes and a No button. Y, or a real click on
+  Yes, is a yes. N, Esc, Enter and every other key are a no. Enter is a no because it is the
+  key people press most to send a message. A note on the Desktop, the Epic update and the
+  orthix install are level 2.
+- Level 1: Bluetooth on or off, and light or dark mode. From the box, such a change is made at
+  once, with no window, and the box then offers Undo. Only when the request was typed on a
+  keyboard that Windows names, with nothing pasted (for a button: also pressed with a real
+  click), and only once the change has passed its test with today's code. Otherwise it gets
+  the quick yes. So does Bluetooth off, which may cut a Bluetooth keyboard or mouse, and so
+  does every change started from the terminal. Undo has the same checks, and what it puts
+  back is kept in memory only, until the box closes.
+
+In the window, anything else means no, no answer in 5 minutes means no, and nothing is
+remembered. REX says why it was a no. Keys and clicks in the first second after the window
+comes to the front don't count, except a no. You can try the window with
+`python -m rex.approve` (the code) or `python -m rex.approve quick` (the quick yes), and the
+box's check of typed requests with `python -m rex.front keys`. None of them changes anything.
+Jobs that delete things are always refused until Windows Hello is built.
 
 Tests: `python -m unittest discover tests`
 
@@ -107,13 +126,20 @@ Known limits of the approval window:
 - It accepts only keys that Windows says came from a keyboard, not keys sent by a
   program. So people who use the on-screen keyboard can't approve yet. Programs that
   change what your keys do, and some remote-control programs, probably won't work either.
+- A click counts only from a mouse that Windows names, with the pointer on Yes, and not where
+  the pointer already was when the window came up: move it off Yes first. On the laptop
+  where this was measured, the touchpad's taps and presses named no device, so they don't
+  count there. Y still works.
+- Another program could move the pointer onto Yes just as you click, or change how the pointer
+  looks. The button under the pointer is lit, so you can see which one a click would hit.
 - It protects against a program, or an AI model, that uses REX. It can't stop a harmful
   program that runs under your account and changes REX itself, or that makes its own
   changes without REX. A special driver could also imitate a keyboard.
 - Another program could paint on the window itself. While another window is over it, no key
   counts, and it can't be moved. But REX can't see paint. Windows Hello would help here.
 - Automated tests show that fake key presses are refused. In them the window refuses every
-  key, real ones too, so a person has to test a real answer with `python -m rex.approve`.
+  key, real ones too, so a person has to test a real answer with `python -m rex.approve` and
+  `python -m rex.approve quick`.
 
 How a change to files is tested without a yes: `rex.probe` runs it on a throwaway folder,
 in a separate process that can't start another program. Windows runs that process at "low
@@ -181,7 +207,13 @@ Known limits of `rex.front`, the box:
 - It does one job at a time.
 - Your words are dropped when the box closes and never written anywhere, except text that you
   ask REX to save in a file. Python can't promise that the computer's memory is wiped.
-- A typed request is never a yes. Every change still needs the code in the approval window.
+- For a level 1 change, a request typed in the box is its own yes. The box tells keys from a
+  keyboard that Windows names from keys that a program sent, through Raw Input. But a program
+  that starts REX's worker itself can say that a request was typed. So level 1 is only for
+  changes that any program of yours could make anyway, without REX, and that REX can undo.
+- Words from an input method (IME), pasted words, and keys from the on-screen keyboard count as
+  not typed, so such a change gets the quick yes. Whether every key of every keyboard is
+  matched has not been measured: `python -m rex.front keys` shows it, and starts no job.
 
 Known limits of `rex.probe`:
 

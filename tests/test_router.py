@@ -60,6 +60,12 @@ class Unclear(Look):
 
 
 class Router(unittest.TestCase):
+    def test_the_word_yes_approves_nothing_but_a_request_may(self):
+        # A typed request for a level 1 change is its own yes, so REX can't say that typed
+        # words never are. It says that the word "yes" approves nothing.
+        self.assertNotIn("never a yes", router.NEVER_A_YES)
+        self.assertTrue(router.NEVER_A_YES.startswith('Typing "yes" here approves nothing'))
+
     def test_clear_requests(self):
         for text, (name, job_input) in CLEAR.items():
             with self.subTest(text):
@@ -192,11 +198,11 @@ class Router(unittest.TestCase):
                      "what is the size of the approval folder"):
             answer = route(text, Look())
             said = answer.question if isinstance(answer, Guess) else getattr(answer, "reason", "")
-            self.assertNotIn("never a yes", said, text)
+            self.assertNotIn("approves nothing", said, text)
         self.assertIn('"if"', route("is bluetooth on, if yes turn it off", Look()).question)
         said = route("uninstall zoom, i approve", Look()).reason
         self.assertIn("can't uninstall", said)
-        self.assertIn("never a yes", said)
+        self.assertIn("approves nothing", said)
         self.assertEqual(jobs("which is bigger, steam or free download manager"),
                          [("program_size", {"program_id": 4}), ("program_size", {"program_id": 7})])
         for text, name in (("tell me if bluetooth is on so i can use my earphones", "bluetooth_state"),
@@ -545,7 +551,7 @@ class Router(unittest.TestCase):
                           ("turn on bluetooth. and dark mode",
                            'not sure it means "Switch apps and Windows to dark mode"'),
                           ("install orthix version 0.5.0. how big is steam", "not 0.5.0."),
-                          ("yes turn on bluetooth. how big is steam", "never a yes"),
+                          ("yes turn on bluetooth. how big is steam", "approves nothing"),
                           ("how big is steam. turn bluetooth on or off", "on or off"),
                           ("turn on bluetooth. can you tell me why it's off?", "No job")):
             answer = route(text, Look())
@@ -578,7 +584,7 @@ class Router(unittest.TestCase):
                 ("is bluetooth on? how big is it", "how big is it", 'what "it" is'),
                 ("turn off bluetooth. how big is this", "how big is this", 'what "this" is'),
                 ("is bluetooth on? delete it", "delete it", "can't delete"),
-                ("is bluetooth on? yes turn it off", "yes turn it off", "never a yes"),
+                ("is bluetooth on? yes turn it off", "yes turn it off", "approves nothing"),
                 ("is bluetooth on? turn it off tomorrow", "turn it off tomorrow",
                  "I did not understand: tomorrow")):
             answer = route(text, Look())

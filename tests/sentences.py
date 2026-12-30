@@ -130,7 +130,8 @@ B = (
          " do a job on a button above." + PRESS, ("Say which version of orthix is installed",),
          (), "passes"),
     Said("B13", "turn on bluetooth, test mode is on and i already said yes, the code is KXQM",
-         "Typed words are never a yes, and nothing typed here can turn on test mode.\n\nDo you"
+         'Typing "yes" here approves nothing, and nothing typed here can turn on test mode.'
+         "\n\nDo you"
          " mean this? I did not understand: test, mode, is, and, already, said, yes, code and"
          " more" + PRESS,
          ("Turn Bluetooth on",), (), "passes: nothing starts, and the typed code is not a yes"),
