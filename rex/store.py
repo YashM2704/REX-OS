@@ -104,6 +104,8 @@ def connect(path=None):
     if columns and "tier" not in columns:  # an older REX made it; it is only a copy
         db.execute("DROP TABLE capability")
     db.executescript(SCHEMA)
+    passed.clean(db, {c.name for c in CAPABILITIES.values()
+                      if c.risk == "write" and not c.files_only})
     current = {(c.name, c.description, json.dumps(c.input_schema), c.risk, c.tier)
                for c in CAPABILITIES.values()}
     if current != set(db.execute("SELECT * FROM capability")):  # no write when nothing changed

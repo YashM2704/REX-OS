@@ -56,6 +56,14 @@ def theme_set(db, task_input, report):
         raise NoAnswer("Each one can only be light or dark")
     want = {which: WORDS.index(task_input[which]) for which in NAMES}
     old = read()
+    if "if_still" in task_input:    # Undo: only if both are still as my change left them
+        still = task_input["if_still"]
+        if set(still) != set(NAMES) or not all(still[which] in WORDS for which in NAMES):
+            raise NoAnswer("Each one can only be light or dark")
+        if old != {which: WORDS.index(still[which]) for which in NAMES}:
+            raise NoAnswer(f"Light or dark mode was changed after my change, so Undo changed"
+                           f" nothing. Apps are {WORDS[old['apps']]} and Windows is"
+                           f" {WORDS[old['windows']]} now")
     if old == want:
         raise NoAnswer("Windows is set that way already, so I changed nothing")
 

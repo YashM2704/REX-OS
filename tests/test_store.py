@@ -70,6 +70,23 @@ class Store(unittest.TestCase):
             store.connect().close()
         self.assertTrue(other.exists())
 
+    def test_an_old_failure_keeps_no_setting(self):
+        """An older REX saved the error's text as the reason of a failed change, and it could
+        hold the setting from before. Only fixed words are kept, also when one is put back."""
+        old = "OSError: Before, apps were light and Windows was dark. To put it back: x"
+        rows = [("theme_set", "code", 0, old, "2026-01-01 00:00:00"),
+                ("bluetooth_set", "code", 0, passed.STOPPED, "2026-01-01 00:00:00"),
+                ("program_update", "code", 1, None, "2026-01-01 00:00:00"),
+                ("path_size", "code", 0, "it gave a wrong answer", "2026-01-01 00:00:00")]
+        with closing(store.connect(self.path)) as db, db:
+            db.executemany("INSERT OR REPLACE INTO test_result VALUES (?, ?, ?, ?, ?)", rows)
+        with closing(store.connect(self.path)) as db:
+            self.assertEqual(dict(db.execute("SELECT capability, reason FROM test_result")),
+                             {"theme_set": passed.FAILED, "bluetooth_set": passed.STOPPED,
+                              "program_update": None, "path_size": "it gave a wrong answer"})
+            passed.restore(db, "theme_set", rows[0])
+            self.assertEqual(passed.saved(db, "theme_set")[3], passed.FAILED)
+
     def test_differences_notices_a_wrong_row(self):
         self.sql("UPDATE command SET name = 'Wrong' WHERE name = 'Open'")
         with closing(store.connect(self.path)) as db:

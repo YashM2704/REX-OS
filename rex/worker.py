@@ -24,7 +24,7 @@ from rex.capabilities import CAPABILITIES, NoAnswer
 
 FINAL = ("done", "no_answer", "failed", "crashed")
 MAYBE = "The change may be made, or partly made."
-TYPES = {"integer": int, "string": str}
+TYPES = {"integer": int, "string": str, "object": dict}
 
 
 def start(capability, task_input, database, typed=False):
@@ -74,15 +74,23 @@ def run(capability, task_input):
 
 
 def check_input(schema, task_input):
-    if not isinstance(task_input, dict) or set(task_input) != set(schema["required"]):
-        raise ValueError(f"input must have exactly these fields: {schema['required']}")
+    """Every required field, and no field that the schema does not list."""
+    if not isinstance(task_input, dict) or not (
+            set(schema["required"]) <= set(task_input) <= set(schema["properties"])):
+        raise ValueError(f"input must have these fields: {schema['required']}, and may have"
+                         f" only these: {sorted(schema['properties'])}")
     for name, value in task_input.items():
         if type(value) is not TYPES[schema["properties"][name]["type"]]:
             raise ValueError(f"{name} must be of type {schema['properties'][name]['type']}")
 
 
 class PartlyMade(Exception):
-    """Something went wrong after the yes, so the change may be made, or half made."""
+    """Something went wrong after the yes, so the change may be made, or half made. Its text
+    is shown, but only `saved`, fixed words with the kind of error, goes in the database."""
+
+    def __init__(self, text, kind):
+        super().__init__(text)
+        self.saved = passed.failed(kind)
 
 
 def _identity(path):
@@ -155,7 +163,7 @@ def _change(capability, db, task_input, send, typed):
         _restore(capability, old_result, send)
         raise
     except PartlyMade as error:
-        _save_test(capability, code, str(error), send)
+        _save_test(capability, code, error.saved, send)  # the text may hold the old setting
         raise
     try:                # its real changes, each checked by apply, are its tests
         same = passed.fingerprint() == code
@@ -229,7 +237,7 @@ def _one_step(capability, plan, code, tested, send, level):
         with sandbox.making(capability, [real for real, *_ in before]):
             if not capability.files_only:
                 try:    # saved first, so a crash in the middle does not leave an old pass
-                    save_test(capability.name, code, "the change did not finish")
+                    save_test(capability.name, code, passed.STOPPED)
                 except sqlite3.Error as error:
                     raise NoAnswer(f"I could not use my database, so I changed nothing: {error}")
             try:
@@ -237,10 +245,10 @@ def _one_step(capability, plan, code, tested, send, level):
             except NoAnswer:
                 raise           # it changed nothing, and says why
             except BaseException as error:
-                failure = f"{type(error).__name__}: {error}"
+                failure, kind = f"{type(error).__name__}: {error}", type(error).__name__
     if failure:
         where = f" Look at: {', '.join(planned.paths)}." if planned.paths else ""
-        raise PartlyMade(f"{MAYBE}{where} {failure}")
+        raise PartlyMade(f"{MAYBE}{where} {failure}", kind)
     if planned.notepad:         # only now: the file was read back and is right
         result["notepad"] = note.open_in_notepad(notepad, planned.paths[0])
     return planned, result

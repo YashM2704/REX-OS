@@ -122,15 +122,25 @@ class Worker(unittest.TestCase):
                     Capability("x", "", {}, risk, 1, None, level=level, **back)
 
     def test_level_1_puts_back_the_state_it_read_first(self):
+        """Only if the setting is still as REX's change left it: if_still."""
         for name, result, back in [
-                ("bluetooth_set", {"old": "On", "new": "Off"}, {"state": "on"}),
-                ("bluetooth_set", {"old": "Off", "new": "On"}, {"state": "off"}),
+                ("bluetooth_set", {"old": "On", "new": "Off"}, {"state": "on", "if_still": "off"}),
+                ("bluetooth_set", {"old": "Off", "new": "On"}, {"state": "off", "if_still": "on"}),
                 ("theme_set", {"old": {"apps": "light", "windows": "dark"},
                                "new": {"apps": "dark", "windows": "dark"}},
-                 {"apps": "light", "windows": "dark"})]:
+                 {"apps": "light", "windows": "dark",
+                  "if_still": {"apps": "dark", "windows": "dark"}})]:
             capability = CAPABILITIES[name]
             self.assertEqual(capability.undo(result), back)
             worker.check_input(capability.input_schema, back)
+
+    def test_an_input_may_leave_out_only_what_is_not_required(self):
+        schema = CAPABILITIES["theme_set"].input_schema
+        worker.check_input(schema, {"apps": "dark", "windows": "dark"})
+        for wrong in ({"apps": "dark"}, {"apps": "dark", "windows": "dark", "colour": "red"},
+                      {"apps": "dark", "windows": "dark", "if_still": "dark"}, ["apps"]):
+            with self.assertRaises(ValueError, msg=wrong):
+                worker.check_input(schema, wrong)
 
     def test_size_is_saved_and_checked(self):
         self.programs(App=self.app)

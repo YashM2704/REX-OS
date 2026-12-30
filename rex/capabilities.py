@@ -54,7 +54,8 @@ class Capability:
                                 # can be tested in a throwaway folder without a yes
     level: int = 3              # the approval level of a change. See the top of this file
     undo: Callable = None       # level 1 only: undo(result) is the input that puts back the
-                                # state that the change read first
+                                # state that the change read first, if_still the setting is
+                                # as the change left it. Else it changes nothing
 
     def __post_init__(self):
         if self.risk not in RISKS:
@@ -151,10 +152,13 @@ CAPABILITIES = {c.name: c for c in [
         name="bluetooth_set",
         description="Turn Bluetooth on or off.",
         input_schema={"type": "object", "properties": {
-                          "state": {"type": "string", "description": "on or off"}},
+                          "state": {"type": "string", "description": "on or off"},
+                          "if_still": {"type": "string", "description":
+                                       "for Undo: change nothing unless it is still this"}},
                       "required": ["state"], "additionalProperties": False},
         risk="write", tier=1, run=bluetooth.bluetooth_set, level=1,
-        undo=lambda result: {"state": result["old"].lower()}),
+        undo=lambda result: {"state": result["old"].lower(),
+                             "if_still": result["new"].lower()}),
     Capability(
         name="theme_state",
         description="Say whether apps and Windows use light or dark mode.",
@@ -164,10 +168,12 @@ CAPABILITIES = {c.name: c for c in [
         description="Switch apps and Windows to light or dark mode.",
         input_schema={"type": "object", "properties": {
                           "apps": {"type": "string", "description": "light or dark"},
-                          "windows": {"type": "string", "description": "light or dark"}},
+                          "windows": {"type": "string", "description": "light or dark"},
+                          "if_still": {"type": "object", "description":
+                                       "for Undo: change nothing unless both are still this"}},
                       "required": ["apps", "windows"], "additionalProperties": False},
         risk="write", tier=1, run=theme.theme_set, level=1,
-        undo=lambda result: dict(result["old"])),
+        undo=lambda result: {**result["old"], "if_still": dict(result["new"])}),
     Capability(
         name="program_version",
         description="Say which version of a program is installed.",

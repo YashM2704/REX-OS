@@ -54,6 +54,13 @@ def bluetooth_set(db, task_input, report):
     if not apps_may_control():
         raise NoAnswer(DENIED)
     old = read()
+    if "if_still" in task_input:    # Undo: only if it is still as my change left it
+        still = {"on": "On", "off": "Off"}.get(task_input["if_still"])
+        if still is None:
+            raise NoAnswer("Bluetooth can only be on or off")
+        if old != still:
+            raise NoAnswer(f"Bluetooth was switched after my change, so Undo changed nothing."
+                           f" It is {old} now")
     if old == want:
         raise NoAnswer(f"Bluetooth is already {want}, so I changed nothing")
 

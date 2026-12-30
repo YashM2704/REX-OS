@@ -191,6 +191,21 @@ class Bluetooth(Setting):
                     self.switch(state, **options)
                 self.assertEqual(set(self.ran) - {"read"}, set())
 
+    def test_undo_changes_nothing_if_bluetooth_was_switched_since(self):
+        undo = CAPABILITIES["bluetooth_set"].undo(self.switch())    # REX turned it on
+        self.state, self.ran = "Off", []                            # and you turned it off
+        with self.assertRaisesRegex(NoAnswer, "switched after my change, so Undo changed"
+                                              " nothing. It is Off now"):
+            self.change("bluetooth_set", undo)
+        self.state = "On"           # switched while the window was open
+        with self.assertRaisesRegex(NoAnswer, "while I was asking"):
+            self.change("bluetooth_set", undo, while_asking=lambda: vars(self).update(state="Off"))
+        self.assertEqual(set(self.ran) - {"read"}, set())
+        self.state = "On"           # as REX left it
+        self.assertEqual(self.change("bluetooth_set", undo), {"old": "On", "new": "Off"})
+        with self.assertRaisesRegex(NoAnswer, "only be on or off"):
+            self.change("bluetooth_set", {"state": "on", "if_still": "maybe"})
+
     def test_windows_does_not_let_apps_control_it(self):
         with mock.patch.object(bluetooth, "apps_may_control", lambda: False):
             with self.assertRaisesRegex(NoAnswer, "does not let apps"):
@@ -212,6 +227,7 @@ class Bluetooth(Setting):
                                         "should be Off, but Windows still says On$"):
                 self.switch("off")
             self.assertFalse(self.passed("bluetooth_set"))
+            self.assertEqual(self.saved()[3], f"{passed.FAILED} (OSError)")  # not the setting
 
     def test_a_state_it_can_not_read_afterwards(self):
         real = powershell.run
@@ -235,7 +251,7 @@ class Bluetooth(Setting):
             return passed.saved(db, "bluetooth_set")
 
     def test_no_answer_after_the_yes_leaves_the_saved_result_alone(self):
-        old = ("bluetooth_set", "old code", 0, "a real reason", "2026-01-01 00:00:00")
+        old = ("bluetooth_set", "old code", 0, passed.STOPPED, "2026-01-01 00:00:00")
         good = ("bluetooth_set", passed.fingerprint(), 1, None, "2026-01-01 00:00:00")
         for row in (None, old, good):
             with closing(store.connect(self.database)) as db:
@@ -344,8 +360,27 @@ class Theme(Setting):
     def test_a_value_that_does_not_stick_is_a_failure(self):
         self.registry.stuck = (WINDOWS,)
         with self.assertRaisesRegex(worker.PartlyMade, "may be made.*should be.*rex.theme dark dark"):
-            self.switch()
+            self.switch()          # all of it is shown, but only fixed words are saved
         self.assertFalse(self.passed("theme_set"))
+        with closing(store.connect(self.database)) as db:
+            self.assertEqual(passed.saved(db, "theme_set")[3], f"{passed.FAILED} (OSError)")
+
+    def test_undo_changes_nothing_if_a_value_was_changed_since(self):
+        self.registry.values[WINDOWS] = (1, 4)                      # apps dark, Windows light
+        undo = CAPABILITIES["theme_set"].undo(self.switch("dark", "dark"))
+        for since in ({WINDOWS: (1, 4)}, {APPS: (1, 4), WINDOWS: (1, 4)}):  # one, or both
+            self.registry.values, self.registry.written = {APPS: (0, 4), WINDOWS: (0, 4),
+                                                           **since}, []
+            with self.assertRaisesRegex(NoAnswer, "changed after my change, so Undo changed"
+                                                  " nothing"):
+                self.change("theme_set", undo)
+            self.assertEqual(self.registry.written, [])
+        self.registry.values = {APPS: (0, 4), WINDOWS: (0, 4)}      # as REX left it
+        self.change("theme_set", undo)
+        self.assertEqual(self.registry.values, {APPS: (0, 4), WINDOWS: (1, 4)})
+        for still in ({"apps": "dark"}, {"apps": "dark", "windows": "blue"}):
+            with self.assertRaisesRegex(NoAnswer, "light or dark"):
+                self.change("theme_set", {"apps": "dark", "windows": "light", "if_still": still})
 
 
 class PutBack(unittest.TestCase):

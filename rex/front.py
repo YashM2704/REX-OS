@@ -323,8 +323,10 @@ class RealKeys:
 
     def __init__(self):
         self.records = collections.deque(maxlen=64)     # (when, keyboard, key)
-        # (when, mouse, down, up, which button, x, y on the screen)
+        # (when it was made, mouse, down, up, which button, x, y on the screen)
         self.clicks = collections.deque(maxlen=16)
+        self.focused = False    # do the box's words have the keyboard? Only then keys count
+        self.since = 0.0        # when the buttons that are there now were put there
         self.hwnd = self.tk_procedure = None
         self.procedure = _WINDOW_PROCEDURE(self._message)   # kept: Windows calls it
         self.hook = ctypes.cast(self.procedure, ctypes.c_void_p).value
@@ -335,33 +337,49 @@ class RealKeys:
         if hwnd == self.hwnd:
             return
         self.end()
+        if self.hwnd is not None:   # Tk did not get its window back: never hook again
+            return
         tk_procedure = _user32.SetWindowLongPtrW(hwnd, GWLP_WNDPROC, self.hook)
-        if tk_procedure:
+        if tk_procedure and tk_procedure != self.hook:  # never call itself as Tk's procedure
             self.hwnd, self.tk_procedure = hwnd, tk_procedure
             rawinput.listen(hwnd, (rawinput.KEYBOARD, rawinput.MOUSE), True)
 
     def end(self):
-        """Stop the Raw Input, and give Tk its window back."""
+        """Stop the Raw Input, and give Tk its window back. If Windows refuses that, Tk's
+        window still runs through this procedure, which then keeps what it needs for it."""
         if self.hwnd is None:
             return
         rawinput.listen(self.hwnd, (rawinput.KEYBOARD, rawinput.MOUSE), False)
-        if win32gui.IsWindow(self.hwnd):
-            _user32.SetWindowLongPtrW(self.hwnd, GWLP_WNDPROC, self.tk_procedure)
-        self.hwnd = None
         self.records.clear()
         self.clicks.clear()
+        self.focused = False
+        if win32gui.IsWindow(self.hwnd) and not _user32.SetWindowLongPtrW(
+                self.hwnd, GWLP_WNDPROC, self.tk_procedure):
+            return
+        self.hwnd = self.tk_procedure = None
+
+    def focus(self, on):
+        """The box's words got the keyboard, or lost it to a button or another window. A key
+        record is kept only while they have it, so a key typed elsewhere can't count for them."""
+        self.focused = on
+        if not on:
+            self.records.clear()
 
     def _message(self, hwnd, message, wparam, lparam):
         if message == rawinput.WM_INPUT:
             with contextlib.suppress(Exception):    # a record that can't be read matches no key
                 key = rawinput.read_key(lparam)
                 mouse = None if key else rawinput.read_mouse(lparam)
-                if key and key[2]:
+                if key and key[2] and self.focused:
                     self.records.append((time.monotonic(), key[0], key[1]))
                 elif mouse and (mouse[1] or mouse[2]):     # a move is no click
                     place = _message_place()
                     if _window_at(place) == self.hwnd:  # not a click on a window over the box
-                        self.clicks.append((time.monotonic(), *mouse, *place))
+                        made = time.monotonic() - rawinput.waited()
+                        self.clicks.append((made, *mouse, *place))
+        elif message == win32con.WM_ACTIVATE and wparam & 0xFFFF == win32con.WA_INACTIVE:
+            self.records.clear()            # another window is the active one now
+            self.clicks.clear()
         return _user32.CallWindowProcW(self.tk_procedure, hwnd, message, wparam, lparam)
 
     def real(self, key):
@@ -386,7 +404,9 @@ class RealKeys:
         while self.clicks and now - self.clicks[0][0] > MATCH_SECONDS:
             self.clicks.popleft()
         left, top, right, bottom = box
-        for place, (_, mouse, went_down, went_up, button, x, y) in enumerate(self.clicks):
+        for place, (made, mouse, went_down, went_up, button, x, y) in enumerate(self.clicks):
+            if made < self.since:   # made before the buttons that are there now
+                continue
             if (went_down if down else went_up) and left <= x < right and top <= y < bottom:
                 for _ in range(place + 1):
                     self.clicks.popleft()
@@ -431,6 +451,8 @@ class Box:
         for paste in ("<<Paste>>", "<<PasteSelection>>", "<Insert>"):   # Insert puts in
             self.entry.bind(paste, self.pasted)                         # what is selected
         self.entry.bind("<Tab>", self.tab)
+        self.entry.bind("<FocusIn>", self.focus_in)
+        self.entry.bind("<FocusOut>", self.focus_out)
         self.buttons = tk.Frame(root)
         self.buttons.pack(fill="x", padx=12, pady=4)
         frame = tk.Frame(root)
@@ -453,6 +475,10 @@ class Box:
         self.output.config(state="disabled")
 
     def offer(self, jobs):
+        # A click, or a press, made before these buttons were there is not for them.
+        self.keys.clicks.clear()
+        self.keys.since = time.monotonic()
+        self.pressed = self.clicked = None
         for button in self.buttons.winfo_children():
             button.destroy()
         self.buttons.config(height=1)       # an empty frame does not shrink by itself
@@ -559,6 +585,9 @@ class Box:
             self.stop()
             return
         self.say(f"Something went wrong inside REX: {kind.__name__}")
+        # It may have stopped a check halfway: what it had found does not count.
+        self.pressed = self.clicked = None
+        self.key_real, self.untyped = False, True
         if not self.changing():
             self.drop_job()
 
@@ -569,16 +598,21 @@ class Box:
 
     def key_first(self, event):
         """Before Tk handles a key in the box: was it real, and did anything else change the
-        words since the last key?"""
+        words since the last key? Untrusted until the check has worked: if it raises, Tk
+        still goes on with the key."""
+        self.key_real = False
+        if self.entry.cget("state") != "normal":
+            # A locked box takes no words, so no key matches. A real key still uses up its
+            # record, or a program's key of the same code could get it after the unlock.
+            self.keys.real(event.keycode)
+            return
         words = self.entry.get("1.0", "end-1c")
-        if not words:
-            self.untyped = False        # new words: nothing of the old ones is left
-        elif self.entry.edit_modified():
-            self.untyped = True
+        # New words: nothing of the old ones is left.
+        before = bool(words) and (self.untyped or self.entry.edit_modified())
+        self.untyped = True
         self.length = len(words)
-        self.key_real = self.keys.real(event.keycode)
-        if not self.key_real:
-            self.untyped = True
+        real = self.keys.real(event.keycode)
+        self.key_real, self.untyped = real, before or not real
 
     def key_last(self, event):
         """After Tk handled a key: what it changed came from that key, unless it put in more
@@ -600,6 +634,12 @@ class Box:
     def pasted(self, event=None):
         self.untyped = True
 
+    def focus_in(self, event=None):
+        self.keys.focus(True)
+
+    def focus_out(self, event=None):
+        self.keys.focus(False)
+
     def tally(self):
         """For the try-out: counts only, never the words."""
         return (f"Requests sent: {sum(self.sent.values())}. Typed: {self.sent['typed']}."
@@ -608,7 +648,9 @@ class Box:
     def submit(self, event=None):
         if self.entry.edit_modified():
             self.untyped = True
-        self.typed = event is not None and not self.untyped     # the Enter was checked first
+        # The Enter was checked first, and that check counts for this one sending only.
+        self.typed = event is not None and self.key_real and not self.untyped
+        self.key_real = False
         if self.trying:
             self.sent["typed" if self.typed else "not typed"] += 1
             self.say(TYPED if self.typed else NOT_TYPED)

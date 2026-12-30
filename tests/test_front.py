@@ -27,6 +27,7 @@ from rex.capabilities import CAPABILITIES
 sys.path.insert(0, str(Path(__file__).parent))
 from test_router import Look  # noqa: E402
 from typed_requests import CLEAR, NO_JOB, UNSURE  # noqa: E402
+import desktop  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 TEST_SHORTCUT = ("Ctrl+Alt+Shift+F23",
@@ -88,6 +89,7 @@ class Boxed(unittest.TestCase):
             return Look()
         self.box = front.Box(self.root, self.start, make_look)
         self.box.open(5)
+        self.box.focus_in()     # what Tk does when the box has the keyboard. Not here: hidden
 
     def end(self):
         if self.alive():
@@ -361,6 +363,119 @@ class RealKeys(Boxed):
         button.invoke()
         self.assertIs(self.flags[-1], False)
 
+    def test_a_key_check_that_breaks_counts_as_not_typed(self):
+        """If the check of a key raises, Tk reports it and still runs the key's other
+        bindings: the key goes into the box, and an Enter is still sent."""
+        def breaks():
+            return mock.patch.object(self.box.keys, "real", side_effect=OSError("no list"))
+        self.write("turn bluetooth o")
+        self.heard(ord("N"))
+        event = mock.Mock(keycode=ord("N"), char="n")
+        with breaks(), self.assertRaises(OSError):
+            self.box.key_first(event)
+        self.box.entry.insert("insert", "n")        # Tk goes on with the key all the same
+        self.box.key_last(event)
+        self.assertIs(self.enter(), False)
+        self.answer({"status": "no_answer", "reason": "x"})
+        self.box.clear()
+        self.write("turn bluetooth on")             # now the Enter's own check breaks
+        self.heard(ENTER)
+        event = mock.Mock(keycode=ENTER, char="\r")
+        with breaks(), self.assertRaises(OSError):
+            self.box.key_first(event)
+        self.box.submit(event)
+        self.assertIs(self.box.typed, False)
+        self.answer({"status": "no_answer", "reason": "x"})
+        self.box.clear()
+        self.write("turn bluetooth on")             # an Enter's check counts once
+        self.assertIs(self.enter(), True)
+        self.answer({"status": "no_answer", "reason": "x"})
+        self.box.submit(mock.Mock(keycode=ENTER, char="\r"))
+        self.assertIs(self.box.typed, False)
+
+    def test_an_error_forgets_the_checks_at_hand(self):
+        self.box.pressed, self.box.clicked, self.box.key_real = (1, 2), (1, 2), True
+        self.box.error(ValueError, ValueError("x"), None)
+        self.assertEqual((self.box.pressed, self.box.clicked, self.box.key_real,
+                          self.box.untyped), (None, None, False, True))
+
+    def test_keys_count_only_while_the_words_have_the_keyboard(self):
+        keys, hwnd = self.box.keys, self.box.keys.hwnd
+        self.assertIn("focus_in", self.box.entry.bind("<FocusIn>"))
+        self.assertIn("focus_out", self.box.entry.bind("<FocusOut>"))
+        with mock.patch.object(front.rawinput, "read_key", lambda _: (KEYBOARD, 0x41, True)):
+            self.box.focus_out()                    # a button in the box has the keyboard
+            win32gui.PostMessage(hwnd, front.rawinput.WM_INPUT, 0, 0)
+            self.root.update()
+            self.assertEqual(len(keys.records), 0)
+            self.box.focus_in()
+            win32gui.PostMessage(hwnd, front.rawinput.WM_INPUT, 0, 0)
+            self.root.update()
+            self.assertEqual(len(keys.records), 1)
+        self.mouse(True, (0, 0))
+        self.box.focus_out()                        # key records go, clicks stay
+        self.assertEqual((len(keys.records), len(keys.clicks)), (0, 1))
+        self.box.focus_in()
+        self.heard(0x41)
+        keys._message(hwnd, win32con.WM_ACTIVATE, win32con.WA_INACTIVE, 0)  # another window
+        self.assertEqual((len(keys.records), len(keys.clicks)), (0, 0))
+        self.box.focus_in()
+        self.box.entry.config(state="disabled")     # while a job runs, no key matches
+        self.box.key_real = True                    # nor counts a check from before
+        self.heard(ENTER)
+        self.box.key_first(mock.Mock(keycode=ENTER, char="\r"))
+        self.assertIs(self.box.key_real, False)
+        self.box.unlock()       # the real Enter's record went with it: no other key gets it
+        self.box.key_first(mock.Mock(keycode=ENTER, char="\r"))
+        self.assertIs(self.box.key_real, False)
+
+    def test_a_click_made_before_the_buttons_were_there_does_not_count(self):
+        self.write("turn on bluetooth tomorrow")
+        self.enter()
+        button, = self.box.buttons.winfo_children()
+        at, since = front.screen_box(button)[:2], self.box.keys.since
+        for when, down in ((since - 0.05, True), (since - 0.04, False)):    # made before
+            self.box.keys.clicks.append((when, MOUSE, down, not down, front.rawinput.LEFT, *at))
+        self.click(button, real=False)
+        self.assertIs(self.flags[-1], False)
+        self.box.pressed, self.box.clicked = (button, (MOUSE, 1)), (button, time.monotonic())
+        self.mouse(True, at)
+        self.box.offer(())                          # new buttons: what was at hand goes
+        self.assertEqual((self.box.pressed, self.box.clicked, len(self.box.keys.clicks)),
+                         (None, None, 0))
+        hwnd = self.box.keys.hwnd                   # a record keeps when it was made
+        with mock.patch.object(front.rawinput, "read_key", lambda _: None), \
+                mock.patch.object(front.rawinput, "read_mouse",
+                                  lambda _: (MOUSE, True, False, front.rawinput.LEFT)), \
+                mock.patch.object(front.rawinput, "waited", lambda: 0.3), \
+                mock.patch.object(front, "_window_at", lambda point: hwnd):
+            now = time.monotonic()
+            win32gui.PostMessage(hwnd, front.rawinput.WM_INPUT, 0, 0)
+            self.root.update()
+        self.assertLess(self.box.keys.clicks[-1][0], now - 0.25)
+
+    def test_if_tk_can_not_get_its_window_back_nothing_is_hooked_again(self):
+        keys, hwnd = self.box.keys, self.box.keys.hwnd
+        tk_procedure, calls = keys.tk_procedure, []
+        self.addCleanup(keys.end)       # the real one, so Tk gets its window back
+
+        def refused(window, index, procedure):
+            calls.append(procedure)
+            return 0
+        self.heard(0x41)
+        with mock.patch.object(front._user32, "SetWindowLongPtrW", refused):
+            keys.end()
+            self.assertEqual((keys.hwnd, keys.tk_procedure, len(keys.records)),
+                             (hwnd, tk_procedure, 0))
+            keys.begin(hwnd + 1)        # another window, or the same one again
+            keys.begin(hwnd)
+        self.assertNotIn(keys.hook, calls)
+        keys.end()
+        self.assertEqual((keys.hwnd, keys.tk_procedure), (None, None))
+        with mock.patch.object(front._user32, "SetWindowLongPtrW", lambda *a: keys.hook):
+            keys.begin(hwnd)            # it says the window runs through this hook already
+        self.assertEqual((keys.hwnd, keys.tk_procedure), (None, None))
+
     def test_the_worker_gets_the_database_that_the_test_named(self):
         self.write("turn bluetooth on")
         self.enter()
@@ -397,7 +512,7 @@ class RealKeys(Boxed):
         undo, = self.box.buttons.winfo_children()
         self.assertTrue(undo["text"].startswith("Undo"))
         self.click(undo)
-        self.assertEqual(self.started[-1], ("bluetooth_set", {"state": "off"}))
+        self.assertEqual(self.started[-1], ("bluetooth_set", {"state": "off", "if_still": "on"}))
         self.assertIs(self.flags[-1], True)     # Undo has the same checks
         self.answer({"status": "done", "result": {"old": "On", "new": "Off"}})
         undo, = self.box.buttons.winfo_children()
@@ -413,7 +528,8 @@ class RealKeys(Boxed):
                                                   "new": {"apps": "dark", "windows": "dark"}}})
         undo, = self.box.buttons.winfo_children()
         self.click(undo)
-        self.assertEqual(self.started[-1], ("theme_set", {"apps": "dark", "windows": "light"}))
+        self.assertEqual(self.started[-1], ("theme_set", {
+            "apps": "dark", "windows": "light", "if_still": {"apps": "dark", "windows": "dark"}}))
 
     def heard(self, code, keyboard=KEYBOARD, age=0.0):
         """Windows' Raw Input record for a key, as the box's window hears it."""
@@ -913,6 +1029,24 @@ class Rules(unittest.TestCase):
                     names.add((node.module or "").split(".")[-1])
             self.assertEqual({"approve", "sandbox", "probe", "passed", "test_change"} & names,
                              set(), name)
+
+
+
+@unittest.skipUnless(desktop.ON, "opens the box and gives it the keyboard")
+class RealFocus(unittest.TestCase):
+    """The box on the screen. It takes the keyboard for a moment: don't type while it runs."""
+
+    def test_the_words_get_the_keyboard_when_the_box_opens(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        box = front.Box(root, start=lambda *a: self.fail("a job started"))
+        self.addCleanup(box.keys.end)
+        box.open(0)
+        end = time.monotonic() + 5
+        while not box.keys.focused and time.monotonic() < end:
+            root.update()
+            time.sleep(0.02)
+        self.assertTrue(box.keys.focused)
 
 
 if __name__ == "__main__":

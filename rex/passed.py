@@ -1,5 +1,10 @@
-"""Which capabilities passed their test on this computer, with exactly the code of today."""
+"""Which capabilities passed their test on this computer, with exactly the code of today.
+
+A failed change saves only fixed words as its reason, never the error's own text: that can hold
+the setting from before, and the old state is kept in memory only.
+"""
 import hashlib
+import re
 import sys
 import winreg
 from datetime import datetime
@@ -7,6 +12,8 @@ from importlib.metadata import version
 from pathlib import Path
 
 DATABASE = Path(__file__).resolve().parent.parent / "knowledge" / "rex.db"
+STOPPED = "the change did not finish"     # saved before a change, in case REX stops inside it
+FAILED = "it failed after the yes"        # then the kind of error, such as (OSError)
 
 
 def windows_version():
@@ -38,7 +45,32 @@ def saved(db, name):
     return db.execute("SELECT * FROM test_result WHERE capability = ?", (name,)).fetchone()
 
 
+def failed(kind):
+    """The reason saved for a change that failed after the yes, with this kind of error."""
+    return f"{FAILED} ({kind})"
+
+
+def fixed(reason):
+    """Is this one of the reasons that a change saves now, with no setting in it?"""
+    return reason == STOPPED or re.fullmatch(re.escape(FAILED) + r"( \(\w+\))?", reason)
+
+
+def clean(db, names):
+    """An older REX saved the error's text as the reason of a failed change, and it could hold
+    the setting from before. These changes keep only fixed words. Writes only if one did not."""
+    old = [name for name, reason in db.execute(
+        "SELECT capability, reason FROM test_result WHERE NOT passed AND reason IS NOT NULL")
+        if name in names and not fixed(reason)]
+    if old:
+        with db:
+            db.executemany("UPDATE test_result SET reason = ? WHERE capability = ?",
+                           [(FAILED, name) for name in old])
+
+
 def restore(db, name, row):
+    """Put back a saved result, with only fixed words in a failure's reason."""
+    if row and not row[2] and row[3] is not None and not fixed(row[3]):
+        row = (*row[:3], FAILED, *row[4:])
     with db:
         db.execute("DELETE FROM test_result WHERE capability = ?", (name,))
         if row:

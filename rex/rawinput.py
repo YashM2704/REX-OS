@@ -65,6 +65,15 @@ _user32.GetRawInputDeviceList.restype = wintypes.UINT
 _user32.RegisterRawInputDevices.argtypes = [ctypes.POINTER(_Device), wintypes.UINT,
                                             wintypes.UINT]
 _GetSystemMetrics = _user32.GetSystemMetrics
+_user32.GetMessageTime.restype = wintypes.LONG
+_GetTickCount = ctypes.WinDLL("kernel32").GetTickCount
+_GetTickCount.restype = wintypes.DWORD
+
+
+def waited():
+    """How long the message handled now waited, in seconds, from when Windows made it. Both
+    clocks are milliseconds that start again after 49.7 days, so only their difference counts."""
+    return ((_GetTickCount() - _user32.GetMessageTime()) & 0xFFFFFFFF) / 1000
 
 
 def _swapped():

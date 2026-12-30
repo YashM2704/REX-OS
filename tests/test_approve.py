@@ -297,6 +297,15 @@ class Clicks(unittest.TestCase):
     """The window's own code with a made-up clock, mouse and pointer. No window opens, and
     the real mouse is never moved."""
 
+    def test_how_long_a_message_waited_is_right_when_the_clock_starts_again(self):
+        for tick, made, waited in ((5000, 4000, 1.0), (5, -10, 0.015),     # -10 is 2**32 - 10
+                                   (2**31 + 5, 2**31 + 1, 0.004)):         # past the sign
+            made = made - 2**32 if made >= 2**31 else made                 # a LONG, as given
+            with mock.patch.object(rawinput, "_GetTickCount", lambda: tick), \
+                 mock.patch.object(rawinput._user32, "GetMessageTime", lambda: made):
+                self.assertAlmostEqual(rawinput.waited(), waited)
+        self.assertIs(approve._queued, rawinput.waited)     # one clock for both
+
     def test_a_click_record_is_read_as_windows_lays_it_out(self):
         self.assertEqual(rawinput._RawMouse.buttons.offset, rawinput.HEADER + 4)
         self.assertEqual(ctypes.sizeof(rawinput._RawMouse), rawinput.HEADER + 24)

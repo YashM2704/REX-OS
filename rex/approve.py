@@ -45,7 +45,7 @@ import winerror
 
 from rex.files import NoAnswer
 from rex.rawinput import (KEYBOARD, MOUSE, WM_INPUT, keyboards, listen, mice, read_key,
-                          read_mouse)
+                          read_mouse, waited)
 
 SECONDS = 300       # no answer in this time means no
 SETTLE = 1.0        # keys in the first second don't count: they were meant for another window.
@@ -82,16 +82,8 @@ _DwmGetWindowAttribute = ctypes.WinDLL("dwmapi").DwmGetWindowAttribute
 _DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, wintypes.LPVOID,
                                    wintypes.DWORD]
 DWMWA_CLOAKED = 14
-_user32.GetMessageTime.restype = wintypes.LONG
 _user32.GetMessagePos.restype = wintypes.DWORD
-_GetTickCount = ctypes.WinDLL("kernel32").GetTickCount
-_GetTickCount.restype = wintypes.DWORD
-
-
-def _queued():
-    """How long the message handled now waited for this window, in seconds. So a key counts
-    from when it was pressed, not from when the window got to it."""
-    return ((_GetTickCount() - _user32.GetMessageTime()) & 0xFFFFFFFF) / 1000
+_queued = waited    # how long the message handled now waited, so a key counts from its press
 
 
 def _pointer():
