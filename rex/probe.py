@@ -1,15 +1,15 @@
-"""Test every capability on this computer, and remember which ones passed.
+"""Test the capabilities that can be tested on this computer, and remember which passed.
 
 It tests the 11 jobs that read and the one change that touches only files, 12 of the 16.
 Seven of the reading jobs, and the note, get a throwaway folder with a known answer. The other
 four read this computer as it is, and change nothing: Bluetooth, light or dark mode, and the
-installed versions of Epic and orthix. Your own files and windows are not used. The four other
+installed versions of Epic and orthix. No other file or window of yours is used. The four other
 changes are never tested here: their first real change, made with your yes, is their test.
 
 A pass is tied to a fingerprint of REX's code and the versions of Python, pywin32 and
 Windows, including its monthly updates. If any of them changes, the pass no longer counts.
 
-Run:  python -m rex.probe           test everything and save the results
+Run:  python -m rex.probe           test the 12 and save the results
       python -m rex.probe --show    only show what is saved
 """
 import os
@@ -72,7 +72,7 @@ PROBES = {
     "largest_items": (lambda app: {"folder": str(app)},
                       lambda r: (r["total"]["bytes"], r["files"][0]["bytes"],
                                  r["folders"][0]["bytes"]) == (340 + CODE, 300, 40)),
-    # The test never opens Notepad: only worker.change does that, after a typed code.
+    # The test never opens Notepad: only worker.change does that, after your yes.
     "desktop_note": (lambda folder: {"name": "WHO ARE YOU.txt", "text": "WHO ARE YOU"},
                      lambda folder, r: [(p.name, p.read_bytes()) for p in folder.iterdir()]
                      == [("WHO ARE YOU.txt", b"WHO ARE YOU")] and r["bytes"] == 11),

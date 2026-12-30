@@ -7,9 +7,11 @@ operates your programs when you ask it to.
 
 Windows already publishes almost everything about itself — the registry lists every
 installed program, COM type libraries list what those programs can be told to do,
-the NTFS index lists every file on the disk. REX reads that, tests it, and reports
-it. A language model is involved only where judgement is genuinely needed, which
-turns out to be a small part of the job.
+the NTFS index lists every file on the disk. The design is for REX to read that, test
+it and report it, and to use a language model only where judgement is genuinely
+needed, which should be a small part of the job. Today REX reads the registry, the type
+libraries, the folders and files that you ask about, the Recent folder and Windows Search.
+It does not read the NTFS index yet, and it uses no model.
 
 ## Status
 
@@ -19,12 +21,12 @@ package orthix). Part 1 of Phase 3.5, the box where you type a request, is built
 tested, but has not made a real change yet. The rest is specified, not built.** The
 Bluetooth and light mode switches were checked on screen, in both directions.
 
-What runs today is below. Most of it only reads from Windows, and the only files it writes
-are REX's own database and throwaway test files. Five commands can change something, and from
-the terminal each one asks you first: `rex.note`, `rex.bluetooth`, `rex.theme`, `rex.update`
-and `rex.package`. The box, `rex.front`, can start the same five changes. From the box, a
-Bluetooth or light and dark switch that you typed can be made at once, with Undo (see the
-approval levels below).
+What runs today is below. Most of it only reads from Windows. Five commands can change
+something, and from the terminal each one asks you first: `rex.note`, `rex.bluetooth`,
+`rex.theme`, `rex.update` and `rex.package`. Apart from those changes, the only files REX
+writes are its own database and throwaway test files. The box, `rex.front`, can start the
+same five changes. From the box, a Bluetooth or light and dark switch that you typed can be
+made at once, with Undo (see the approval levels below).
 
 - `python -m rex.discover` counts the installed programs and Store apps. Add `--list` to
   list them.
@@ -104,28 +106,33 @@ from there, never from whoever started the job.
   is at level 3 today; a new job starts there.
 - Level 2, the quick yes: the same window, with a Yes and a No button. Y, or a real click on
   Yes, is a yes. N, Esc, Enter and every other key are a no, except Shift and Caps Lock, which
-  are ignored. Enter is a no because it is the key people press most to send a message. A note on the Desktop, the Epic update and the
+  are ignored. In the first second it is different: see below. Enter is a no because it is
+  the key people press most to send a message. A note on the Desktop, the Epic update and the
   orthix install are level 2.
 - Level 1: Bluetooth on or off, and light or dark mode. From the box, such a change is made at
   once, with no window, and the box then offers Undo. Only when the request was typed on a
   keyboard that Windows names, with nothing put in another way (for a button: also pressed
-  with a real click), and only once the change has passed its test with today's code. Otherwise it gets
-  the quick yes. So does Bluetooth off, which may cut a Bluetooth keyboard or mouse, and so
-  does every change started from the terminal. Undo has the same checks, so Undo of
-  Bluetooth on asks with the quick yes. Undo puts back the state that REX read before its
+  with a real click), and only once the change has passed its test with today's code.
+  Otherwise it gets the quick yes. So does Bluetooth off, which may cut a Bluetooth keyboard
+  or mouse, and so does every change started from the terminal. Undo has the same checks, so
+  Undo of Bluetooth on asks with the quick yes. Undo puts back the state that REX read before its
   change, and only if the setting is still as REX left it: if you changed it since, Undo
   changes nothing and says so. What it puts back is kept in memory only. The Undo button
   goes when the box closes, and when you ask for something else.
 
 In the window, a key from no keyboard that Windows names is refused: it is no answer at
 all. No answer in 5 minutes means no, and nothing is remembered. REX says why it was a no.
-Keys and clicks in the first second after the window comes to the front don't count, except
-a no. Such a key from a keyboard that Windows names (but not Shift or Caps Lock), or a press
-from a mouse that Windows names, starts the second again.
-You can try the window with
-`python -m rex.approve` (the code) or `python -m rex.approve quick` (the quick yes), and the
-box's check of typed requests with `python -m rex.front keys`. None of them changes anything.
-Jobs that delete things are always refused until Windows Hello is built.
+
+In the first second after the window comes to the front, only a no counts: Esc, N in the
+quick yes, or a click on No. Every other key from a keyboard that Windows names is dropped,
+Enter too, and counts only once it is let go and pressed again. Such a key (but not Shift or
+Caps Lock), or a press from a mouse that Windows names, starts the second again. The same
+holds while another window is over the window (see below).
+
+You can try the window with `python -m rex.approve` (the code) or `python -m rex.approve
+quick` (the quick yes), and the box's check of typed requests with `python -m rex.front keys`.
+None of them changes anything. Destructive jobs, such as deleting, are always refused until
+Windows Hello is built.
 
 Tests: `python -m unittest discover tests`
 
@@ -156,17 +163,20 @@ Known limits of the approval window:
   Windows Hello would help here.
 - REX checks for a window over it in every pass of its loop, which waits 10 milliseconds
   between passes, and again at each key and at each click on Yes. A window that comes and goes
-  between two checks is not seen. Once a window over it has gone, the first second starts
-  again, a code typed so far is cleared, and a click on Yes counts only after the pointer has
-  left Yes.
-- A Y held down from before the window came up doesn't count until it is let go. That works
-  because the held Y repeats in the window's first second, so its repeat is held too. If no
-  repeat of it comes in that second (one way: Windows' slowest repeat delay, with Y pressed
-  just before the window came up), a tap of Y on a second keyboard could end the hold, and
-  the first keyboard's next repeat would count as a yes.
-- Automated tests show that fake key presses are refused. In them the window refuses every
-  key, real ones too, so a person has to test a real answer with `python -m rex.approve` and
-  `python -m rex.approve quick`.
+  between two checks is not seen. Each check that sees a window over it clears a code typed
+  so far and starts the first second again, so that second ends a second after the last such
+  check. If the pointer is on Yes at that check, it must leave Yes before a click counts.
+- A Y held down from before the window came up doesn't count until it is let go: Windows says
+  that Y is down when the window comes up. It doesn't say on which keyboard, so letting go of
+  Y on any keyboard that Windows names ends that. A repeat of the held Y that comes in the
+  window's first second is held for its own keyboard, and that keeps it from counting after
+  another keyboard lets go of Y. If no repeat of it comes in that second (one way: Windows'
+  slowest repeat delay, with Y pressed just before the window came up), a tap of Y on a
+  second keyboard could end the hold, and the first keyboard's next repeat would count as a
+  yes.
+- Automated tests show that fake key presses are refused. In the tests that send fake keys to
+  the real window, it is set so that no key counts, real ones too. So a person has to test a
+  real answer with `python -m rex.approve` and `python -m rex.approve quick`.
 
 How a change to files is tested without a yes: `rex.probe` runs it on a throwaway folder,
 in a separate process that can't start another program. Windows runs that process at "low
@@ -180,7 +190,8 @@ A change to a setting, Bluetooth or a program is never tested this way. Its firs
 change, made with your yes and then read back, counts as its test. If it fails after your
 yes, REX saves only fixed words and the kind of error, such as "it failed after the yes
 (OSError)". It never saves the error's own text, which could hold the setting from before.
-An older REX did: such a reason is rewritten the next time REX opens its database.
+An older REX did. The next time REX opens its database, such a reason is replaced by the
+fixed words alone, without the kind of error.
 
 Known limits of `rex.note`: its test uses a throwaway folder and never opens Notepad. REX
 starts `notepad.exe` from the Windows folder, but Windows 11 may pass that on to the
@@ -237,8 +248,9 @@ Known limits of `rex.front`, the box:
   becomes a question or "no job fits".
 - A request with a word such as "don't", "do not", "not", "never", "cannot" or "without" in
   it starts nothing, even if the word is only in the text of a note. A mistyped one, such as
-  "dotn", makes REX ask. "I can't" is let through only when it says what you can't do, such
-  as "i cant remember" or "i can't find": "i cant let you" still starts nothing.
+  "dotn", makes REX ask. "I can't", "I cannot" and "I couldn't" are let through only when they
+  say what you can't do, such as "i cant remember" or "i cannot find": "i cant let you" still
+  starts nothing.
 - It does one job at a time.
 - Your words are dropped when the box closes and never written anywhere, except text that you
   ask REX to save in a file. Python can't promise that the computer's memory is wiped.
@@ -249,13 +261,15 @@ Known limits of `rex.front`, the box:
 - Words from an input method (IME), pasted words, and keys from the on-screen keyboard count as
   not typed, so such a change gets the quick yes. A key counts only while the box's words
   have the keyboard, and a key whose check goes wrong counts as not typed. A click made
-  before the box's buttons appeared doesn't count for them. Whether every key of every keyboard is
-  matched has not been measured: `python -m rex.front keys` shows it, and starts no job.
+  before the box's buttons appeared doesn't count for them. Whether every key of every
+  keyboard is matched has not been measured: `python -m rex.front keys` shows it, and starts
+  no job.
 
 Known limits of `rex.probe`:
 
-- It tests REX's logic on made-up files. Windows Search and your real Recent list are not
-  part of it, so a pass does not prove that those two work.
+- Eight of its 12 tests use made-up files, and four read this computer as it is. Windows
+  Search and your real Recent list are not part of it, so a pass does not prove that those two
+  work.
 
 Known limits of "recent files":
 
@@ -336,11 +350,15 @@ Explorer:
    agent projects start at the last one because it demos well.
 3. **The model never writes commands.** It selects from a registry of typed
    functions, each with a declared risk tier. The worst a bad model output can do
-   is pick the wrong safe function.
+   is pick the wrong safe function. Today there is no model: fixed rules pick the job.
 4. **Every write is followed by a read.** Success is verified against actual state,
-   never assumed because a call returned without an error.
+   never assumed because a call returned without an error. Today not every write is read
+   back. For example, `rex.package` doesn't read back the marker file that it writes last,
+   and REX doesn't read back every test result that it saves in its own database.
 5. **Windows enforces the sandbox, not REX.** A program that polices its own
-   permissions is trusting the thing being policed.
+   permissions is trusting the thing being policed. Today Windows holds only the tests
+   that `rex.probe` runs at low integrity. While a job reads, plans or makes a change,
+   REX's own Python guard sets its limits, as described above.
 6. **No general knowledge.** Every phone already answers trivia, free and better. A
    small local model would be confidently wrong, and one confident wrong answer
    teaches people to distrust the answers that are actually exact.

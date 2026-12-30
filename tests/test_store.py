@@ -127,9 +127,11 @@ class Store(unittest.TestCase):
     def test_differences_notices_a_library_with_the_wrong_owner(self):
         """Who owns a library is saved too, so it is read back too: the kind of owner, and
         which program by its source and key."""
-        found = [APP, OTHER], {LIB: {OPEN, CLOSE}}, [(BROKEN, "file is missing")]
-        for wrong in ("UPDATE library SET program_id = (SELECT id FROM program WHERE key = 'other')"
-                      " WHERE guid = '{A}'",
+        mine = Program("HKCU", "app", "App", "1.0", "Me", "", False)    # the same key as APP
+        found = [APP, OTHER, mine], {LIB: {OPEN, CLOSE}}, [(BROKEN, "file is missing")]
+        to = ("UPDATE library SET program_id = (SELECT id FROM program WHERE {})"
+              " WHERE guid = '{{A}}'")
+        for wrong in (to.format("key = 'other'"), to.format("source = 'HKCU'"),
                       "UPDATE library SET owner = 'unknown', program_id = NULL WHERE guid = '{A}'",
                       "UPDATE library SET owner = 'windows' WHERE guid = '{B}'"):
             self.scan(*found)
