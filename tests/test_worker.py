@@ -3,6 +3,8 @@
 These start real worker processes on throwaway folders.
 """
 import _winapi
+import io
+import json
 import os
 import sqlite3
 import subprocess
@@ -133,6 +135,19 @@ class Worker(unittest.TestCase):
             capability = CAPABILITIES[name]
             self.assertEqual(capability.undo(result), back)
             worker.check_input(capability.input_schema, back)
+
+    def test_the_worker_hears_typed_only_for_true(self):
+        """What start sends the worker. Nothing is started."""
+        sent = []
+
+        class Popen:
+            def __init__(self, args, **options):
+                self.stdin = io.StringIO()
+                self.stdin.close = lambda: sent.append(self.stdin.getvalue())
+        with mock.patch.object(worker.subprocess, "Popen", Popen):
+            for typed, heard in ((True, True), (False, False), ("yes", False), (1, False)):
+                worker.start("bluetooth_set", {"state": "on"}, "rex.db", typed)
+                self.assertIs(json.loads(sent[-1])["typed"], heard, typed)
 
     def test_an_input_may_leave_out_only_what_is_not_required(self):
         schema = CAPABILITIES["theme_set"].input_schema

@@ -6,7 +6,9 @@ the "nothing saved" test, where a real worker looks for a file that does not exi
 """
 import _winapi
 import ast
+import contextlib
 import ctypes
+import gc
 import os
 import secrets
 import sys
@@ -97,6 +99,10 @@ class Boxed(unittest.TestCase):
             if self.box.timer:
                 self.root.after_cancel(self.box.timer)
             self.root.destroy()
+        # Tk must be freed in this thread. If a garbage collection in another one, such as a
+        # later test's reader, frees it, Tcl stops the whole run.
+        self.box = self.root = None
+        gc.collect()
 
     def alive(self):
         try:
@@ -114,8 +120,15 @@ class Boxed(unittest.TestCase):
         self.flags.append(typed)
         self.databases.append(database)
         self.process = Process()
-        self.addCleanup(self.process.go.set)    # so its thread ends with the test
+        self.addCleanup(self.finish, self.process)
         return self.process
+
+    def finish(self, process):
+        """Its thread ends with the test, before Tk goes, so it never holds Tk's last use."""
+        process.go.set()
+        for thread in threading.enumerate():
+            if thread.name.endswith("(_read)"):
+                thread.join(10)
 
     def type(self, text):
         self.box.entry.insert("1.0", text)
@@ -427,7 +440,10 @@ class RealKeys(Boxed):
         self.assertEqual((len(keys.records), len(keys.clicks)), (0, 1))
         self.box.focus_in()
         self.heard(0x41)
-        keys._message(hwnd, win32con.WM_ACTIVATE, win32con.WA_INACTIVE, 0)  # another window
+        with mock.patch.object(front._user32, "CallWindowProcW", lambda *a: 0):
+            # Another window is active now. Tk does not hear it here, or its own FocusOut
+            # could do what the box's code must do.
+            keys._message(hwnd, win32con.WM_ACTIVATE, win32con.WA_INACTIVE, 0)
         self.assertEqual((len(keys.records), len(keys.clicks), keys.focused), (0, 0, False))
         self.box.focus_in()
         self.box.entry.config(state="disabled")     # while a job runs, no key matches
@@ -454,11 +470,14 @@ class RealKeys(Boxed):
             self.assertIs(self.flags[-1], False)
             self.answer({"status": "no_answer", "reason": "x"})
         ticks, built = iter(range(1000, 2000)), []      # while the buttons are being made
-        pack = tk.Button.pack
+        pack, drawn = tk.Button.pack, self.box.buttons.update_idletasks
         with mock.patch.object(front.time, "monotonic", lambda: next(ticks)), \
                 mock.patch.object(tk.Button, "pack",
-                                  lambda *a, **k: (built.append(time.monotonic()), pack(*a, **k))):
+                                  lambda *a, **k: (built.append(time.monotonic()), pack(*a, **k))), \
+                mock.patch.object(self.box.buttons, "update_idletasks",
+                                  lambda: (drawn(), built.append(time.monotonic()))):
             self.box.offer((router.Job("bluetooth_set", {"state": "on"}, "Turn Bluetooth on"),))
+        self.assertEqual(len(built), 2)                 # one button, then drawn
         self.assertGreater(self.box.keys.since, max(built))
         self.box.pressed, self.box.clicked = (button, (MOUSE, 1)), (button, time.monotonic())
         self.mouse(True, at)
@@ -476,6 +495,51 @@ class RealKeys(Boxed):
             self.root.update()
         self.assertLess(self.box.keys.clicks[-1][0], now - 0.25)
 
+    def test_the_result_shows_even_if_undo_can_not_be_offered(self):
+        """The change is made: you must hear of it, whatever goes wrong with its Undo."""
+        self.write("turn bluetooth on")
+        self.enter()
+        offered = []
+        with mock.patch.object(self.box, "offer", lambda jobs: offered.append(jobs) or 1 / 0):
+            with contextlib.suppress(ZeroDivisionError):    # the stand-in worker ends first
+                self.answer({"status": "done", "result": {"old": "Off", "new": "On"}})
+        self.assertEqual(len(offered), 1)                       # it tried
+        self.assertIn("Read back: it is On now", self.output())
+
+    def test_old_records_go_even_when_no_key_or_click_comes(self):
+        keys, old = self.box.keys, time.monotonic() - 1
+        keys.records.append((old, KEYBOARD, 0x41))
+        self.heard(0x42)
+        keys.clicks.append((old, MOUSE, True, False, front.rawinput.LEFT, 0, 0))
+        self.mouse(True, (0, 0))
+        self.box.poll()
+        self.root.after_cancel(self.box.timer)
+        self.assertEqual([record[2] for record in keys.records], [0x42])
+        self.assertEqual(len(keys.clicks), 1)
+
+    def test_a_click_counts_only_inside_the_button(self):
+        """Each edge, for the press and the release apart. Right and bottom are outside."""
+        self.write("turn on bluetooth tomorrow")
+        self.enter()
+        button, = self.box.buttons.winfo_children()
+        left, top, right, bottom = front.screen_box(button)
+        inside = (right - 1, bottom - 1)
+        for outside in ((left - 1, top), (right, top), (left, top - 1), (left, bottom)):
+            for at, up_at in ((outside, inside), (inside, outside)):
+                self.box.keys.clicks.clear()
+                self.click(button, at=at, up_at=up_at, then=False)
+                self.assertIsNone(self.box.clicked, (at, up_at))
+        self.click(button, at=(left, top), up_at=inside, then=False)
+        self.assertIsNotNone(self.box.clicked)
+
+    def test_the_enter_checks_the_words_again(self):
+        """A second guard behind the key checks: words changed since the last key."""
+        self.write("turn bluetooth on")
+        self.box.key_real, self.box.untyped = True, False
+        self.box.entry.edit_modified(True)
+        self.box.submit(mock.Mock(keycode=ENTER, char="\r"))
+        self.assertIs(self.box.typed, False)
+
     def test_new_buttons_forget_the_clicks_before_them_even_if_making_them_fails(self):
         self.mouse(True, (0, 0))
         self.box.pressed = self.box.clicked = (1, 2)
@@ -486,6 +550,18 @@ class RealKeys(Boxed):
             self.box.offer((router.Job("bluetooth_set", {"state": "on"}, "Turn Bluetooth on"),))
         self.assertEqual((self.box.keys.since, len(self.box.keys.clicks), self.box.pressed,
                           self.box.clicked), (later, 0, None, None))
+        made, button = [], tk.Button
+
+        def second_fails(*args, **options):
+            if made:
+                raise tk.TclError("x")
+            made.append(button(*args, **options))
+            return made[-1]
+        jobs = [router.Job("bluetooth_set", {"state": state}, f"Turn Bluetooth {state}")
+                for state in ("on", "off")]
+        with mock.patch.object(front.tk, "Button", second_fails), self.assertRaises(tk.TclError):
+            self.box.offer(jobs)
+        self.assertEqual(self.box.buttons.winfo_children(), [])    # no half-made row
 
     def test_if_tk_can_not_get_its_window_back_nothing_is_hooked_again(self):
         keys, hwnd = self.box.keys, self.box.keys.hwnd
@@ -544,12 +620,13 @@ class RealKeys(Boxed):
         self.enter()
         self.answer({"status": "done", "result": {"old": "Off", "new": "On"}})
         undo, = self.box.buttons.winfo_children()
-        self.assertTrue(undo["text"].startswith("Undo"))
+        self.assertEqual(undo["text"], "Undo: turn Bluetooth off")
         self.click(undo)
         self.assertEqual(self.started[-1], ("bluetooth_set", {"state": "off", "if_still": "on"}))
         self.assertIs(self.flags[-1], True)     # Undo has the same checks
         self.answer({"status": "done", "result": {"old": "On", "new": "Off"}})
         undo, = self.box.buttons.winfo_children()
+        self.assertEqual(undo["text"], "Undo: turn Bluetooth on")   # what it does, every time
         undo.invoke()                           # pressed with no real click
         self.assertIs(self.flags[-1], False)
         self.answer({"status": "done", "result": {"old": "Off", "new": "On"}})
@@ -561,6 +638,11 @@ class RealKeys(Boxed):
         self.answer({"status": "done", "result": {"old": {"apps": "dark", "windows": "light"},
                                                   "new": {"apps": "dark", "windows": "dark"}}})
         undo, = self.box.buttons.winfo_children()
+        self.assertEqual(undo["text"], "Undo: apps dark, Windows light")
+        self.assertEqual(front.UNDO_SAYS["theme_set"]({"apps": "light", "windows": "light"}),
+                         "Undo: switch to light mode")
+        self.assertEqual(set(front.UNDO_SAYS),
+                         {name for name, job in CAPABILITIES.items() if job.level == 1})
         self.click(undo)
         self.assertEqual(self.started[-1], ("theme_set", {
             "apps": "dark", "windows": "light", "if_still": {"apps": "dark", "windows": "dark"}}))
@@ -697,7 +779,8 @@ class RealKeys(Boxed):
                              (MOUSE, front.rawinput.LEFT))
         with mock.patch.object(front.rawinput, "read_key", lambda _: None), \
                 mock.patch.object(front.rawinput, "read_mouse",
-                                  lambda _: (MOUSE, False, False, front.rawinput.LEFT)):
+                                  lambda _: (MOUSE, False, False, front.rawinput.LEFT)), \
+                mock.patch.object(front, "_window_at", lambda point: hwnd):
             win32gui.PostMessage(hwnd, front.rawinput.WM_INPUT, 0, 0)    # it only moved
             self.root.update()
             self.assertEqual(len(self.box.keys.clicks), 0)
@@ -721,9 +804,11 @@ class RealKeys(Boxed):
             self.write("turn bluetooth on")
             self.enter()
             self.assertIn(front.TYPED, self.output())
+            self.assertEqual(self.box.entry.get("1.0", "end-1c"), "")  # ready for the next
             self.write("x", real=False)
             self.enter()
             self.assertIn(front.NOT_TYPED, self.output())
+            self.assertEqual(self.box.entry.get("1.0", "end-1c"), "")
         self.assertEqual(self.started, [])
         self.assertEqual(self.box.tally(), "Requests sent: 2. Typed: 1. Not typed: 1.")
 
@@ -1043,6 +1128,14 @@ class TheShortcut(unittest.TestCase):
 
 
 class Rules(unittest.TestCase):
+    def test_rex_says_plainly_that_it_needs_64_bit_python(self):
+        front.need_64_bit(8)
+        with self.assertRaisesRegex(ImportError, "needs 64-bit Python"):
+            front.need_64_bit(4)
+        code = (ROOT / "rex" / "front.py").read_text("utf-8")
+        self.assertLess(code.index("need_64_bit(ctypes.sizeof(ctypes.c_void_p))"),
+                        code.index("_user32.SetWindowLongPtrW"))    # before its first use
+
     def test_the_box_can_not_make_a_change_or_start_test_mode(self):
         for name in ("front.py", "router.py"):
             code = (ROOT / "rex" / name).read_text("utf-8")
@@ -1086,6 +1179,31 @@ class RealFocus(unittest.TestCase):
             root.update()
             time.sleep(0.02)
         self.assertTrue(box.keys.focused)
+
+    def test_a_key_goes_through_the_checks_before_and_after_tk(self):
+        """Through the real bindings, with event_generate: no key is sent to Windows."""
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        database = mock.patch.object(passed, "DATABASE", Path(temp.name) / "rex.db")
+        database.start()
+        self.addCleanup(database.stop)
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        box = front.Box(root, start=lambda *a: self.fail("a job started"))
+        self.addCleanup(box.keys.end)
+        box.open(0)
+        end = time.monotonic() + 5
+        while not box.keys.focused and time.monotonic() < end:
+            root.update()
+            time.sleep(0.02)
+        checked = []
+        with mock.patch.object(box.keys, "real", lambda key: checked.append(key) or False):
+            box.entry.event_generate("<KeyPress>", keysym="a", keycode=0x41, when="now")
+            root.update()
+        self.assertEqual(checked, [0x41])                       # before Tk: it arrived
+        self.assertEqual(box.entry.get("1.0", "end-1c"), "a")  # Tk put it in
+        self.assertFalse(box.entry.edit_modified())             # after Tk
+        self.assertIs(box.untyped, True)                        # no keyboard named it
 
 
 if __name__ == "__main__":

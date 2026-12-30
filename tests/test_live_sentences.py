@@ -6,6 +6,7 @@ box is made but never shown. No test reads a real window or file.
 import ast
 import collections
 import contextlib
+import gc
 import sys
 import tempfile
 import time
@@ -64,6 +65,8 @@ class Live(unittest.TestCase):
             self.root.destroy()
         except tk.TclError:
             pass
+        self.root = None    # and freed in this thread: see test_front's Boxed.end
+        gc.collect()
 
     def runner(self, sentences=(*A, *B), gap=live_sentences.GAP, look=test_sentences.Look):
         runner = live_sentences.Runner(self.root, sentences, self.start, lambda hwnd: look(), gap)

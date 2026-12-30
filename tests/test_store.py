@@ -97,9 +97,11 @@ class Store(unittest.TestCase):
         """Another REX can save a result between the clean-up's read and its write."""
         path, old = self.path, "OSError: Before, Bluetooth was On"
         with closing(store.connect(path)) as db, db:
-            db.execute("INSERT INTO test_result VALUES (?, ?, ?, ?, ?)",
-                       ("bluetooth_set", "code", 0, old, "2026-01-01 00:00:00"))
+            db.executemany("INSERT INTO test_result VALUES (?, ?, ?, ?, ?)",
+                           [(name, "code", 0, old, "2026-01-01 00:00:00")
+                            for name in ("bluetooth_set", "theme_set")])
         good = ("bluetooth_set", "new code", 1, None, "2026-01-02 00:00:00")
+        stopped = ("theme_set", "new code", 0, passed.STOPPED, "2026-01-02 00:00:00")
 
         class Racing(sqlite3.Connection):
             def execute(self, sql, *args):
@@ -107,12 +109,13 @@ class Store(unittest.TestCase):
                     return super().execute(sql, *args)
                 rows = super().execute(sql, *args).fetchall()
                 with closing(sqlite3.connect(path)) as other, other:    # just then
-                    other.execute("INSERT OR REPLACE INTO test_result VALUES (?, ?, ?, ?, ?)",
-                                  good)
+                    other.executemany("INSERT OR REPLACE INTO test_result VALUES"
+                                      " (?, ?, ?, ?, ?)", [good, stopped])
                 return rows
         with closing(sqlite3.connect(path, factory=Racing)) as db:
-            passed.clean(db, {"bluetooth_set"})
+            passed.clean(db, {"bluetooth_set", "theme_set"})
             self.assertEqual(passed.saved(db, "bluetooth_set"), good)
+            self.assertEqual(passed.saved(db, "theme_set"), stopped)
 
     def test_differences_notices_a_wrong_row(self):
         self.sql("UPDATE command SET name = 'Wrong' WHERE name = 'Open'")

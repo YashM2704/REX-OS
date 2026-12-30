@@ -70,6 +70,16 @@ SHOW = {"path_size": lambda r: about.show("size", r),
         "program_version": update.show, "program_update": update.show,
         "package_version": package.show, "package_install": package.show}
 
+
+
+def need_64_bit(pointer_size):
+    """The box puts its own procedure in front of Tk's with SetWindowLongPtrW, which 32-bit
+    Windows does not have under that name. So say what is wrong, not that a name is missing."""
+    if pointer_size != 8:
+        raise ImportError("REX needs 64-bit Python, and this Python is 32-bit")
+
+
+need_64_bit(ctypes.sizeof(ctypes.c_void_p))
 _user32 = ctypes.WinDLL("user32", use_last_error=True)
 _user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
 _user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT,
@@ -183,6 +193,16 @@ def _is_folder(path):
     """Is this a folder? None, without looking, if it is not on this computer."""
     here = _here(path)
     return None if here is None else os.path.isdir(files.long_path(here))
+
+
+# What Undo will do, from the state that it puts back. So an Undo of an Undo says it plainly
+# too. One for each level 1 change.
+UNDO_SAYS = {
+    "bluetooth_set": lambda task: f"Undo: turn Bluetooth {task['state']}",
+    "theme_set": lambda task: (f"Undo: switch to {task['apps']} mode"
+                               if task["apps"] == task["windows"] else
+                               f"Undo: apps {task['apps']}, Windows {task['windows']}"),
+}
 
 
 def result_text(name, result):
@@ -317,8 +337,8 @@ class RealKeys:
     the box is in front: one record for each key, naming the keyboard that the key came from,
     just before Tk hears the key. A key that a program sent names no keyboard, and one that a
     program posted to the box has no record at all. Tk's window passes the records on to Tk
-    through the procedure below. They stay in memory for half a second at most, and are never
-    saved.
+    through the procedure below. They stay in memory for about half a second: poll() drops
+    older ones every 50 milliseconds, even when no key or click comes. They are never saved.
     """
 
     def __init__(self):
@@ -358,6 +378,13 @@ class RealKeys:
             return
         self.hwnd = self.tk_procedure = None
 
+    def prune(self):
+        """Drop the records that are too old to count."""
+        now = time.monotonic()
+        for records in (self.records, self.clicks):
+            while records and now - records[0][0] > MATCH_SECONDS:
+                records.popleft()
+
     def focus(self, on):
         """The box's words got the keyboard, or lost it to a button or another window. A key
         record is kept only while they have it, so a key typed elsewhere can't count for them."""
@@ -386,9 +413,7 @@ class RealKeys:
         """Did this key, as Tk heard it, come from a keyboard that Windows names? Each record
         counts once. The records before its own are for keys that went elsewhere: dropped. A
         key with no record of its own leaves the others for the keys after it."""
-        now = time.monotonic()
-        while self.records and now - self.records[0][0] > MATCH_SECONDS:
-            self.records.popleft()
+        self.prune()
         for place, (_, keyboard, code) in enumerate(self.records):
             if code in (key, KEYPAD.get(key)):
                 for _ in range(place + 1):
@@ -400,9 +425,7 @@ class RealKeys:
         """The mouse and button whose main button went down (or up) just now inside this box on
         the screen, if Windows names the mouse, else None. A record somewhere else, from a real
         click elsewhere, does not count here. Each record counts once."""
-        now = time.monotonic()
-        while self.clicks and now - self.clicks[0][0] > MATCH_SECONDS:
-            self.clicks.popleft()
+        self.prune()
         left, top, right, bottom = box
         for place, (made, mouse, went_down, went_up, button, x, y) in enumerate(self.clicks):
             if made <= self.since:  # made before the buttons that are there now. The
@@ -488,6 +511,10 @@ class Box:
                 button.bind("<ButtonRelease-1>", self.click_up)
                 button.pack(fill="x", pady=1)
             self.buttons.update_idletasks()     # the buttons are where they will be clicked
+        except BaseException:
+            for button in self.buttons.winfo_children():    # no half-made row of buttons
+                button.destroy()
+            raise
         finally:
             # A click, or a press, made before these buttons were there is not for them,
             # even if making them failed partway.
@@ -704,6 +731,7 @@ class Box:
     def poll(self):
         """Handle what the shortcut and the worker sent. Runs again every 50 milliseconds."""
         try:
+            self.keys.prune()
             while not self.events.empty():
                 number, event = self.events.get()
                 if number is None:
@@ -729,17 +757,18 @@ class Box:
         elif kind in worker.FINAL:
             job, self.job, self.process = self.job, None, None
             self.unlock()       # first, so an error below can't leave the box locked
+            undo = None
             if kind == "done":
                 text = result_text(job.name, status["result"])
                 undo = CAPABILITIES[job.name].undo      # level 1 only
-                if undo:
-                    self.offer((router.Job(job.name, undo(status["result"]),
-                                           f'Undo: put it back as it was before "{job.says}"'),))
             elif kind == "no_answer":
                 text = status["reason"]
             else:
                 text = f"The job {kind}. {status['reason']}"
             self.say(f"I understood: {job.says}\n\n{text}")
+            if undo:    # after the result, so nothing here can hide that the change was made
+                task = undo(status["result"])
+                self.offer((router.Job(job.name, task, UNDO_SAYS[job.name](task)),))
 
 
 def main():

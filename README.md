@@ -336,7 +336,8 @@ just a scheduler, not a rewrite.
 
 ## Platform
 
-Windows 11. Python 3.11, pywin32.
+Windows 11. 64-bit Python 3.11, pywin32. REX says so if it is started with 32-bit
+Python.
 
 The design depends on what Windows publishes about itself — the registry, COM, UI
 Automation, the NTFS change journal — so it would not port cleanly to another

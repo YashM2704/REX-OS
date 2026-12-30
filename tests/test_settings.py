@@ -161,6 +161,13 @@ class Bluetooth(Setting):
         self.assertEqual(self.switch("on", typed=True), {"old": "Off", "new": "On"})
         self.assertIsNone(self.shown)       # no window
 
+    def test_a_pass_with_other_code_is_no_pass_for_a_change_at_once(self):
+        with closing(store.connect(self.database)) as db:
+            passed.restore(db, "bluetooth_set",
+                           ("bluetooth_set", "other code", 1, None, "2026-01-01 00:00:00"))
+        self.switch("on", typed=True)
+        self.assertIsNotNone(self.shown)    # it asked first
+
     def test_on_and_back(self):
         self.assertEqual(self.switch(), {"old": "Off", "new": "On"})
         self.assertEqual(self.shown, ("Turn Bluetooth on", "Bluetooth: Off now, On after"))
@@ -226,8 +233,8 @@ class Bluetooth(Setting):
             with self.assertRaisesRegex(worker.PartlyMade,
                                         "should be Off, but Windows still says On$"):
                 self.switch("off")
-            self.assertFalse(self.passed("bluetooth_set"))
             self.assertEqual(self.saved()[3], f"{passed.FAILED} (OSError)")  # not the setting
+            self.assertFalse(self.passed("bluetooth_set"))  # after: this cleans the row
 
     def test_a_state_it_can_not_read_afterwards(self):
         real = powershell.run
@@ -364,14 +371,15 @@ class Theme(Setting):
         self.registry.stuck = (WINDOWS,)
         with self.assertRaisesRegex(worker.PartlyMade, "may be made.*should be.*rex.theme dark dark"):
             self.switch()          # all of it is shown, but only fixed words are saved
-        self.assertFalse(self.passed("theme_set"))
         with closing(sqlite3.connect(self.database)) as db:    # as the worker wrote it
             self.assertEqual(passed.saved(db, "theme_set")[3], f"{passed.FAILED} (OSError)")
+        self.assertFalse(self.passed("theme_set"))      # after: this cleans the row
 
     def test_undo_changes_nothing_if_a_value_was_changed_since(self):
         self.registry.values[WINDOWS] = (1, 4)                      # apps dark, Windows light
         undo = CAPABILITIES["theme_set"].undo(self.switch("dark", "dark"))
-        for since in ({WINDOWS: (1, 4)}, {APPS: (1, 4), WINDOWS: (1, 4)}):  # one, or both
+        for since in ({WINDOWS: (1, 4)}, {APPS: (1, 4)},                  # one,
+                      {APPS: (1, 4), WINDOWS: (1, 4)}):                    # or both
             self.registry.values, self.registry.written = {APPS: (0, 4), WINDOWS: (0, 4),
                                                            **since}, []
             with self.assertRaisesRegex(NoAnswer, "changed after my change, so Undo changed"
