@@ -3,7 +3,8 @@ REX_DESKTOP_TESTS=1, never for another value, such as 0."""
 import os
 
 
-def wanted(environ=os.environ):
+def wanted(environ=None):
+    environ = os.environ if environ is None else environ
     return environ.get("REX_DESKTOP_TESTS") == "1"
 
 

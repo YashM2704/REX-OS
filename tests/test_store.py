@@ -59,7 +59,7 @@ class Store(unittest.TestCase):
         self.assertFalse(hasattr(store, "DATABASE"))
         other, opened = self.path.parent / "other.db", []
 
-        def stop(path, *rest, **named):    # nothing is opened, even while this test fails
+        def stop(path, *rest, **named):    # this part opens nothing, even while it fails
             opened.append(Path(path))
             raise RuntimeError("stopped")
         with mock.patch.object(passed, "DATABASE", other), \

@@ -65,7 +65,8 @@ class Boxed(unittest.TestCase):
 
         def show():
             self.shown = True
-        for patch in (mock.patch.object(passed, "DATABASE", Path(temp.name) / "rex.db"),
+        self.database, self.databases = Path(temp.name) / "rex.db", []
+        for patch in (mock.patch.object(passed, "DATABASE", self.database),
                       mock.patch.object(self.root, "deiconify", show),
                       mock.patch.object(self.root, "lift", lambda: None),
                       mock.patch.object(self.root, "focus_force", lambda: None),
@@ -109,6 +110,7 @@ class Boxed(unittest.TestCase):
     def start(self, name, job_input, database, typed=False):
         self.started.append((name, job_input))
         self.flags.append(typed)
+        self.databases.append(database)
         self.process = Process()
         self.addCleanup(self.process.go.set)    # so its thread ends with the test
         return self.process
@@ -358,6 +360,11 @@ class RealKeys(Boxed):
         self.root.update_idletasks()
         button.invoke()
         self.assertIs(self.flags[-1], False)
+
+    def test_the_worker_gets_the_database_that_the_test_named(self):
+        self.write("turn bluetooth on")
+        self.enter()
+        self.assertEqual(self.databases, [self.database])   # a throwaway file, not REX's own
 
     def test_the_worker_hears_whether_the_request_was_typed(self):
         self.write("turn bluetooth on")
