@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 
 from rex.capabilities import CAPABILITIES
+from rex.codes import CODE_LENGTH, CODE_LETTERS
 from rex.files import full_path
 from rex.package import PACKAGES
 
@@ -143,6 +144,7 @@ SPELLED = {word for phrases in (
     ("uninstall", "reinstall", "remove", "delete", "downgrade", "unchanged", "unused", "untitled",
      "inactive", "disabled", "enabled")) for phrase in phrases for word in phrase.split()}
 MOST_SPELLING = 40      # more unknown words than this are not typing mistakes
+KNOWN = sorted(SPELLED)
 
 I_CAN = """I can:
   - turn Bluetooth on or off, or switch light and dark mode
@@ -160,12 +162,15 @@ CAN = "No job I have fits that, so I started nothing. " + I_CAN
 # compared, so they change no answer.
 WHY = {
     "": "a clear job",
-    "stopped": 'a "not", "never" or "without", so REX starts nothing',
-    "cant": "delete or uninstall, which REX can't do",
+    "stopped": 'a "not", "never", "without" or another word of STOP, or one mistyped ("dnot")',
+    "cant": ("a word of CANT, which REX can't do: delete, remove, uninstall, erase, wipe, clean"
+             ' up, disconnect or connect, also in parts ("un-install")'),
     "if": "a check, then a change: REX can't do the \"if\" itself",
-    "typed_yes": "a typed yes, code or test mode, which approves nothing",
+    "typed_yes": ("a word of YES or MAYBE_YES (yes, approve, confirm, authorise, permission), test"
+                  " mode, or a code, with or without the word \"code\": none of them approves"),
     "changed_mind": "one switch both ways, so neither is offered",
-    "limit": "a job REX has, for something it can't do yet: another program, version or place",
+    "limit": ("a job REX has, for what it can't do yet: another program, version, place or thing"
+              " to switch, or a copy of a file"),
     # (a rule's "only" is not kept: _match makes it a limit, or a request a matcher may try)
     "unknown_words": "a guess or no job, because of words the rules don't know",
     "spelling": "read after a spelling fix",
@@ -201,6 +206,13 @@ class Nothing:
     reason: str
     why: str = field(default="", compare=False)
     may_match: bool = field(default=False, compare=False)
+
+
+def _refuse(memo, why):
+    """Keep a refusal found anywhere in the request: in any rule, any reading of its words and any
+    sentence. route marks its answer with the first one, whichever answer REX shows."""
+    if why in REFUSALS:
+        memo.setdefault("refused", []).append(why)
 
 
 def _because(answer, why, may_match=False):
@@ -1276,11 +1288,11 @@ def _each_sentence(words, look, text, memo=None):
     if len(sentences) < 2:
         return None
     read = [None] * len(sentences)      # (the words as read, the answer)
-    seen = []       # every answer read, kept or not: a refusal in any is the whole request's
+    readings = []       # every answer read, kept or not. A refusal in any is in memo already
 
     def match(sentence):
-        seen.append(_match(sentence, look, text, split=False, memo=memo))
-        return seen[-1]
+        readings.append(_match(sentence, look, text, split=False, memo=memo))
+        return readings[-1]
     used = set()        # sentences that only told what "it" is: "Steam? how big is it"
     guessed = None      # "how big is it? steam": the first sentence, if "it" points ahead
     for i, sentence in enumerate(sentences):
@@ -1359,14 +1371,14 @@ def _each_sentence(words, look, text, memo=None):
                             else f'I don\'t know what "{pointer}" is for.', *[why][:bool(why)]])
         said.append(NOT_CLEAR.format(_shown(sentence, text), why))
     said += changed
-    # A refusal in any sentence is the whole request's, and so is a word the rules don't know.
-    refused = next((answer.why for answer in seen if answer.why in REFUSALS), None)
-    why = refused or ("changed_mind" if changed else "sentences")
-    may_match = any(answer.may_match for answer in seen)
+    if changed:
+        _refuse(memo, "changed_mind")
+    why = "changed_mind" if changed else "sentences"
+    may_match = any(answer.may_match for answer in readings)    # a word that no rule knew
     if not said:
         if len(jobs) == 1:
-            return _because(jobs[0], refused or "")
-        return _because(Guess(ONE_FIRST, tuple(jobs)), refused or "one_first")
+            return jobs[0]
+        return _because(Guess(ONE_FIRST, tuple(jobs)), "one_first")
     if jobs:
         return _because(Guess("\n".join([*said, CLEAR_PART]), tuple(jobs)), why, may_match)
     return _because(Nothing("\n".join([*said, f"I started nothing. {I_CAN}"])), why, may_match)
@@ -1446,9 +1458,10 @@ def _match(words, look, text, split=True, memo=None):
         return list(dict.fromkeys(verb for word in rest.words for verb, form in CANT.items()
                                   if word.kind == "word" and word not in called
                                   and re.fullmatch(form, word.low)))
-    def quote_it():     # a yes or a code is still a refusal: nothing may read it again
-        return _because(Guess(QUOTE_IT),
-                        "typed_yes" if _said_yes(fresh(span, names)) else "quote_it")
+    def quote_it():
+        if _said_yes(fresh(span, names)):
+            _refuse(memo, "typed_yes")      # nothing may read it again
+        return _because(Guess(QUOTE_IT), "quote_it")
     unclear = whole is None or _cut_path(fresh(span).words)
     if unclear and not cant_do(fresh(span, names)):
         return quote_it()
@@ -1456,6 +1469,8 @@ def _match(words, look, text, split=True, memo=None):
     size = _size(sized, look)
     names |= set(sized.named)
     cant = cant_do(fresh(span, names))
+    if cant:    # also when a sentence alone reads the word as part of a name
+        _refuse(memo, "cant")
     if unclear and not cant:
         return quote_it()
     # Sentences first: an "if" in one sentence never takes the place of the others.
@@ -1468,10 +1483,18 @@ def _match(words, look, text, split=True, memo=None):
         answer, cant = each, []
     else:
         conditional = answer is not None
-        if answer is None:
-            answer = _choose([note] + [size if rule is _size else rule(fresh(span, names), look)
-                                       for rule in RULES])
+        results = [] if conditional else [note] + [
+            size if rule is _size else rule(fresh(span, names), look) for rule in RULES]
+        if conditional:
+            _refuse(memo, "if")
+        else:
+            answer = _choose(results)
         told, unknown = _unknown(words, span, names)
+        for said in (*_refused(results), *[answer][:not conditional]):
+            # Each rule that said it can't, not only the one shown. "update chrome": REX has the
+            # job, not for that, and it is final only if REX knew every word: "update epik
+            # games launcher" may be a job that the rules missed.
+            _refuse(memo, "limit" if said.why == "only" and not unknown else said.why)
         found = answer
         if isinstance(answer, Guess) and 2 * len(unknown) > len(told):
             answer = Nothing(f"I don't know most of these words, so I picked no job and started"
@@ -1486,15 +1509,10 @@ def _match(words, look, text, split=True, memo=None):
             answer = Guess(answer.question + _not_understood(unknown), answer.jobs)
         if conditional:
             answer = _because(answer, "if")
-        elif found.why == "only" and not unknown:
-            answer = _because(answer, "limit")      # "update windows": REX knew every word
-        elif found.why in REFUSALS:     # a rule said it can't: the words above don't change that
-            answer = _because(answer, found.why)
         elif not isinstance(answer, Job):
-            # A guess with words it doesn't know, or no job at all: a matcher may try them
+            # A guess, or no job: a matcher may try the words only if the rules didn't know some
             answer = _because(answer, "unknown_words" if unknown and isinstance(found, Guess)
-                              else "no_job" if isinstance(answer, Nothing)
-                              else "one_first" if answer.question == ONE_FIRST else "guess",
+                              else "no_job" if isinstance(answer, Nothing) else "guess",
                               may_match=bool(unknown))
     jobs = (answer,) if isinstance(answer, Job) else getattr(answer, "jobs", ())
     if cant:    # and no job on a path that may be cut short
@@ -1503,6 +1521,8 @@ def _match(words, look, text, split=True, memo=None):
         answer = _because(Guess(f"{said} {INSTEAD}", jobs) if jobs else
                           Nothing(f"{said} {I_CAN}"), "cant")
     yes = _said_yes(fresh(span, names))
+    if yes:     # any yes, "confirm" too, with reading jobs only or none: no one may read it again
+        _refuse(memo, "typed_yes")
     if yes and any(CAPABILITIES[job.name].risk != "read" for job in jobs):
         never = NEVER_A_YES     # what the yes is depends on the job's level
         if isinstance(answer, Job):
@@ -1512,9 +1532,14 @@ def _match(words, look, text, split=True, memo=None):
     if yes == YES and isinstance(answer, Nothing):
         return _because(Nothing(f"{NEVER_A_YES} I started nothing." if answer.reason == CAN
                                 else f"{answer.reason} {NEVER_A_YES}"), "typed_yes")
-    if yes:     # a reading job, or "confirm": it changes nothing, but nothing may read it again
-        return _because(answer, "typed_yes")
     return answer
+
+
+def _refused(results):
+    """What the rules for "install", "update", "version" or a note said they can't do. Any of
+    them beats a guess and a job, see _choose."""
+    return [r for r, rule in zip(results, (_note, *RULES))
+            if isinstance(r, Nothing) and rule in (_note, _update, _install, _version)]
 
 
 def _choose(results):
@@ -1523,12 +1548,10 @@ def _choose(results):
     # The rule for "install", "update", "version" or a note says it can't: that beats a guess
     # and a job, so that no part of the request is dropped without a word. A program's name is
     # not given to these rules, so "Microsoft Update Health Tools" is not an update.
-    refused = [r for r, rule in zip(results, (_note, *RULES))
-               if isinstance(r, Nothing) and rule in (_note, _update, _install, _version)]
+    refused = _refused(results)
     if refused:
         instead = _reads(r.job for r in found)
-        return (_because(Guess(f"{refused[0].reason} {INSTEAD}", instead), refused[0].why)
-                if instead else refused[0])
+        return Guess(f"{refused[0].reason} {INSTEAD}", instead) if instead else refused[0]
     clean = [r for r in found if r.sure and not r.left]
     if len(clean) == 1:
         return clean[0].job
@@ -1569,6 +1592,73 @@ def _near(word, words, cutoff):
     return difflib.get_close_matches(word, sorted(words), 1, cutoff)
 
 
+def _like_stop(word):
+    """A word that no rule knows, near a "dont" ("notes" too). The spelling fix never changes
+    it: it may be a mistyped "dont"."""
+    return word.kind == "word" and _near_stop(word.low)
+
+
+def _near_stop(low):
+    return (len(low) >= 4 and low.isalpha() and low not in SPELLED
+            and bool(_near(low, STOP_WORDS, 0.7)))
+
+
+def _fixes(low):
+    return [right for right in KNOWN if _slip(low, right)]
+
+
+def _stop_slip(low, stop):
+    """Is low one slip of a finger from stop? Two letters swapped side by side ("dnot"), one
+    left out but not the first ("nevr": "ever" is a word), one typed twice ("cannnot"), or in
+    a word of 7 letters, one wrong ("withiut"). Not one other letter added: "donut"."""
+    if len(low) == len(stop):
+        wrong = [i for i, (a, b) in enumerate(zip(low, stop)) if a != b]
+        if len(wrong) == 2 and wrong[1] == wrong[0] + 1:
+            return low[wrong[0]] == stop[wrong[1]] and low[wrong[1]] == stop[wrong[0]]
+        return len(wrong) == 1 and len(stop) >= 7
+    if len(low) == len(stop) - 1:
+        return any(stop[:i] + stop[i + 1:] == low for i in range(1, len(stop)))
+    return len(low) == len(stop) + 1 and any(
+        low[:i] + low[i + 1:] == stop and low[i] in low[max(i - 1, 0):i] + low[i + 1:i + 2]
+        for i in range(len(low)))
+
+
+def _mistyped_stop(low):
+    """A word that may be a mistyped word of STOP_WORDS: one slip from one, or kept from its one
+    spelling fix because it is near a "dont" ("donw"), unless that fix is another form of the
+    same word ("noted", "note"). REX doesn't stop for it, but nothing may read it again."""
+    if not low.isalpha() or len(low) < 4 or low in SPELLED:
+        return False
+    if any(_stop_slip(low, stop) for stop in STOP_WORDS):
+        return True
+    fixes = _fixes(low) if _near_stop(low) else ()
+    return len(fixes) == 1 and not (low.startswith(fixes[0]) or fixes[0].startswith(low))
+
+
+CODE = re.compile(f"[{CODE_LETTERS.lower()}]{{{CODE_LENGTH}}}")     # an approval code's shape
+CANT_FORM = re.compile("|".join(f"(?:{form})" for form in CANT.values()))
+
+
+def _unseen(typed, words, span):
+    """Refusals that change nothing REX shows, but after which nothing may read the request
+    again: a mistyped "dont" ("dnot"), also in a note's own text, as a "dont" is; and outside
+    the note's text and a name after "called", a code without the word "code" ("turn on
+    bluetooth KXQM") and a word of CANT in parts ("un-install", "de lete"). Each different word
+    is looked at once, so a long request stays quick."""
+    called = {b for a, b in zip(words, words[1:]) if a.kind == "word" and a.low in ("called",
+                                                                                    "named")}
+    told = [w for w in words if w.kind == "word" and w not in called
+            and not (span and span[0] <= w.start and w.end <= span[1])]
+    parts = [part for w in told for part in re.findall(r"[^\W\d_]+", w.low)]
+    joined = {"".join(parts[i:j]) for i in range(len(parts)) for j in (i + 2, i + 3)
+              if j <= len(parts)}
+    return [why for why, found in (
+        ("stopped", any(_mistyped_stop(low) for low in set(re.findall(r"[^\W\d_]+", typed)))),
+        ("typed_yes", any(CODE.fullmatch(low) for low in {w.low for w in told})),
+        ("cant", any(CANT_FORM.fullmatch(part) for part in joined)))
+        if found]
+
+
 def _spell(words, skip):
     """Fix typing mistakes. Return (words, what was changed). The result is only ever a guess.
 
@@ -1579,11 +1669,11 @@ def _spell(words, skip):
                and not (skip and skip[0] <= w.start and w.end <= skip[1])]
     if len(unknown) > MOST_SPELLING:
         return words, []
-    fixes, known = {}, sorted(SPELLED)
+    fixes = {}
     for word in unknown:
-        near = [right for right in known if _slip(word.low, right)]
+        near = _fixes(word.low)
         # One fix only, and none near a "dont": it may be a mistyped one.
-        if len(near) == 1 and not _near(word.low, STOP_WORDS, 0.7):
+        if len(near) == 1 and not _like_stop(word):
             fixes[word] = near[0]
     return ([_Word(fixes[w], fixes[w], "word", w.start, w.end) if w in fixes else w for w in words],
             [f'"{w.text}" as "{right}"' for w, right in fixes.items()])
@@ -1599,11 +1689,22 @@ def route(text, look):
     words = _words(text)
     if not words:
         return _because(Nothing("You typed nothing."), "empty")
-    memo = {}       # for this request only, see _plain_once
+    memo = {}       # for this request only, see _plain_once and _refuse
+    span = _note(_Rest(words), look, text, memo)[1]     # where a note's own text is
+    for why in _unseen(typed, words, span):
+        _refuse(memo, why)
     answer = _match(words, look, text, memo=memo)
-    if isinstance(answer, Job):
-        return answer
-    fixed, changes = _spell(words, _note(_Rest(words), look, text, memo)[1])
+    shown = answer if isinstance(answer, Job) else _fixed(answer, words, look, text, memo, span)
+    # A refusal found anywhere, in the words as typed or after a spelling fix, holds for the
+    # whole request: REX may show another answer, but nothing may read the request again.
+    refused = memo.get("refused")
+    return _because(shown, refused[0]) if refused else shown
+
+
+def _fixed(answer, words, look, text, memo, span):
+    """The answer after a spelling fix, if one changes a word. A matcher gets the words as
+    typed, never the fixed ones."""
+    fixed, changes = _spell(words, span)
     if changes:
         second = _match(fixed, look, text, memo=memo)
         read = f"I read {', '.join(changes)}."
@@ -1623,8 +1724,5 @@ def route(text, look):
             shown = second
         else:
             shown = answer
-        # A matcher gets the words as typed, never the fixed ones. A refusal in either reading
-        # stays: REX may show the other reading, but nothing may read the request again.
-        refused = next((one.why for one in (shown, answer, second) if one.why in REFUSALS), None)
-        return _because(shown, refused) if refused else shown
+        return shown
     return answer
