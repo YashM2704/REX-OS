@@ -11,10 +11,12 @@ import functools
 import io
 import json
 import os
+import site
 import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -859,6 +861,95 @@ class Sandbox(Base):
 
     def test_a_change_inside_the_folder_passes(self):
         self.assertIsNone(self.try_out(sandbox_acts.good))
+
+    def plant(self):
+        """A sitecustomize.py on PYTHONPATH. A Python started without -I runs it as it starts,
+        before any of REX's guards, and here it leaves a mark."""
+        planted = self.root / "planted"
+        planted.mkdir()
+        mark = planted / "ran.txt"
+        (planted / "sitecustomize.py").write_text(f"open({str(mark)!r}, 'w').close()\n")
+        return planted, mark
+
+    def assertOnlyRex(self, path, *absent):
+        """REX's folder first, and none of these, nor the current folder ("")."""
+        self.assertEqual(path[0], str(sandbox.ROOT))
+        self.assertNotIn("", path)
+        seen = {os.path.normcase(os.path.realpath(entry)) for entry in path}
+        for entry in absent:
+            self.assertNotIn(os.path.normcase(os.path.realpath(entry)), seen, entry)
+
+    def test_the_python_that_rex_starts_sees_only_rex_and_python_itself(self):
+        planted, mark = self.plant()
+        here = self.root / "here"
+        here.mkdir()
+        shown = subprocess.run(
+            sandbox.python("import json, sys; print(json.dumps([sys.path, sys.flags.isolated]))"),
+            cwd=here, env={**os.environ, "PYTHONPATH": str(planted)}, capture_output=True,
+            text=True, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
+        path, isolated = json.loads(shown.stdout)
+        self.assertEqual(isolated, 1)
+        self.assertOnlyRex(path, here, planted, site.getusersitepackages())
+        self.assertFalse(mark.exists())
+
+    def test_rex_says_if_pywin32_is_not_in_pythons_own_folder(self):
+        """The Python that REX starts would not find it anywhere else, so every job would fail."""
+        own = [r"C:\Python311", r"C:\Python311\Lib\site-packages"]
+        sandbox.pywin32_for_python_itself(own[1] + r"\win32\win32api.pyd", own)
+        for elsewhere in (r"C:\Users\x\AppData\Roaming\Python\Python311\site-packages",
+                          r"D:\libs", own[1] + "-old"):
+            with self.subTest(elsewhere), \
+                    self.assertRaisesRegex(ImportError, "(?s)in Python's own.*administrator"):
+                sandbox.pywin32_for_python_itself(elsewhere + r"\win32\win32api.pyd", own)
+        source = Path(sandbox.__file__).read_text("utf-8")      # and it is checked at import
+        self.assertIn("\npywin32_for_python_itself(win32api.__file__, site.getsitepackages())",
+                      source)
+
+    def test_rex_and_the_python_it_starts_agree_on_the_fingerprint(self):
+        """An old pywin32 record earlier on this process's path, as in your own packages, must
+        not change the version that the fingerprint names, or no pass would ever count."""
+        old = self.root / "old" / "pywin32-1.dist-info"
+        old.mkdir(parents=True)
+        (old / "METADATA").write_text("Metadata-Version: 2.1\nName: pywin32\nVersion: 1\n")
+        with mock.patch.object(sys, "path", [str(old.parent), *sys.path]):
+            here = passed.fingerprint()
+        there = subprocess.run(
+            sandbox.python("from rex import passed; print(passed.fingerprint())"),
+            capture_output=True, text=True, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertEqual(here, there.stdout.strip(), there.stderr[-300:])
+
+    def test_no_pywin32_record_is_an_error_not_a_version(self):
+        """Or "not found" would stay the same when pywin32 changes, and old passes would count."""
+        loaded = types.SimpleNamespace(__file__=str(self.root / "win32" / "win32api.pyd"))
+        with mock.patch.object(passed, "win32api", loaded), \
+                self.assertRaises(passed.importlib.metadata.PackageNotFoundError):
+            passed.pywin32_version()
+
+    def test_the_folder_that_holds_a_jobs_module(self):
+        for name, file, package, root in (("rex.note", r"C:\R\rex\note.py", False, r"C:\R"),
+                                          ("acts", r"C:\T\acts.py", False, r"C:\T"),
+                                          ("mine", r"C:\E\mine\__init__.py", True, r"C:\E"),
+                                          ("a.b", r"C:\E\a\b\__init__.py", True, r"C:\E")):
+            module = types.SimpleNamespace(__name__=name, __file__=file,
+                                           **({"__path__": [file]} if package else {}))
+            self.assertEqual(sandbox.module_root(module), root, name)
+
+    def test_the_test_process_sees_only_rex_and_python_itself(self):
+        planted, mark = self.plant()
+        outside, seen = self.root / "outside", []
+        outside.mkdir()
+        with mock.patch.dict(os.environ, {"PYTHONPATH": str(planted)}):
+            reason = sandbox.test_change(
+                Capability("x", "", {}, "write", 1, sandbox_acts.shows_its_path, True),
+                lambda folder: {"folder": str(folder), "outside": str(outside)},
+                lambda folder, result: seen.append(result) or True)
+        self.assertIsNone(reason)
+        self.assertFalse(mark.exists())
+        (result,) = seen
+        self.assertEqual(result["isolated"], 1)
+        self.assertOnlyRex(result["path"], planted, site.getusersitepackages())
+        # and the folder of the job's own module, last, so that it can be found
+        self.assertEqual(result["path"][-1], str(Path(sandbox_acts.__file__).resolve().parent))
 
     def test_every_way_out_is_refused(self):
         for run, reason in {

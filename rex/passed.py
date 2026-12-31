@@ -4,16 +4,28 @@ A failed change saves only fixed words as its reason, never the error's own text
 the setting from before, and the old state is kept in memory only.
 """
 import hashlib
+import importlib.metadata
+import os
 import re
 import sys
 import winreg
 from datetime import datetime
-from importlib.metadata import version
 from pathlib import Path
+
+import win32api
 
 DATABASE = Path(__file__).resolve().parent.parent / "knowledge" / "rex.db"
 STOPPED = "the change did not finish"     # saved before a change, in case REX stops inside it
 FAILED = "it failed after the yes"        # then the kind of error, such as (OSError)
+
+
+def pywin32_version():
+    """From the folder that win32api is loaded from, which a Python started with -I finds too.
+    Not the first pywin32 record on this process's path: that may be an old one elsewhere."""
+    folder = os.path.dirname(os.path.dirname(win32api.__file__))
+    for found in importlib.metadata.distributions(name="pywin32", path=[folder]):
+        return found.version
+    raise importlib.metadata.PackageNotFoundError(f"pywin32 has no record in {folder}")
 
 
 def windows_version():
@@ -26,7 +38,7 @@ def windows_version():
 def fingerprint(folder=Path(__file__).parent):
     """All of REX's code, not only one capability's file, because they use each other."""
     digest = hashlib.sha256(
-        f"{sys.version} | {windows_version()} | pywin32 {version('pywin32')}".encode())
+        f"{sys.version} | {windows_version()} | pywin32 {pywin32_version()}".encode())
     for path in sorted(Path(folder).glob("*.py")):
         code = path.read_bytes().replace(b"\r\n", b"\n")
         digest.update(f"{path.name} {len(code)} ".encode() + code)

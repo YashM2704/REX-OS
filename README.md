@@ -186,7 +186,9 @@ integrity", so it can't write to your normal files. It could still write where W
 marks folders for such programs, for example `AppData\LocalLow`. For Python code, REX's own
 guard blocks that too, but the guard does not see calls made through pywin32 or ctypes.
 The guard is there to catch mistakes in REX's own code, not code written to get around it.
-It blocks Python's network use, but not network use by a Windows component.
+It blocks Python's network use, but not network use by a Windows component. REX starts this
+test process and each job's worker with Python's `-I`, so environment variables such as
+PYTHONPATH, your own packages and the current folder don't change what they import.
 
 A change to a setting, Bluetooth or a program is never tested this way. Its first real
 change, made with your yes and then read back, counts as its test. If it fails after your
@@ -401,7 +403,11 @@ just a scheduler, not a rewrite.
 ## Platform
 
 Windows 11. 64-bit Python 3.11, pywin32. The box says so if it is started with 32-bit
-Python.
+Python. pywin32 must be in Python's own site-packages folder, because REX starts each job's
+Python with `-I`, which leaves out your own packages, PYTHONPATH and other folders. pip puts
+packages in your own folder by itself when it can't write to Python's, so run it from an
+administrator prompt, or use a virtual environment. Every command that starts a job says so if
+pywin32 is anywhere else. This was not tried with Python from the Microsoft Store.
 
 The design depends on what Windows publishes about itself — the registry, COM, UI
 Automation, the NTFS change journal — so it would not port cleanly to another

@@ -13,6 +13,7 @@ AppData\\LocalLow. So a pywin32 call in a test could still write there, or use t
 import importlib
 import json
 import os
+import site
 import subprocess
 import sys
 import tempfile
@@ -27,9 +28,27 @@ import win32security
 
 from rex import files, powershell
 
+
+def pywin32_for_python_itself(module_file, site_folders):
+    """REX starts its worker and its test with -I. That Python sees only Python's own
+    site-packages: not your own packages, PYTHONPATH or a folder made with pip --target. So say
+    what is wrong here, not later that a job could not import pywin32."""
+    folder = os.path.dirname(os.path.dirname(module_file))  # site-packages\win32\win32api.pyd
+    if os.path.normcase(os.path.realpath(folder)) not in {
+            os.path.normcase(os.path.realpath(own)) for own in site_folders}:
+        raise ImportError(
+            f"REX needs pywin32 in Python's own site-packages folder, but it is in {folder}."
+            " REX starts each job's Python with -I, which sees only Python's own folders. pip"
+            " puts packages in your own folder by itself when it can't write to Python's: run"
+            " pip from an administrator prompt, or use a virtual environment.")
+
+
+pywin32_for_python_itself(win32api.__file__, site.getsitepackages())
+
 SECONDS = 60            # a test that takes longer has failed
 LABEL = 0x10            # LABEL_SECURITY_INFORMATION
 INTEGRITY = 25          # TokenIntegrityLevel
+ROOT = Path(__file__).resolve().parent.parent   # the folder that holds rex
 _FILE_EVENTS = {"os.mkdir": 1, "os.remove": 1, "os.rmdir": 1, "os.truncate": 1, "os.utime": 1,
                 "os.chmod": 1, "os.rename": 2, "os.link": 2, "os.symlink": 2,
                 "sqlite3.connect": 1}
@@ -155,6 +174,20 @@ def _give_up_rights():
         raise PermissionError("Windows did not limit the test process")
 
 
+def module_root(module):
+    """The folder that holds a module's top package, so that a new Python can import it."""
+    depth = module.__name__.count(".") + hasattr(module, "__path__")   # a package: __init__.py
+    return str(Path(module.__file__).resolve().parents[depth])
+
+
+def python(code):
+    """The command line for a new Python that runs code. With -I it ignores PYTHON* variables
+    such as PYTHONPATH, your own packages and the current folder, so none of them can change
+    what it imports. REX's folder goes first on its import path instead."""
+    return [sys.executable, "-I", "-c",
+            f"import sys; sys.path.insert(0, sys.argv.pop(1)); {code}", str(ROOT)]
+
+
 def _child():
     """Runs in the test's own process. The limits stay on until the process ends."""
     sys.stdin.reconfigure(encoding="utf-8")
@@ -166,7 +199,8 @@ def _child():
     try:
         task = json.loads(sys.stdin.readline())
         _give_up_rights()
-        sys.path[:] = task["import_from"]
+        if task["module_root"] not in sys.path:     # where the job's module is found
+            sys.path.append(task["module_root"])
         files.known_folder = lambda name: task["folder"]  # so a test never finds the real ones
         run = getattr(importlib.import_module(task["module"]), task["function"])
         with planning():
@@ -199,15 +233,17 @@ def test_change(capability, make_input, is_right):
     with tempfile.TemporaryDirectory(prefix="REX sandbox ") as temp:
         folder = os.path.realpath(temp)
         _label_low(folder)
-        task = {"module": capability.run.__module__, "function": capability.run.__qualname__,
-                "input": make_input(Path(folder)), "folder": folder, "import_from": sys.path}
+        module = sys.modules[capability.run.__module__]
+        task = {"module": module.__name__, "function": capability.run.__qualname__,
+                "input": make_input(Path(folder)), "folder": folder,
+                "module_root": module_root(module)}    # REX's folder, for REX's own jobs
         before = _contents(folder)
         # Plain JSON through pipes: the test process gets no handle to this process, and
         # nothing it sends back is run here.
         process = subprocess.Popen(
-            [sys.executable, "-c", "from rex.sandbox import _child; _child()"],
+            python("from rex.sandbox import _child; _child()"),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            encoding="utf-8", cwd=Path(__file__).resolve().parent.parent,
+            encoding="utf-8", cwd=ROOT,
             creationflags=subprocess.CREATE_NO_WINDOW)
         late = threading.Event()
         timer = threading.Timer(SECONDS, lambda: (late.set(), process.kill()))

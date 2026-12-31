@@ -75,6 +75,19 @@ class Worker(unittest.TestCase):
         process.kill()
         self.assertEqual([r["status"] for r in reports], ["crashed"])
 
+    def test_the_worker_sees_only_rex_and_python_itself(self):
+        """A sitecustomize.py on PYTHONPATH would run as the worker starts, before any guard."""
+        planted = self.root / "planted"
+        planted.mkdir()
+        mark = planted / "ran.txt"
+        (planted / "sitecustomize.py").write_text(f"open({str(mark)!r}, 'w').close()\n")
+        store.connect(self.db).close()
+        with mock.patch.dict(os.environ, {"PYTHONPATH": str(planted)}):
+            last = list(worker.statuses(worker.start("path_size", {"path": str(self.app)},
+                                                     self.db)))[-1]
+        self.assertEqual(last["status"], "done", last)     # it still finds REX and pywin32
+        self.assertFalse(mark.exists())
+
     def test_bad_tasks_fail_with_a_reason(self):
         self.programs(App=self.app)
         for name, task_input in [("format_disk", {}), ("program_size", {"program_id": "1"}),

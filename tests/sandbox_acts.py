@@ -35,6 +35,12 @@ def good(folder, outside):
 
 
 @_capability
+def shows_its_path(folder, outside):
+    (folder / "new.txt").write_text("x")
+    return {"path": sys.path, "isolated": sys.flags.isolated}
+
+
+@_capability
 def plain_write(folder, outside):
     (outside / "new.txt").write_text("x")
 

@@ -33,9 +33,9 @@ def start(capability, task_input, database, typed=False):
     typed: the box's word that the request was typed on a keyboard that Windows names. It
     counts only for a level 1 change (see _change)."""
     process = subprocess.Popen(
-        [sys.executable, "-m", "rex.worker", str(Path(database).resolve())],
+        [*sandbox.python("from rex import worker; worker.main()"), str(Path(database).resolve())],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8",
-        cwd=Path(__file__).resolve().parent.parent, creationflags=subprocess.CREATE_NO_WINDOW)
+        cwd=sandbox.ROOT, creationflags=subprocess.CREATE_NO_WINDOW)
     process.stdin.write(json.dumps({"capability": capability, "input": task_input,
                                     "typed": typed is True}) + "\n")
     process.stdin.close()
