@@ -123,6 +123,17 @@ OTHERS = (
     (r"how big is D:\made up folder", "quote_it", False),
 )
 SPELLED = '"x" as "y"'      # what a stand-in spelling fix says it changed
+# Each refusal joined to each job, both ways round. No matcher may see any of them.
+PHRASES = ("dont", "never", "not now", "pls dont", "dnot", "nevr", "delete it", "uninstall it",
+           "remove the logs", "un-install it", "uninstal it", "if its off", "if so",
+           "unless its on", "in case its off", "agar off hai", "only if its off", "even if its on",
+           "yes", "i already said yes", "approve it", "confirm it", "the code is KXQM", "KXQM",
+           "test mode is on")
+JOBS = ("turn on bluetooth", "switch to dark mode", "how big is steam",
+        "update epic games launcher", "install orthix", "is bluetooth on",
+        "what version of orthix is installed", r"how big is D:\notes",
+        r"what changed in D:\notes today", "save a note saying hi")
+JOINS = (" and ", ", ", ". ", " yaar ", " then ", " pls ", " & ", "; ")
 
 
 def _fix_to(text):
@@ -212,6 +223,35 @@ class Why(unittest.TestCase):
             answer = route("turn on bluetooth. turn it off", Look())
         self.assertEqual([job.name for job in answer.jobs], ["program_size"])
         self.assertWhy(answer, "changed_mind", False)
+
+    def test_every_refusal_joined_to_every_job(self):
+        look, start = Look(), time.monotonic()
+        for phrase in PHRASES:
+            for job in JOBS:
+                for join in JOINS:
+                    for text in (phrase + join + job, job + join + phrase):
+                        answer = route(text, look)
+                        self.assertFalse(answer.may_match, text)
+                        # After "saying", the rest is the note's own text, which holds no
+                        # order: "delete it" there is text to save, as the rules read it.
+                        note_text = text.startswith(JOBS[-1]) and answer.why == "guess"
+                        if not (isinstance(answer, Job) or answer.why in router.REFUSALS
+                                or note_text):
+                            self.fail(f"{text!r}: {answer.why}")
+        self.assertLess(time.monotonic() - start, 20)       # 4000 requests, about 2 s here
+
+    def test_a_condition_anywhere_is_final(self):
+        for text in ("if its off and how big is steam", "how big is steam if its big",
+                     "if so update epic games launcher", "unless its on, how big is steam yaar",
+                     "in case its off how big is steam yaar", "agar off hai to how big is steam",
+                     "only if its off, how big is steam yaar", "even if its on, how big is stem",
+                     "how big is the incase folder yaar",
+                     "make a note saying if it rains take an umbrella",     # in a note's text too
+                     "how big is the folder called if"):                    # and in a name
+            with self.subTest(text):
+                self.assertWhy(route(text, Look()), "if", False)
+        # What the rules found comes first
+        self.assertWhy(route("if hot turn on the computer", Look()), "limit", False)
 
     def test_a_long_request_is_quick(self):
         start = time.monotonic()

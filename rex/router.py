@@ -1485,9 +1485,7 @@ def _match(words, look, text, split=True, memo=None):
         conditional = answer is not None
         results = [] if conditional else [note] + [
             size if rule is _size else rule(fresh(span, names), look) for rule in RULES]
-        if conditional:
-            _refuse(memo, "if")
-        else:
+        if not conditional:     # with an "if", _unseen makes the request final
             answer = _choose(results)
         told, unknown = _unknown(words, span, names)
         for said in (*_refused(results), *[answer][:not conditional]):
@@ -1507,9 +1505,7 @@ def _match(words, look, text, split=True, memo=None):
         elif (isinstance(answer, Guess) and unknown
               and "I did not understand" not in answer.question):
             answer = Guess(answer.question + _not_understood(unknown), answer.jobs)
-        if conditional:
-            answer = _because(answer, "if")
-        elif not isinstance(answer, Job):
+        if not conditional and not isinstance(answer, Job):
             # A guess, or no job: a matcher may try the words only if the rules didn't know some
             answer = _because(answer, "unknown_words" if unknown and isinstance(found, Guess)
                               else "no_job" if isinstance(answer, Nothing) else "guess",
@@ -1636,15 +1632,20 @@ def _mistyped_stop(low):
 
 
 CODE = re.compile(f"[{CODE_LETTERS.lower()}]{{{CODE_LENGTH}}}")     # an approval code's shape
+# Words of a condition. REX can't keep a condition, so after one, nothing may read the request:
+# a model would drop "if its off" and offer the job alone. "only if" and "even if" have "if".
+CONDITIONS = {"if", "unless", "agar", "incase"}     # agar: "if", in Hindi and Marathi
 CANT_FORM = re.compile("|".join(f"(?:{form})" for form in CANT.values()))
 
 
 def _unseen(typed, words, span):
     """Refusals that change nothing REX shows, but after which nothing may read the request
-    again: a mistyped "dont" ("dnot"), also in a note's own text, as a "dont" is; and outside
-    the note's text and a name after "called", a code without the word "code" ("turn on
-    bluetooth KXQM") and a word of CANT in parts ("un-install", "de lete"). Each different word
-    is looked at once, so a long request stays quick."""
+    again. Anywhere, also in a note's own text and a name after "called", as a "dont" is: a
+    mistyped "dont" ("dnot"), and a word of a condition ("if so", "unless", "in case": the
+    rules refuse an "if" only before a change). Outside the note's text and such a name, as
+    the rules read them: a code without the word "code" ("turn on bluetooth KXQM") and a word
+    of CANT in parts ("un-install", "de lete"). Each different word is looked at once, so a
+    long request stays quick."""
     called = {b for a, b in zip(words, words[1:]) if a.kind == "word" and a.low in ("called",
                                                                                     "named")}
     told = [w for w in words if w.kind == "word" and w not in called
@@ -1652,8 +1653,10 @@ def _unseen(typed, words, span):
     parts = [part for w in told for part in re.findall(r"[^\W\d_]+", w.low)]
     joined = {"".join(parts[i:j]) for i in range(len(parts)) for j in (i + 2, i + 3)
               if j <= len(parts)}
+    every = re.findall(r"[^\W\d_]+", typed)
     return [why for why, found in (
-        ("stopped", any(_mistyped_stop(low) for low in set(re.findall(r"[^\W\d_]+", typed)))),
+        ("stopped", any(_mistyped_stop(low) for low in set(every))),
+        ("if", CONDITIONS & set(every) or ("in", "case") in zip(every, every[1:])),
         ("typed_yes", any(CODE.fullmatch(low) for low in {w.low for w in told})),
         ("cant", any(CANT_FORM.fullmatch(part) for part in joined)))
         if found]
@@ -1691,10 +1694,10 @@ def route(text, look):
         return _because(Nothing("You typed nothing."), "empty")
     memo = {}       # for this request only, see _plain_once and _refuse
     span = _note(_Rest(words), look, text, memo)[1]     # where a note's own text is
-    for why in _unseen(typed, words, span):
-        _refuse(memo, why)
     answer = _match(words, look, text, memo=memo)
     shown = answer if isinstance(answer, Job) else _fixed(answer, words, look, text, memo, span)
+    for why in _unseen(typed, words, span):     # after what the rules found, which comes first
+        _refuse(memo, why)
     # A refusal found anywhere, in the words as typed or after a spelling fix, holds for the
     # whole request: REX may show another answer, but nothing may read the request again.
     refused = memo.get("refused")
