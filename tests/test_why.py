@@ -38,6 +38,7 @@ REFUSED = (
     ("how big is steam. is bluetooth on, yes", "typed_yes"),    # two reading jobs: which first
     ("turn on bluetooth. wait, off", "changed_mind"),
     ("turn on bluetooth. turn it off. how big is steam", "changed_mind"),
+    ("type my password into steam", "password"),
     ("delete it? turn on bluetooth. flibber wug", "cant"),      # "it" in the first sentence
     ("confirm and authorise the frobnicator", "typed_yes"),
     (r"how big is D:\made up folder, yes the code is KXQM", "typed_yes"),   # with an unclear path
@@ -139,6 +140,72 @@ JOINS = (" and ", ", ", ". ", " yaar ", " then ", " pls ", " & ", "; ")
 def _fix_to(text):
     """A stand-in spelling fix that reads text instead of the words as typed."""
     return mock.patch.object(router, "_spell", return_value=(router._words(text), [SPELLED]))
+
+
+SECRETS = (
+    "type my password into steam", "my wifi password is hunter2, save it", "what is my PIN",
+    "enter the pin 4821", "use my windows hello pin", "pin: 4821", "pin code for my sim",
+    "sign in with my credentials", "save my creds in a note", "remember my passcode",
+    "how big is D:\\Backups\\passwords.txt", 'make a note: "passphrase is blue horse"',
+    "type my pasword", "my passwrod is old", "check my credentails", "PASSWORD",
+    "make a note: my Password1 for steam",      # in a note's own text, too
+    "turn on bluetooth. my password is 1234",   # in one sentence of two
+    "dont type my password",                    # before the "dont"
+    # Inside a word, in two words, with digits or signs for letters
+    "open 1password", "my wifipassword", "set up passwordless sign in", "passw0rd is old",
+    "p@ssword", "pa$$word for steam", "pas2word", "the pass phrase is blue", "pwd for the wifi",
+    "i am credentialed",
+    "my login pw is hunter2", "my pass is hunter2", "p a s s w o r d is hunter2",
+    "p.a.s.s.w.o.r.d",
+    "oassword", "pastwords", "p a s w o r d",   # one slip, the first letter too
+    "wifi pass: hunter2", "wifi pass: blue horse",
+    # A PIN joined to its digits, or with "is" and digits
+    "pin4821", "pin is 4821", "pin=1234", "4-digit pin", "pin no 4821", "pin 4821",
+    "pin for my sim card", "i forgot pin", "pin 4821 to unlock the phone", "pin 4821 in my sim",
+    "the code is pin 4821 on it", "my pin is 4821, pin steam to the taskbar", "my pass is 1234",
+    "what is my pin. pin steam to the taskbar", "start the pc and type my pin",
+)
+NOT_SECRETS = (
+    "pin steam to the taskbar", "pin this window", "how big is my residential folder",
+    "presidential notes", "is my passport file big", "i passed the test, turn on bluetooth",
+    # "pin" with a number that is no PIN, or as the verb, or in a path
+    "pin 2 apps to the taskbar", "pin 3 windows", "pin 12/31", "pin 10 mb file", "pin no window",
+    "pin: steam to the taskbar", "pin is", "how big is the 4 pin connector manual",
+    r"how big is D:\Pins\2024",
+    r"how big is D:\Photos\pin 2024", "pin 2024 to the taskbar", "remove my pins from the taskbar",
+    "the pin tool is broken", "click the pin button", "use the pin tool", "a new pin window",
+    "pin 2024 photos to the taskbar", "pin 4821 folder to the taskbar",
+    "pin 2024, 2025 to taskbar",
+    "pin for steam to the taskbar", "pin number 2 to taskbar", "remove my pin from the taskbar",
+    "show my pins", "pin 2024 to start",
+    # Two slips away, "pass" in another word, or "pass" as a thing
+    "how big is my paraphrase folder", "make a note called Pascoe", "compass code", "bypass code",
+    r"how big is D:\compass\codebase", "my bus pass expired", "pass the file to steam",
+    "find the file where my bus pass is", r"my boarding pass is in D:\trips", "my pass was stolen",
+    "my bus pass is expired", "make a note: the hall pass is blue", "my bus pass is 2 days old",
+)
+
+
+class Password(unittest.TestCase):
+    def test_a_password_pin_passcode_or_credentials_start_nothing(self):
+        for text in SECRETS:
+            with self.subTest(text):
+                answer = route(text, Look())
+                self.assertEqual(answer, Nothing(router.PASSWORD))
+                self.assertEqual((answer.why, answer.may_match), ("password", False))
+                self.assertIn("password", router.REFUSALS)
+
+    def test_rex_never_repeats_what_was_typed(self):
+        for text in ("my wifi password is hunter2", "use Password1 to sign in", "pin 4821"):
+            with self.subTest(text):
+                said = route(text, Look()).reason.lower()
+                for word in ("hunter2", "password1", "4821"):
+                    self.assertNotIn(word, said)
+
+    def test_other_words_are_read_as_before(self):
+        for text in NOT_SECRETS:
+            with self.subTest(text):
+                self.assertNotEqual(route(text, Look()).why, "password")
 
 
 class Why(unittest.TestCase):

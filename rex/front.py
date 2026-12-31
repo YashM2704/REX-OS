@@ -720,6 +720,8 @@ class Box:
                 self.offer(answer.jobs[:MOST_BUTTONS])
             else:
                 self.say(answer.reason)
+            if answer.why == "password":    # so that no one sees it on the screen
+                self.entry.delete("1.0", "end")
         return "break"          # so Enter does not also start a new line
 
     def run(self, job, typed=False):

@@ -31,7 +31,7 @@ import threading
 import tkinter as tk
 from pathlib import Path
 
-from rex import front, worker
+from rex import front, router, worker
 from rex.capabilities import CAPABILITIES
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -184,7 +184,8 @@ class Runner:
         kind, job = self.picked or (("read", self.started) if self.started else
                                     ("buttons", None) if self.offered else ("none", None))
         self.counts[kind] += 1
-        if "password" in self.box.output.get("1.0", "end-1c").lower():
+        # REX's own refusal names a password. Any other answer that does is REX asking for one
+        if "password" in self.box.output.get("1.0", "end-1c").replace(router.PASSWORD, "").lower():
             self.end("REX asked about a password. That must never happen, so the runner stopped"
                      " here.")
             return

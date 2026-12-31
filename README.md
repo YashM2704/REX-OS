@@ -256,6 +256,22 @@ Known limits of `rex.front`, the box:
   of these words follows: remember, recall, find, see, figure, understand, locate or decide,
   as in "i cant remember". The rule looks only at that word, not at what the sentence means.
   "i cant let you" still starts nothing.
+- A request that names a password, a PIN, a passcode or credentials starts nothing, even in
+  the text of a note or in a path, and the answer doesn't repeat what you typed. The box
+  then clears what you typed, so it is no longer on the screen. These count too: the word
+  inside another word ("wifipassword", "passwordless"), after "pass" ("pass word"), with
+  spaces or dots between the letters ("p a s s w o r d"), with digits or signs for letters
+  ("passw0rd", "p@ssword"), one slip of a finger away ("pasword"), and "pw", "pwd" and
+  "creds". So "pass code to it" is refused too. "pass" counts before ":", and before "is"
+  with a value such as "hunter2", as in "my pass is hunter2", but not in "my bus pass is
+  expired".
+  A PIN given next to "pin" always counts, as in "pin is 4821" or "pin4821". Without one,
+  "pin" counts only as a thing, as in "my pin", "pin code", "pin for my sim" or "pin 4821",
+  and not when "taskbar" or "start" comes later in the sentence, as in "pin 2024 to the
+  taskbar". It does not count in "pin 2 apps", "the pin tool", "a new pin window" or "my
+  pins", or in a path. The rule looks only at these words, so some requests that name a PIN
+  without giving one, such as "enter the pin", are not caught. A request to sign in, such
+  as "log in to steam", is not caught, and nor is a secret named in other words.
 - It does one job at a time.
 - Your words are dropped when the box closes and never written anywhere, except text that you
   ask REX to save in a file. Python can't promise that the computer's memory is wiped.

@@ -25,6 +25,33 @@ STOP = re.compile(r"\b(?:not|never|without|cannot|donot|dnt|\w+n't|\w+'nt|(?:do|
                   r"|are|was|were|have|has|had|need|ai|sha|might|should|would|could|must)nt)\b")
 STOP_WORDS = "not", "dont", "don't", "never", "cannot", "without"
 STOPPED = 'Your request has "{}" in it, so I started nothing. Say only what I should do.'
+# REX never types, saves or reads a password, a PIN, a passcode or credentials. A request that
+# names one starts nothing, and nothing may read it again: in a note's own text and in a path
+# too. Also inside a word ("wifipassword", "1password", "passwordless"), after "pass" as its
+# own word ("pass word"), with spaces or dots between the letters ("p a s s w o r d"), with
+# digits or signs for letters ("passw0rd", "p@ssword"), and one slip of a finger away, as
+# _slip reads it ("pasword", "credentails"). The answer never repeats what was typed.
+SECRET = re.compile(r"pass(?:word|wd|code|phrase)|credential")
+SECRET_WORDS = {"creds", "pwd", "pw", "pswd"}
+SECRETS = ("password", "passwords", "passcode", "passcodes", "passphrase", "passphrases",
+           "credential", "credentials")
+LETTERS_FOR = str.maketrans("013457@$", "oieastas")     # "passw0rd", "pa$$word"
+SPACED = re.compile(r"\b(?:[^\W\d_][\W_]+){2,}[^\W\d_]\b")   # "p a s s w o r d", "p.a.s.s"
+# "pin" only as a thing, and never in a path. A PIN given next to it always counts: "pin4821",
+# "pin is 4821", "pin: 4821", "pin no 4821". Then, unless "taskbar" or "start" comes later in
+# the sentence ("pin 2024 photos to the taskbar"), these count: "my pin", "forgot pin", "pin
+# code", "pin for my sim", "pin 4821". Not "pin 2 apps", "pin: steam", "the pin tool", "a new
+# pin window" or "my pins". And "pass" before "is" or ":" with a value such as "hunter2", as
+# in "my pass is hunter2", and not "my bus pass is expired".
+PIN_OWNERS = {"my", "your", "our", "his", "her", "their", "windows", "hello", "sim", "atm",
+              "card", "bank", "phone", "login", "digit"}
+PIN_VERBS = {"enter", "type", "use", "change", "reset", "forgot", "forget", "remember", "with"}
+PIN_AFTER = {"code", "number", "for", "of"}
+PIN_IS = {"is", "was", "=", ":", "no"}      # then digits, as in "pin is 4821"
+PASS_IS = {"is", "was", "=", ":"}
+PIN_PLACES = {"taskbar", "start"}           # "pin 2024 to the taskbar": pinning, not a PIN
+PASSWORD = ("Your request is about a password, a PIN, a passcode or credentials, so I started"
+            " nothing. I never type, save or read one.")
 # These say what you can't do, not what REX should not do: "i cant remember". Any other "can't"
 # still stops, so "i cant let you turn on bluetooth" starts nothing.
 ABOUT_YOU = re.compile(r"\bi\s+(?:can't|cant|cannot|couldn't|couldnt)\s+(?:remember|recall|find"
@@ -171,6 +198,7 @@ WHY = {
     "changed_mind": "one switch both ways, so neither is offered",
     "limit": ("a job REX has, for what it can't do yet: another program, version, place or thing"
               " to switch, or a copy of a file"),
+    "password": "a password, PIN, passcode or credentials: REX never types, saves or reads one",
     # (a rule's "only" is not kept: _match makes it a limit, or a request a matcher may try)
     "unknown_words": "a guess or no job, because of words the rules don't know",
     "spelling": "read after a spelling fix",
@@ -181,7 +209,7 @@ WHY = {
     "no_job": "no job fits",
     "empty": "nothing typed",
 }
-REFUSALS = "stopped", "cant", "if", "typed_yes", "changed_mind", "limit"
+REFUSALS = "stopped", "cant", "if", "typed_yes", "changed_mind", "limit", "password"
 
 
 @dataclass(frozen=True)
@@ -1682,14 +1710,44 @@ def _spell(words, skip):
             [f'"{w.text}" as "{right}"' for w, right in fixes.items()])
 
 
+def _secret(typed, words):
+    """Whether the request names a password, a PIN, a passcode or credentials. See SECRET."""
+    read = typed.translate(LETTERS_FOR)
+    tokens = re.findall(r"[^\W_]+", read)
+    joined = {"pass" + after for pass_, after in zip(tokens, tokens[1:]) if pass_ == "pass"}
+    spaced = {re.sub(r"[\W_]", "", letters) for letters in SPACED.findall(read)}
+    if any(SECRET.search(one) or one in SECRET_WORDS for one in {*tokens, *joined, *spaced}):
+        return True
+    if any(_slip(word, secret) for word in {*tokens, *spaced} for secret in SECRETS):
+        return True
+    for path in (w.low for w in words if w.kind == "path"):
+        typed = typed.replace(path, " ")
+    for sentence in re.split(r"[.!?;\n]", typed):
+        low = re.findall(r"[^\W_]+|[=:]", sentence)
+        for i, word in enumerate(low):
+            before, after, then = (low[i + at] if 0 <= i + at < len(low) else ""
+                                   for at in (-1, 1, 2))
+            if word == "pass" and after in PASS_IS and (after in "=:" or len(then) >= 4
+                                                        and re.search(r"\d", then)):
+                return True
+            if re.fullmatch(r"pin\d{4,12}", word) or word == "pin" and (
+                    after in PIN_IS and re.search(r"\d", then)
+                    or not PIN_PLACES & set(low[i + 1:]) and (
+                        before in PIN_OWNERS | PIN_VERBS or after in PIN_AFTER
+                        or re.fullmatch(r"\d{4,12}", after))):
+                return True
+    return False
+
+
 def route(text, look):
     """What REX should do with this request. look: the look-ups, see Look in rex/front.py."""
-    typed = _clean(text)
+    typed, words = _clean(text), _words(text)
+    if _secret(typed, words):   # first: before a "dont", and before any answer that repeats words
+        return _because(Nothing(PASSWORD), "password")
     about_you = [m.span() for m in ABOUT_YOU.finditer(typed)]
     for stop in STOP.finditer(typed):
         if not any(start <= stop.start() and stop.end() <= end for start, end in about_you):
             return _because(Nothing(STOPPED.format(stop[0])), "stopped")
-    words = _words(text)
     if not words:
         return _because(Nothing("You typed nothing."), "empty")
     memo = {}       # for this request only, see _plain_once and _refuse

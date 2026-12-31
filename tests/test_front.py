@@ -215,6 +215,14 @@ class InTheBox(Boxed):
             self.assertTrue(self.output(), text)
         self.assertEqual(self.started, [])
 
+    def test_a_request_about_a_password_is_taken_off_the_screen(self):
+        self.send("my wifi password is hunter2")
+        self.assertEqual(self.output(), router.PASSWORD)
+        self.assertEqual(self.words(), "")
+        self.assertEqual(self.started, [])
+        self.send("how big is steam yaar")      # any other words stay, so you can change them
+        self.assertEqual(self.words(), "how big is steam yaar")
+
     def test_a_guess_starts_only_when_you_press_it(self):
         self.send("turn on bluetooth tomorrow")
         self.box.submit()                       # Enter again is not an answer
