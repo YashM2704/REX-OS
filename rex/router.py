@@ -12,7 +12,7 @@ import bisect
 import difflib
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 
 from rex.capabilities import CAPABILITIES
@@ -153,23 +153,62 @@ I_CAN = """I can:
   - update Epic Games Launcher, or install the Python package orthix"""
 CAN = "No job I have fits that, so I started nothing. " + I_CAN
 
+# What an answer is, as data. Every answer carries it as why, so that what comes after the rules
+# never has to read REX's words to tell. A request with one of REFUSALS is final: nothing may
+# read it again, and its may_match is false. may_match: whether a matcher may try the words as
+# typed, because the rules did not know some of them. Both are left out when answers are
+# compared, so they change no answer.
+WHY = {
+    "": "a clear job",
+    "stopped": 'a "not", "never" or "without", so REX starts nothing',
+    "cant": "delete or uninstall, which REX can't do",
+    "if": "a check, then a change: REX can't do the \"if\" itself",
+    "typed_yes": "a typed yes, code or test mode, which approves nothing",
+    "changed_mind": "one switch both ways, so neither is offered",
+    "limit": "a job REX has, for something it can't do yet: another program, version or place",
+    # (a rule's "only" is not kept: _match makes it a limit, or a request a matcher may try)
+    "unknown_words": "a guess or no job, because of words the rules don't know",
+    "spelling": "read after a spelling fix",
+    "one_first": "more than one job: which one first",
+    "sentences": "more than one sentence, and not every one is clear",
+    "quote_it": "a path that may be cut short",
+    "guess": "another guess of the rules",
+    "no_job": "no job fits",
+    "empty": "nothing typed",
+}
+REFUSALS = "stopped", "cant", "if", "typed_yes", "changed_mind", "limit"
+
 
 @dataclass(frozen=True)
 class Job:
     name: str       # a name from CAPABILITIES
     input: dict
     says: str       # what REX understood, in plain words
+    why: str = field(default="", compare=False)            # see WHY
+    may_match: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)
 class Guess:
     question: str
     jobs: tuple = ()
+    why: str = field(default="", compare=False)
+    may_match: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)
 class Nothing:
     reason: str
+    why: str = field(default="", compare=False)
+    may_match: bool = field(default=False, compare=False)
+
+
+def _because(answer, why, may_match=False):
+    """The answer, marked with why (see WHY). A refusal never lets a matcher try it, and nothing
+    but another refusal takes its place."""
+    if answer.why in REFUSALS and why not in REFUSALS:
+        return answer
+    return replace(answer, why=why, may_match=may_match and why not in REFUSALS)
 
 
 class Unsure(Exception):
@@ -492,8 +531,8 @@ def _other_switch(rest, look):
     enable = rest.take("enable", "disable", "activate", "deactivate")
     if not (switch and state or enable) or not rest.left():
         return None
-    return Nothing("The only things I can switch so far are Bluetooth, and light or dark mode."
-                   " I started nothing.")
+    return _because(Nothing("The only things I can switch so far are Bluetooth, and light or"
+                            " dark mode. I started nothing."), "only")
 
 
 def _update(rest, look):
@@ -502,11 +541,13 @@ def _update(rest, look):
     if rest.take(*EPIC):
         rest.take(*NEWEST)
         if rest.number():
-            return Nothing("I can't choose the version. I update Epic Games Launcher only to the"
-                           " version that winget offers. I started nothing.")
+            return _because(Nothing("I can't choose the version. I update Epic Games Launcher"
+                                    " only to the version that winget offers. I started nothing."),
+                            "limit")
         return _Found(Job("program_update", {"program": "epic"}, "Update Epic Games Launcher"),
                       rest.left(), not rest.asking)
-    return Nothing("I can update only Epic Games Launcher so far. I started nothing.")
+    return _because(Nothing("I can update only Epic Games Launcher so far. I started nothing."),
+                    "only")
 
 
 def _install(rest, look):
@@ -515,14 +556,14 @@ def _install(rest, look):
     if rest.take(*ORTHIX):
         rest.drop(*PACKAGE)
         if (asked := rest.number()) and asked != PACKAGES["orthix"]:
-            return Nothing(f"I can install only orthix {PACKAGES['orthix']} so far, not {asked}."
-                           " I started nothing.")
+            return _because(Nothing(f"I can install only orthix {PACKAGES['orthix']} so far,"
+                                    f" not {asked}. I started nothing."), "limit")
         if asked:
             rest.take("version")
         return _Found(Job("package_install", {"package": "orthix"},
                           "Install the Python package orthix in its own test environment"),
                       rest.left(), not rest.asking)
-    return Nothing("I can install only orthix so far. I started nothing.")
+    return _because(Nothing("I can install only orthix so far. I started nothing."), "only")
 
 
 def _version(rest, look):
@@ -537,8 +578,8 @@ def _version(rest, look):
     if orthix:
         return _Found(Job("package_version", {"package": "orthix"},
                           "Say which version of orthix is installed"), rest.left())
-    return Nothing("I can say the version of only Epic Games Launcher and orthix so far."
-                   " I started nothing.")
+    return _because(Nothing("I can say the version of only Epic Games Launcher and orthix so"
+                            " far. I started nothing."), "only")
 
 
 def _place(rest, look, this=THIS, only_folders=False):
@@ -1011,7 +1052,7 @@ def _note(rest, look, text, memo=None):
     outside = [w for w in words if not (span and span[0] <= w.start and w.end <= span[1])]
     if any(a.kind == "word" and a.low in ("called", "named", "in", "into", "to", "as")
            and b.kind == "path" for a, b in zip(outside, outside[1:])):
-        return Nothing(ONLY_DESKTOP), span
+        return _because(Nothing(ONLY_DESKTOP), "limit"), span
     place = _plain_once(text, memo)[0][span[1]:].strip(" ,.") if span and not quotes else ""
     said = (f' I took "{place}" as where to save it. If it is part of the text, put the text'
             ' in quotation marks.') if re.search(r"\b(?:desktop|notepad|file|note|text)\b", place,
@@ -1024,8 +1065,9 @@ def _note(rest, look, text, memo=None):
         return Guess("Which part is the text? Put only the text in quotation marks."), None
     if verb in ("save", "create", "make") and quotes and (
             quotes[0].kind == "path" or re.search(r"^\S.*\.\w{1,5}$", quotes[0].text)):
-        return Nothing("I can't copy or save a file that exists already. I can only save new text"
-                       " in a new .txt file. I started nothing."), span
+        return _because(Nothing("I can't copy or save a file that exists already. I can only"
+                                " save new text in a new .txt file. I started nothing."),
+                        "limit"), span
     content = text[slice(*span)] if span else ""
     if not content.strip():
         return Guess("What should I write in it? Put the text in quotation marks."), None
@@ -1234,6 +1276,11 @@ def _each_sentence(words, look, text, memo=None):
     if len(sentences) < 2:
         return None
     read = [None] * len(sentences)      # (the words as read, the answer)
+    seen = []       # every answer read, kept or not: a refusal in any is the whole request's
+
+    def match(sentence):
+        seen.append(_match(sentence, look, text, split=False, memo=memo))
+        return seen[-1]
     used = set()        # sentences that only told what "it" is: "Steam? how big is it"
     guessed = None      # "how big is it? steam": the first sentence, if "it" points ahead
     for i, sentence in enumerate(sentences):
@@ -1244,12 +1291,12 @@ def _each_sentence(words, look, text, memo=None):
                 sentence = _with_subject(sentence, *read[i - 1])     # "it" points back
             elif read[i - 1]:
                 named = sentence + sentences[i - 1]
-                answer = _match(named, look, text, split=False, memo=memo)
+                answer = match(named)
                 if isinstance(answer, Job):
                     read[i] = named, answer
                     used.add(i - 1)
                     continue
-        read[i] = sentence, _match(sentence, look, text, split=False, memo=memo)
+        read[i] = sentence, match(sentence)
     if read[0] is None:
         # "is it off? turn on bluetooth", "how big is it? steam": only in the first sentence may
         # "it" point ahead, and only in a check. A change is never made from a word that comes
@@ -1257,7 +1304,7 @@ def _each_sentence(words, look, text, memo=None):
         # pc"), the sentence is read as it is.
         first, ahead = sentences[0], isinstance(read[1][1], Job)
         filled = _with_subject(first, *read[1]) if ahead else first + sentences[1]
-        answer = _match(filled, look, text, split=False, memo=memo)
+        answer = match(filled)
         if len(filled) > len(first) and not (isinstance(answer, Job)
                                              and CAPABILITIES[answer.name].risk == "read"):
             answer = None
@@ -1312,11 +1359,17 @@ def _each_sentence(words, look, text, memo=None):
                             else f'I don\'t know what "{pointer}" is for.', *[why][:bool(why)]])
         said.append(NOT_CLEAR.format(_shown(sentence, text), why))
     said += changed
+    # A refusal in any sentence is the whole request's, and so is a word the rules don't know.
+    refused = next((answer.why for answer in seen if answer.why in REFUSALS), None)
+    why = refused or ("changed_mind" if changed else "sentences")
+    may_match = any(answer.may_match for answer in seen)
     if not said:
-        return jobs[0] if len(jobs) == 1 else Guess(ONE_FIRST, tuple(jobs))
+        if len(jobs) == 1:
+            return _because(jobs[0], refused or "")
+        return _because(Guess(ONE_FIRST, tuple(jobs)), refused or "one_first")
     if jobs:
-        return Guess("\n".join([*said, CLEAR_PART]), tuple(jobs))
-    return Nothing("\n".join([*said, f"I started nothing. {I_CAN}"]))
+        return _because(Guess("\n".join([*said, CLEAR_PART]), tuple(jobs)), why, may_match)
+    return _because(Nothing("\n".join([*said, f"I started nothing. {I_CAN}"])), why, may_match)
 
 
 def _reads(jobs):
@@ -1393,15 +1446,18 @@ def _match(words, look, text, split=True, memo=None):
         return list(dict.fromkeys(verb for word in rest.words for verb, form in CANT.items()
                                   if word.kind == "word" and word not in called
                                   and re.fullmatch(form, word.low)))
+    def quote_it():     # a yes or a code is still a refusal: nothing may read it again
+        return _because(Guess(QUOTE_IT),
+                        "typed_yes" if _said_yes(fresh(span, names)) else "quote_it")
     unclear = whole is None or _cut_path(fresh(span).words)
     if unclear and not cant_do(fresh(span, names)):
-        return Guess(QUOTE_IT)
+        return quote_it()
     sized = fresh(span, names)
     size = _size(sized, look)
     names |= set(sized.named)
     cant = cant_do(fresh(span, names))
     if unclear and not cant:
-        return Guess(QUOTE_IT)
+        return quote_it()
     # Sentences first: an "if" in one sentence never takes the place of the others.
     each = _each_sentence(words, look, text, memo) if note is None and split else None
     answer = None if each is not None else _conditional(
@@ -1411,10 +1467,12 @@ def _match(words, look, text, split=True, memo=None):
         # Each sentence was read whole, with its own names, unknown words and refusals.
         answer, cant = each, []
     else:
+        conditional = answer is not None
         if answer is None:
             answer = _choose([note] + [size if rule is _size else rule(fresh(span, names), look)
                                        for rule in RULES])
         told, unknown = _unknown(words, span, names)
+        found = answer
         if isinstance(answer, Guess) and 2 * len(unknown) > len(told):
             answer = Nothing(f"I don't know most of these words, so I picked no job and started"
                              f" nothing.{_not_understood(unknown)}. {I_CAN}")
@@ -1426,20 +1484,36 @@ def _match(words, look, text, split=True, memo=None):
         elif (isinstance(answer, Guess) and unknown
               and "I did not understand" not in answer.question):
             answer = Guess(answer.question + _not_understood(unknown), answer.jobs)
+        if conditional:
+            answer = _because(answer, "if")
+        elif found.why == "only" and not unknown:
+            answer = _because(answer, "limit")      # "update windows": REX knew every word
+        elif found.why in REFUSALS:     # a rule said it can't: the words above don't change that
+            answer = _because(answer, found.why)
+        elif not isinstance(answer, Job):
+            # A guess with words it doesn't know, or no job at all: a matcher may try them
+            answer = _because(answer, "unknown_words" if unknown and isinstance(found, Guess)
+                              else "no_job" if isinstance(answer, Nothing)
+                              else "one_first" if answer.question == ONE_FIRST else "guess",
+                              may_match=bool(unknown))
     jobs = (answer,) if isinstance(answer, Job) else getattr(answer, "jobs", ())
     if cant:    # and no job on a path that may be cut short
         said = f"I can't {' or '.join(cant)} anything yet, so I started nothing."
         jobs = () if unclear else _reads(jobs)
-        answer = Guess(f"{said} {INSTEAD}", jobs) if jobs else Nothing(f"{said} {I_CAN}")
+        answer = _because(Guess(f"{said} {INSTEAD}", jobs) if jobs else
+                          Nothing(f"{said} {I_CAN}"), "cant")
     yes = _said_yes(fresh(span, names))
     if yes and any(CAPABILITIES[job.name].risk != "read" for job in jobs):
         never = NEVER_A_YES     # what the yes is depends on the job's level
         if isinstance(answer, Job):
-            return Guess(f"{never} If you want this, press its button.", jobs)
-        return Guess(f"{never}\n\n{answer.question}", jobs)
+            return _because(Guess(f"{never} If you want this, press its button.", jobs),
+                            "typed_yes")
+        return _because(Guess(f"{never}\n\n{answer.question}", jobs), "typed_yes")
     if yes == YES and isinstance(answer, Nothing):
-        return Nothing(f"{NEVER_A_YES} I started nothing." if answer.reason == CAN
-                       else f"{answer.reason} {NEVER_A_YES}")
+        return _because(Nothing(f"{NEVER_A_YES} I started nothing." if answer.reason == CAN
+                                else f"{answer.reason} {NEVER_A_YES}"), "typed_yes")
+    if yes:     # a reading job, or "confirm": it changes nothing, but nothing may read it again
+        return _because(answer, "typed_yes")
     return answer
 
 
@@ -1453,7 +1527,8 @@ def _choose(results):
                if isinstance(r, Nothing) and rule in (_note, _update, _install, _version)]
     if refused:
         instead = _reads(r.job for r in found)
-        return Guess(f"{refused[0].reason} {INSTEAD}", instead) if instead else refused[0]
+        return (_because(Guess(f"{refused[0].reason} {INSTEAD}", instead), refused[0].why)
+                if instead else refused[0])
     clean = [r for r in found if r.sure and not r.left]
     if len(clean) == 1:
         return clean[0].job
@@ -1520,10 +1595,10 @@ def route(text, look):
     about_you = [m.span() for m in ABOUT_YOU.finditer(typed)]
     for stop in STOP.finditer(typed):
         if not any(start <= stop.start() and stop.end() <= end for start, end in about_you):
-            return Nothing(STOPPED.format(stop[0]))
+            return _because(Nothing(STOPPED.format(stop[0])), "stopped")
     words = _words(text)
     if not words:
-        return Nothing("You typed nothing.")
+        return _because(Nothing("You typed nothing."), "empty")
     memo = {}       # for this request only, see _plain_once
     answer = _match(words, look, text, memo=memo)
     if isinstance(answer, Job):
@@ -1533,12 +1608,23 @@ def route(text, look):
         second = _match(fixed, look, text, memo=memo)
         read = f"I read {', '.join(changes)}."
         if isinstance(second, Job):
-            return Guess(f"{read} Do you mean this?", (second,))
+            shown = _because(Guess(f"{read} Do you mean this?", (second,)), "spelling", True)
         # A fix that went wrong must not take away the jobs that the words as typed found.
-        if getattr(answer, "jobs", ()) and not getattr(second, "jobs", ()):
-            return answer
-        if isinstance(second, Guess):
-            return Guess(f"{read} {second.question}", second.jobs)
-        if second != Nothing(CAN):
-            return second
+        elif getattr(answer, "jobs", ()) and not getattr(second, "jobs", ()):
+            shown = answer
+        elif isinstance(second, Guess):
+            shown = Guess(f"{read} {second.question}", second.jobs)
+            if second.why == "quote_it":        # only you can say where the path ends
+                shown = _because(shown, "quote_it")
+            else:
+                shown = _because(shown, second.why if second.why == "unknown_words"
+                                 else "spelling", True)
+        elif second != Nothing(CAN):
+            shown = second
+        else:
+            shown = answer
+        # A matcher gets the words as typed, never the fixed ones. A refusal in either reading
+        # stays: REX may show the other reading, but nothing may read the request again.
+        refused = next((one.why for one in (shown, answer, second) if one.why in REFUSALS), None)
+        return _because(shown, refused) if refused else shown
     return answer
