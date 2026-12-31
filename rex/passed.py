@@ -20,12 +20,16 @@ FAILED = "it failed after the yes"        # then the kind of error, such as (OSE
 
 
 def pywin32_version():
-    """From the folder that win32api is loaded from, which a Python started with -I finds too.
-    Not the first pywin32 record on this process's path: that may be an old one elsewhere."""
+    """From the folder that win32api is loaded from. rex.sandbox checks when it is imported
+    that this is Python's own site-packages, which a Python started with -I finds too. Not the
+    first pywin32 record on this process's path: that may be an old one elsewhere."""
     folder = os.path.dirname(os.path.dirname(win32api.__file__))
-    for found in importlib.metadata.distributions(name="pywin32", path=[folder]):
-        return found.version
-    raise importlib.metadata.PackageNotFoundError(f"pywin32 has no record in {folder}")
+    found = [found.version
+             for found in importlib.metadata.distributions(name="pywin32", path=[folder])]
+    if len(found) != 1 or not found[0]:
+        raise importlib.metadata.PackageNotFoundError(
+            f"pywin32 needs one record with a version in {folder}, and has {found}")
+    return found[0]
 
 
 def windows_version():

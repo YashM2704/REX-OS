@@ -887,6 +887,7 @@ class Sandbox(Base):
             sandbox.python("import json, sys; print(json.dumps([sys.path, sys.flags.isolated]))"),
             cwd=here, env={**os.environ, "PYTHONPATH": str(planted)}, capture_output=True,
             text=True, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertEqual(shown.returncode, 0, shown.stderr[-300:])
         path, isolated = json.loads(shown.stdout)
         self.assertEqual(isolated, 1)
         self.assertOnlyRex(path, here, planted, site.getusersitepackages())
@@ -919,11 +920,23 @@ class Sandbox(Base):
         self.assertEqual(here, there.stdout.strip(), there.stderr[-300:])
 
     def test_no_pywin32_record_is_an_error_not_a_version(self):
-        """Or "not found" would stay the same when pywin32 changes, and old passes would count."""
-        loaded = types.SimpleNamespace(__file__=str(self.root / "win32" / "win32api.pyd"))
-        with mock.patch.object(passed, "win32api", loaded), \
-                self.assertRaises(passed.importlib.metadata.PackageNotFoundError):
-            passed.pywin32_version()
+        """Or "not found" would stay the same when pywin32 changes, and old passes would count.
+        So are a record with no version, and two records."""
+        for how, records in (("one", {"pywin32-7": "Version: 7\n"}), ("none", {}),
+                             ("no version", {"pywin32-1": ""}),
+                             ("two", {"pywin32-1": "Version: 1\n", "pywin32-2": "Version: 2\n"})):
+            folder = self.root / how
+            for record, version in records.items():
+                (folder / f"{record}.dist-info").mkdir(parents=True)
+                (folder / f"{record}.dist-info" / "METADATA").write_text(
+                    f"Metadata-Version: 2.1\nName: pywin32\n{version}")
+            loaded = types.SimpleNamespace(__file__=str(folder / "win32" / "win32api.pyd"))
+            with self.subTest(how), mock.patch.object(passed, "win32api", loaded):
+                if how == "one":
+                    self.assertEqual(passed.pywin32_version(), "7")
+                else:
+                    with self.assertRaises(passed.importlib.metadata.PackageNotFoundError):
+                        passed.pywin32_version()
 
     def test_the_folder_that_holds_a_jobs_module(self):
         for name, file, package, root in (("rex.note", r"C:\R\rex\note.py", False, r"C:\R"),

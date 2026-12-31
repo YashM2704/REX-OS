@@ -290,13 +290,19 @@ class Package(unittest.TestCase):
         def short(file):        # the disk keeps only part of the mark
             write = file.write
             file.write = lambda text: write(text[:5])
+
+        def cut(path):          # the disk loses only the mark's last byte
+            os.truncate(path, os.path.getsize(path) - 1)
         for how, words, writing, reading in (("short", "did not read back", short, None),
+                                             ("last byte", "did not read back", None, cut),
                                              ("locked", "another program", None, locked),
                                              ("not ascii", "not ascii", None, unreadable)):
             def changed(path, mode="r", *args, **kwargs):
                 mark = isinstance(path, str) and os.path.basename(path).startswith(package.CHECKED)
                 if mark and reading is locked and "x" not in mode:
                     locked(path, mode)
+                if mark and reading is cut and "x" not in mode:
+                    cut(path)
                 file = real(path, mode, *args, **kwargs)
                 if mark and writing and "x" in mode:
                     writing(file)
@@ -318,26 +324,45 @@ class Package(unittest.TestCase):
                         os.rename(self.folder, self.folder + how)
 
     def test_only_a_mark_in_rexs_own_words_counts(self):
-        """Not an empty file that a power cut left, a mark for another version, or bytes that
-        are not text."""
+        """Not an empty file that a power cut left, one that lost only its last byte, a mark for
+        another version, or bytes that are not text. A mark from an older REX ends in \\r\\n."""
         self.install()
         mark = os.path.join(self.folder, package.CHECKED)
         with open(mark, "rb") as file:
             good = file.read()
+        older = good.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
         for how, data in (("empty", b""), ("part", good[:5]), ("not text", b"\xff\xfe"),
-                          ("another version", good.replace(b"0.4.0", b"0.4.1"))):
+                          ("all but the last byte", good[:-1]),
+                          ("older, all but the last byte", older[:-1]), ("more", good + b"x"),
+                          ("another version", good.replace(b"0.4.0", b"0.4.1")),
+                          ("folder", None)):
             with self.subTest(how):
-                with open(mark, "wb") as file:
-                    file.write(data)
+                if os.path.isfile(mark):
+                    os.remove(mark)
+                if data is None:
+                    os.mkdir(mark)
+                else:
+                    with open(mark, "wb") as file:
+                        file.write(data)
                 with self.assertRaisesRegex(NoAnswer, "not finished or not checked"):
                     package.package_version(None, {"package": "orthix"}, None)
-        with open(mark, "wb") as file:
-            file.write(good)
-        self.assertEqual(package.package_version(None, {"package": "orthix"}, None)["version"],
-                         "0.4.0")
+        os.rmdir(mark)
+        for mine in (good, older):
+            with open(mark, "wb") as file:
+                file.write(mine)
+            self.assertEqual(
+                package.package_version(None, {"package": "orthix"}, None)["version"], "0.4.0")
+        self.assertEqual(good, b"REX checked this install of orthix 0.4.0\n")  # one ending
 
     def test_the_mark_is_on_the_disk_before_it_gets_its_name(self):
-        done, fsync, rename = [], os.fsync, os.rename
+        done, fsync, rename, real = [], os.fsync, os.rename, open
+
+        def flushed(path, mode="r", *args, **kwargs):
+            file = real(path, mode, *args, **kwargs)
+            if isinstance(path, str) and os.path.basename(path).startswith(package.CHECKED):
+                flush = file.flush
+                file.flush = lambda: (done.append("flushed"), flush())
+            return file
 
         def on_disk(number):
             done.append("on the disk")
@@ -347,9 +372,12 @@ class Package(unittest.TestCase):
             done.append(os.path.basename(new))
             rename(old, new)
         with mock.patch.object(package.os, "fsync", on_disk), \
-                mock.patch.object(package.os, "rename", named):
+                mock.patch.object(package.os, "rename", named), \
+                mock.patch.object(package, "open", flushed, create=True):
             self.install()
-        self.assertEqual(done, ["on the disk", package.CHECKED])
+        self.assertLess(done.index("flushed"), done.index("on the disk"))   # closing flushes too
+        self.assertLess(done.index("on the disk"), done.index(package.CHECKED))
+        self.assertEqual(done[-1], package.CHECKED)
 
     def test_the_environment_and_its_python_are_not_started(self):
         with mock.patch("subprocess.Popen", side_effect=AssertionError("started a program")):

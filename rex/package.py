@@ -278,16 +278,20 @@ def _check_installed(folder, wheel, before, commands):
 
 
 def _mark(name, version):
-    return f"REX checked this install of {name} {version}\n"
+    """As bytes, so that it is written and compared with one ending: in text mode a mark that
+    lost its last byte, the \\n of \\r\\n, would still read back the same."""
+    return f"REX checked this install of {name} {version}\n".encode("ascii")
 
 
 def _checked(folder, name, version):
     """Only a mark in exactly REX's words counts: not an empty file that a power cut left."""
+    mark = _mark(name, version)
     try:
-        with open(os.path.join(folder, CHECKED), encoding="ascii") as mark:
-            return mark.read() == _mark(name, version)
-    except (OSError, UnicodeError):
+        with open(os.path.join(folder, CHECKED), "rb") as file:
+            read = file.read(len(mark) + 2)
+    except OSError:
         return False
+    return read in (mark, mark.replace(b"\n", b"\r\n"))    # an older REX wrote \r\n
 
 
 def package_version(db, task_input, report):
@@ -374,11 +378,11 @@ def package_install(db, task_input, report):
             checked = os.path.join(folder, CHECKED)
             writing = checked + ".new"      # the mark gets its name only once it reads back right
             marked = _mark(name, version)
-            with open(writing, "x", encoding="ascii") as mark:
+            with open(writing, "xb") as mark:
                 mark.write(marked)
                 mark.flush()
                 os.fsync(mark.fileno())     # on the disk, not only in Windows' memory
-            with open(writing, encoding="ascii") as mark:       # every write is followed by a read
+            with open(writing, "rb") as mark:       # every write is followed by a read
                 read = mark.read()
             if read != marked:
                 raise OSError(f"{CHECKED} did not read back as it was written")
