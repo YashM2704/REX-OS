@@ -361,8 +361,8 @@ Explorer:
    is pick the wrong safe function. Today there is no model: fixed rules pick the job.
 4. **Every write is followed by a read.** Success is verified against actual state,
    never assumed because a call returned without an error. Today not every write is read
-   back. For example, `rex.package` doesn't read back the marker file that it writes last,
-   and REX doesn't read back every test result that it saves in its own database.
+   back. For example, REX doesn't read back every test result that it saves in its own
+   database.
 5. **Windows enforces the sandbox, not REX.** A program that polices its own
    permissions is trusting the thing being policed. Today Windows holds only the tests
    that `rex.probe` runs at low integrity. While a job reads or plans a change, REX's own

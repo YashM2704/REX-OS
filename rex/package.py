@@ -277,12 +277,25 @@ def _check_installed(folder, wheel, before, commands):
                 raise OSError(f"there is a file that was not in the wheel: {path}")
 
 
+def _mark(name, version):
+    return f"REX checked this install of {name} {version}\n"
+
+
+def _checked(folder, name, version):
+    """Only a mark in exactly REX's words counts: not an empty file that a power cut left."""
+    try:
+        with open(os.path.join(folder, CHECKED), encoding="ascii") as mark:
+            return mark.read() == _mark(name, version)
+    except (OSError, UnicodeError):
+        return False
+
+
 def package_version(db, task_input, report):
     name, version = _find(task_input)
     folder = _folder(name, version)
     if not os.path.lexists(folder):
         raise NoAnswer(MISSING.format(name))
-    if not os.path.isfile(os.path.join(folder, CHECKED)):
+    if not _checked(folder, name, version):
         raise NoAnswer(NOT_CHECKED.format(name))
     return {"name": name, "version": _version(name, version), "folder": folder}
 
@@ -358,8 +371,18 @@ def package_install(db, task_input, report):
             now = _version(name, version)
             if now != version:
                 raise OSError(f"The metadata says version {now}, not {version}")
-            with open(os.path.join(folder, CHECKED), "x", encoding="ascii") as mark:
-                mark.write(f"REX checked this install of {name} {version}\n")
+            checked = os.path.join(folder, CHECKED)
+            writing = checked + ".new"      # the mark gets its name only once it reads back right
+            marked = _mark(name, version)
+            with open(writing, "x", encoding="ascii") as mark:
+                mark.write(marked)
+                mark.flush()
+                os.fsync(mark.fileno())     # on the disk, not only in Windows' memory
+            with open(writing, encoding="ascii") as mark:       # every write is followed by a read
+                read = mark.read()
+            if read != marked:
+                raise OSError(f"{CHECKED} did not read back as it was written")
+            os.rename(writing, checked)     # on Windows this never replaces a file that is there
             return {"name": name, "version": now, "folder": folder, "commands": commands}
 
         return Change((

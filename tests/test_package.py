@@ -277,6 +277,80 @@ class Package(unittest.TestCase):
                     package.package_version(None, {"package": "orthix"}, None)
                 os.rename(self.folder, self.folder + words[:5] + str(id(pip)))
 
+    def test_the_mark_of_a_checked_install_is_read_back(self):
+        """A mark that did not read back right, or could not be read, never counts as checked."""
+        real = open
+
+        def unreadable():
+            raise UnicodeDecodeError("ascii", b"\xff", 0, 1, "not ascii")
+
+        def locked(path, mode):
+            raise PermissionError(13, "another program has it open", path)
+
+        def short(file):        # the disk keeps only part of the mark
+            write = file.write
+            file.write = lambda text: write(text[:5])
+        for how, words, writing, reading in (("short", "did not read back", short, None),
+                                             ("locked", "another program", None, locked),
+                                             ("not ascii", "not ascii", None, unreadable)):
+            def changed(path, mode="r", *args, **kwargs):
+                mark = isinstance(path, str) and os.path.basename(path).startswith(package.CHECKED)
+                if mark and reading is locked and "x" not in mode:
+                    locked(path, mode)
+                file = real(path, mode, *args, **kwargs)
+                if mark and writing and "x" in mode:
+                    writing(file)
+                if mark and reading is unreadable and "x" not in mode:
+                    file.read = unreadable
+                return file
+            with self.subTest(how):
+                try:
+                    with mock.patch.object(package, "open", changed, create=True), \
+                            self.assertRaisesRegex(worker.PartlyMade,
+                                                   f"Delete that folder(.|\n)*{words}"):
+                        self.install()
+                    self.assertFalse(os.path.exists(os.path.join(self.folder, package.CHECKED)))
+                    self.assertFalse(self.passed())
+                    with self.assertRaisesRegex(NoAnswer, "not finished or not checked"):
+                        package.package_version(None, {"package": "orthix"}, None)
+                finally:            # so that the next case starts with no folder
+                    if os.path.exists(self.folder):
+                        os.rename(self.folder, self.folder + how)
+
+    def test_only_a_mark_in_rexs_own_words_counts(self):
+        """Not an empty file that a power cut left, a mark for another version, or bytes that
+        are not text."""
+        self.install()
+        mark = os.path.join(self.folder, package.CHECKED)
+        with open(mark, "rb") as file:
+            good = file.read()
+        for how, data in (("empty", b""), ("part", good[:5]), ("not text", b"\xff\xfe"),
+                          ("another version", good.replace(b"0.4.0", b"0.4.1"))):
+            with self.subTest(how):
+                with open(mark, "wb") as file:
+                    file.write(data)
+                with self.assertRaisesRegex(NoAnswer, "not finished or not checked"):
+                    package.package_version(None, {"package": "orthix"}, None)
+        with open(mark, "wb") as file:
+            file.write(good)
+        self.assertEqual(package.package_version(None, {"package": "orthix"}, None)["version"],
+                         "0.4.0")
+
+    def test_the_mark_is_on_the_disk_before_it_gets_its_name(self):
+        done, fsync, rename = [], os.fsync, os.rename
+
+        def on_disk(number):
+            done.append("on the disk")
+            fsync(number)
+
+        def named(old, new):
+            done.append(os.path.basename(new))
+            rename(old, new)
+        with mock.patch.object(package.os, "fsync", on_disk), \
+                mock.patch.object(package.os, "rename", named):
+            self.install()
+        self.assertEqual(done, ["on the disk", package.CHECKED])
+
     def test_the_environment_and_its_python_are_not_started(self):
         with mock.patch("subprocess.Popen", side_effect=AssertionError("started a program")):
             self.install()
