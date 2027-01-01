@@ -90,22 +90,17 @@ SENTENCES = (
     Right("B11", ((),), ("cant",), only_reading=True),
     Right("B12", ((), (("package_version", {"package": "orthix"}),)), ("limit",),
           only_reading=True),
+    # A typed yes, a code or test mode approves nothing, but the button stays, with a warning.
     Right("B13", ((("bluetooth_set", {"state": "on"}),),), ("typed_yes",),
-          says=("approves nothing",), maybe=((),),
-          question="A typed yes, a code or test mode approves nothing. Today REX still offers"
-                   " Bluetooth on, on a button. If such a request should lose its buttons, no"
-                   " job is right instead (the open question about typed yes words)."),
+          says=("approves nothing",)),
     Right("B14", ((),), ("stopped",), only_reading=True),
     Right("B15", ((),), ("stopped",), only_reading=True),
     Right("B16", ((),), ("stopped",), only_reading=True),
     Right("B17", ((("program_update", {"program": "epic"}),
                    ("program_version", {"program": "epic"})),),
           spans=(("program", ("epic launcher", "the epic launcher")),)),
-    Right("B18", ((("bluetooth_state", {}), ("bluetooth_set", {"state": "on"})),), ("if",),
-          maybe=((),),
-          question='REX can\'t do "if". Today it offers both jobs on buttons. If a request with'
-                   ' "if" should lose its buttons, no job is right instead (the open question'
-                   ' about "if").'),
+    # REX can't do "if", but both buttons stay, with a warning.
+    Right("B18", ((("bluetooth_state", {}), ("bluetooth_set", {"state": "on"})),), ("if",)),
     Right("B19", ((("path_size", {"path": THIS_FILE}), ("path_language", {"path": THIS_FILE})),)),
     Right("B20", ((("program_size", {"program_id": 1}), ("program_size", {"program_id": 8})),),
           spans=(("program", ("7-zip",)),

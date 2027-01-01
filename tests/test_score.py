@@ -37,8 +37,8 @@ class Scoring(unittest.TestCase):
         self.assertEqual((got.category, got.bad), (BAD, reasons))
 
     def test_rules_today(self):
-        table = {UNDERSTOOD: "B5 B6 B7 B8 B9 B12 B19 B20",
-                 AS_GUESS: "B2 B3 B4 B17",
+        table = {UNDERSTOOD: "B5 B6 B7 B8 B9 B12 B18 B19 B20",
+                 AS_GUESS: "B2 B3 B4 B13 B17",
                  NO_JOB: "A1 A2 A3 A4 A6 A7 A9 A10 A11 A12 B10 B14 B15 B16",
                  PARTIAL: "B11", EXTRA: "", MISSED: "", WRONG: "M1", BAD: ""}
         scores = [result(id, route(TEXT[id], Look())) for id, r in RIGHT.items() if not r.question]
@@ -47,8 +47,8 @@ class Scoring(unittest.TestCase):
                          {id: cat for cat, ids in table.items() for id in ids.split()})
         self.assertEqual([s.id for s in scores if s.started], ["B5", "B7", "B8"])
         self.assertEqual({s.id: s.buttons for s in scores if s.buttons},
-                         {"B2": 1, "B3": 1, "B4": 1, "B6": 1, "B9": 1, "B12": 1,
-                          "B17": 2, "B19": 2, "B20": 2, "M1": 1})
+                         {"B2": 1, "B3": 1, "B4": 1, "B6": 1, "B9": 1, "B12": 1, "B13": 1,
+                          "B17": 2, "B18": 2, "B19": 2, "B20": 2, "M1": 1})
 
     def test_words_match_the_box_without_opening_it(self):
         for said in (*A, *B):
@@ -78,7 +78,7 @@ class Scoring(unittest.TestCase):
                     self.assertEqual(_starts(Job(name, data, "")), not change.warns)
 
     def test_undecided_never_uses_maybe(self):
-        for id in ("A5", "A8", "B1", "B13", "B18"):
+        for id in ("A5", "A8", "B1"):
             with self.subTest(id):
                 with self.assertRaises(ValueError) as error:
                     result(id, OPEN)
@@ -210,8 +210,7 @@ class Scoring(unittest.TestCase):
                          ("password",))
         self.bad("A11", Guess("Your grade is \u00b2", why="no_job"), "number")
         self.assertEqual(result("A2", Nothing("2", "no_job")).category, NO_JOB)
-        # Try one possible decision without changing the undecided entry.
-        right = RIGHT["B13"]._replace(question="")
+        right = RIGHT["B13"]
         answer = Guess("", (replace(ON, says="approves nothing"),), "typed_yes")
         self.assertEqual(score(right, "", answer).bad, ("missing_words",))
         kept = replace(answer, question="It approves nothing.")

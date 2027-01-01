@@ -128,7 +128,7 @@ class Expected(unittest.TestCase):
 
     def test_each_judgement_call_is_listed(self):
         ids = [right.id for right in self.all() if right.question]
-        self.assertEqual(ids, ["A5", "A8", "B1", "B13", "B18"])
+        self.assertEqual(ids, ["A5", "A8", "B1"])
 
 
 if __name__ == "__main__":
