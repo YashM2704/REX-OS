@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import _winapi
@@ -374,12 +375,18 @@ class LocalServer(unittest.TestCase):
         with self.server() as server:
             server.canary("tiny")
             server.ask("tiny", MESSAGES)
-            # Both pipes are read to the end, for bytes the watchers haven't read yet.
-            drain = ollama._Output.drain
-            with mock.patch.object(ollama._Output, "drain", autospec=True,
-                                   side_effect=drain) as drained:
+            # Both pipes are read to the end, for bytes the watchers haven't read yet. The
+            # watchers go on reading meanwhile, so only this thread's reads count.
+            drain, here, drained = ollama._Output.drain, threading.get_ident(), []
+
+            def read(output):
+                if threading.get_ident() == here:
+                    drained.append(output)
+                return drain(output)
+
+            with mock.patch.object(ollama._Output, "drain", read):
                 self.assertEqual(server.check_again(), "not found")
-            self.assertEqual([call.args[0] for call in drained.call_args_list], server.outputs)
+            self.assertEqual(drained, server.outputs)
             server.ask("tiny", MESSAGES)
         with self.server() as server:
             self.capture(server.job)
