@@ -1653,8 +1653,10 @@ def _mistyped_stop(low):
     """A word that may be a mistyped word of STOP_WORDS: one slip from one, or kept from its one
     spelling fix because it is near a "dont" ("donw"), unless that fix is another form of the
     same word ("noted", "note"). REX doesn't stop for it, but nothing may read it again."""
-    if not low.isalpha() or len(low) < 4 or low in SPELLED:
+    if not low.isalpha() or len(low) < 3 or low in SPELLED:
         return False
+    if len(low) == 3:       # "nto": only two letters swapped, since other slips make real words
+        return any(_stop_slip(low, stop) for stop in STOP_WORDS if len(stop) == 3)
     if any(_stop_slip(low, stop) for stop in STOP_WORDS):
         return True
     fixes = _fixes(low) if _near_stop(low) else ()
@@ -1664,29 +1666,32 @@ def _mistyped_stop(low):
 CODE = re.compile(f"[{CODE_LETTERS.lower()}]{{{CODE_LENGTH}}}")     # an approval code's shape
 # Words of a condition. REX can't keep a condition, so after one, nothing may read the request:
 # a model would drop "if its off" and offer the job alone. "only if" and "even if" have "if".
-# In Hindi and Marathi: agar and agr ("if"), jab ("when"), warna ("or else").
 CONDITIONS = {"if", "iff", "unless", "incase", "when", "whenever", "provided", "assuming",
-              "otherwise", "agar", "agr", "jab", "warna"}
+              "otherwise"}
+CONDITION_RUNS = {("in", "case"), ("or", "else"), ("only", "after"), ("as", "long", "as"),
+                  ("as", "soon", "as")}
+# "once" is a condition ("once its dark"), but not at the end of a sentence ("turn it on once"),
+# after ONCE_BEFORE ("at once", "just once") or before ONCE_AFTER ("once more", "once a day").
+ONCE_BEFORE = {"at", "just", "only", "than"}
+ONCE_AFTER = {"more", "again", "a", "an", "per", "every", "daily", "or", "and", "twice"}
 WHEN_ASKS = {"did", "do", "does", "was", "were", "will", "has", "have", "had", "can", "could",
              "is", "are", "am", "should", "would", "shall", "must", "may", "might"}
 # "when did i open steam" asks a question, so "when" before one of WHEN_ASKS is no condition,
 # and nor is "since when".
-# "Don't" in Hindi and Marathi: nahi, nako and naka, and mat or na before a form of kar ("mat
-# karo", "na karo"). A "na" after one ("on karo na") only makes it softer, and "ya nahi" or
-# "ki nahi" means "or not" ("bluetooth on hai ya nahi").
-NOT_HERE = {"nahi", "nahin", "nhi", "nai", "nako", "naka"}
-KAR = {"kar", "karo", "karna", "karni", "karen", "karein", "kare", "karu", "karun"}
+GLUED_STOP = re.compile(r"(?:dont|donot|never|cannot|without)[^\W\d_]{2,}")    # "dontturnon"
 # A sign between two letters or digits, as in "yes,turn on bluetooth" or "uninstall-it": the
 # rules see one word there
-GLUE = re.compile(r"(?<=[^\W_])[,;_-](?=[^\W_])")
-# A switch asked both ways in two parts of one sentence: "turn bluetooth on yaar turn bluetooth
+GLUE = re.compile(r"(?<=[^\W_])[,;_-]+(?=[^\W_])")
+# A switch asked both ways in two parts of one sentence: "turn bluetooth on pls turn bluetooth
 # off". The rules compare whole sentences, so each part is read again, for the gate only. Only
 # a part with one of SWITCHES can name a switch: the Bluetooth words, or light or dark.
 SWITCHES = {*BLUETOOTH_WORDS, "light", "dark"}
-# A part with no switch in it, made only of these words ("turn it off", "off", "off karo"), is
-# about the last switch named before it: "turn bluetooth on and then turn it off again".
-POINTING = {"it", "that", "this", "on", "off", *SWITCH, "again", "back", "now", *KAR}
-PARTS = re.compile(r"[.,;:!?\n/&+-]|\b(?:and|then|aur|phir|yaar|also|pls|please|plz)\b"
+SWITCH_NAMES = {*BLUETOOTH_WORDS, *THEME, "windows", "apps", "app", "system", "computer",
+                "laptop", "pc"}         # the words of a part that name its switch
+# A part with no switch in it, made only of these words ("turn it off", "off"), is about the
+# last switch named before it: "turn bluetooth on and then turn it off again".
+POINTING = {"it", "that", "this", "on", "off", *SWITCH, "again", "back", "now"}
+PARTS = re.compile(r"[.,;:!?\n/&+-]|\b(?:and|then|also|pls|please|plz)\b"
                    r"|(?=\b(?:turn|switch)\b)")       # also before each "turn" and "switch"
 CANT_FORM = re.compile("|".join(f"(?:{form})" for form in CANT.values()))
 
@@ -1694,9 +1699,9 @@ CANT_FORM = re.compile("|".join(f"(?:{form})" for form in CANT.values()))
 def _unseen(typed, words, span):
     """Refusals that change nothing REX shows, but after which nothing may read the request
     again. Anywhere, also in a note's own text and a name after "called", as a "dont" is: a
-    mistyped "dont" ("dnot"), a "don't" in Hindi or Marathi ("mat karo", see NOT_HERE), and a
-    word of a condition ("if so", "unless", "in case", "or else"). The rules refuse an "if"
-    only with a check and a change, in either order. Outside the note's text and such a
+    mistyped or glued "dont" ("dnot", "dontturnon"), and a word of a condition ("if so",
+    "unless", "in case", "as long as"). The rules refuse an "if" only with a check and a
+    change, in either order. Outside the note's text and such a
     name, as the rules read them: a code without the word "code" ("turn on bluetooth KXQM")
     and a word of CANT in parts ("un-install", "de lete"). A word glued to another
     ("uninstall-it") is read by route's second reading. Each different word is looked at
@@ -1709,20 +1714,29 @@ def _unseen(typed, words, span):
     joined = {"".join(parts[i:j]) for i in range(len(parts)) for j in (i + 2, i + 3)
               if j <= len(parts)}
     every = re.findall(r"[^\W\d_]+", typed)
-    # Two words side by side in one sentence: "log in. case closed" has no "in case"
-    sentences = [re.findall(r"[^\W\d_]+", one) for one in re.split(r"[.!?;\n]", typed)]
-    pairs = {pair for one in sentences for pair in zip(one, one[1:])}
+    # Words side by side in one sentence: "log in. case closed" has no "in case"
+    sentences = [re.findall(r"[^\W\d_]+", one) for one in re.split(r"[.!?;]", typed)]
     return [why for why, found in (
-        ("stopped", any(_mistyped_stop(low) for low in set(every))
-         or any(word in NOT_HERE and (i == 0 or one[i - 1] not in ("ya", "ki"))
-                for one in sentences for i, word in enumerate(one))
-         or any(first in ("na", "mat") and then in KAR for first, then in pairs)),
-        ("if", CONDITIONS - {"when"} & set(every) or {("in", "case"), ("or", "else")} & pairs
-         or any(first == "when" and then not in WHEN_ASKS for first, then in pairs)
-         or any(one[-1:] == ["when"] and one[-2:-1] != ["since"] for one in sentences)),
+        ("stopped", any(_mistyped_stop(low) or GLUED_STOP.fullmatch(low) for low in set(every))),
+        ("if", any(_says_if(one) for one in sentences)),
         ("typed_yes", any(CODE.fullmatch(low) for low in {w.low for w in told})),
         ("cant", any(CANT_FORM.fullmatch(part) for part in joined)))
         if found]
+
+
+def _says_if(sentence):
+    """Whether the words of one sentence say a condition. See CONDITIONS."""
+    runs = {tuple(sentence[i:i + k]) for k in (2, 3) for i in range(len(sentence) - k + 1)}
+    if CONDITIONS - {"when"} & set(sentence) or CONDITION_RUNS & runs:
+        return True
+    for i, word in enumerate(sentence):
+        before = sentence[i - 1] if i else ""
+        after = sentence[i + 1] if i + 1 < len(sentence) else ""
+        if word == "when" and after not in WHEN_ASKS and (after or before != "since"):
+            return True
+        if word == "once" and after and after not in ONCE_AFTER and before not in ONCE_BEFORE:
+            return True
+    return False
 
 
 def _both_ways(text, words, span, look):
@@ -1735,9 +1749,9 @@ def _both_ways(text, words, span, look):
     asked, last = {}, ""
     for part in PARTS.split(_clean("".join(told))):
         found = re.findall(r"[^\W\d_]+", part)      # in small letters, see _clean
-        if SWITCHES & set(found):
-            last = " ".join(word for word in found if word in {*BLUETOOTH_WORDS, *THEME})
-        elif last and set(found) <= POINTING:
+        if SWITCHES & set(found):       # each name once, so that a long part stays short
+            last = " ".join(dict.fromkeys(word for word in found if word in SWITCH_NAMES))
+        elif last and found and set(found) <= POINTING:
             part = f"{part} {last}"
         else:
             continue
@@ -1806,8 +1820,8 @@ def route(text, look):
     hyphen) is "bluetooth". But a hidden character can also stand between two words, as in
     "dont\u200bturn on bluetooth" (a zero-width space), and so can a sign (see GLUE). So such
     a request is read a second time, with each of these made a space. A refusal in that
-    reading holds too: REX shows it if it has no buttons, and nothing may read the request
-    again."""
+    reading holds too, and nothing may read the request again. REX shows it if it has no
+    buttons, unless the first reading is a refusal with no buttons too."""
     answer = _route(text, look)
     spaced = _spaced(text)
     if spaced == text:
@@ -1815,20 +1829,24 @@ def route(text, look):
     other = _route(spaced, look)        # also after a refusal, so each refusal is recorded
     if other.why == "password":         # so that the secret is never shown again
         return other
-    if answer.why in REFUSALS or other.why not in REFUSALS:
+    if other.why not in REFUSALS:
         return answer
-    return other if isinstance(other, Nothing) else _because(answer, other.why)
+    if isinstance(other, Nothing) and not (isinstance(answer, Nothing) and answer.why in REFUSALS):
+        return other
+    return answer if answer.why in REFUSALS else _because(answer, other.why)
 
 
 def _spaced(text):
-    """text with each hidden character, and each sign of GLUE, made a space. A path stays as it
-    is: "D:\\to_delete" is a name. (Words in quotes are never read as an order.)"""
+    """text with each hidden character but a soft hyphen, and each run of signs of GLUE, made a
+    space. A soft hyphen only marks where a word may break, so it is taken out: "not\u00adable"
+    is "notable". A path stays as it is: "D:\\to_delete" is a name. (Words in quotes are never
+    read as an order.)"""
     kept = sorted((w.start, w.end) for w in _words(text) if w.kind == "path")
     out, at = [], 0
     for start, end in [*kept, (len(text), len(text))]:
         between = text[at:max(at, start)]
-        out += [GLUE.sub(" ", "".join(" " if unicodedata.category(c) == "Cf" else c
-                                      for c in between)), text[max(at, start):end]]
+        out += [GLUE.sub(" ", "".join(" " if unicodedata.category(c) == "Cf" and c != "\u00ad"
+                                      else c for c in between)), text[max(at, start):end]]
         at = max(at, end)
     return "".join(out)
 

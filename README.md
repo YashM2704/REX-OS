@@ -256,7 +256,11 @@ Known limits of `rex.front`, the box:
   of these words follows: remember, recall, find, see, figure, understand, locate or decide,
   as in "i cant remember". The rule looks only at that word, not at what the sentence means.
   "i cant let you" still starts nothing. A hidden character between two words, such as a
-  zero-width space in pasted text, counts as a space here.
+  zero-width space in pasted text, counts as a space here. A soft hyphen does not: it only
+  marks where a word may break, so "notable" with one after "not" is still "notable".
+- The rules read English only. A "don't" or an "if" in Hindi or Marathi, such as "mat karo"
+  or "agar", is not caught: REX may offer a button for the job, and a button still needs a
+  press. Reading other languages is left to a model, which is not built yet.
 - A request that names a password, a PIN, a passcode or credentials starts nothing, even in
   the text of a note or in a path, and the answer doesn't repeat what you typed. The box
   then clears what you typed, so it is no longer on the screen. These count too: the word
