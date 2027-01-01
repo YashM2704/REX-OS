@@ -1667,9 +1667,9 @@ CODE = re.compile(f"[{CODE_LETTERS.lower()}]{{{CODE_LENGTH}}}")     # an approva
 # Words of a condition. REX can't keep a condition, so after one, nothing may read the request:
 # a model would drop "if its off" and offer the job alone. "only if" and "even if" have "if".
 CONDITIONS = {"if", "iff", "unless", "incase", "when", "whenever", "provided", "assuming",
-              "otherwise"}
+              "otherwise", "supposing"}
 CONDITION_RUNS = {("in", "case"), ("or", "else"), ("only", "after"), ("as", "long", "as"),
-                  ("as", "soon", "as")}
+                  ("as", "soon", "as"), ("in", "the", "event"), ("depending", "on")}
 # "once" is a condition ("once its dark"), but not at the end of a sentence ("turn it on once"),
 # after ONCE_BEFORE ("at once", "just once") or before ONCE_AFTER ("once more", "once a day").
 ONCE_BEFORE = {"at", "just", "only", "than"}
@@ -1679,6 +1679,13 @@ WHEN_ASKS = {"did", "do", "does", "was", "were", "will", "has", "have", "had", "
 # "when did i open steam" asks a question, so "when" before one of WHEN_ASKS is no condition,
 # and nor is "since when".
 GLUED_STOP = re.compile(r"(?:dont|donot|never|cannot|without)[^\W\d_]{2,}")    # "dontturnon"
+# Ways to say no without "not", anywhere but in a name and a path ("skip" and "nothing" can be
+# names): "no need to update epic", "turn on bluetooth, cancel". Not "no"
+# before a number ("pin no 2") or after "or" ("yes or no"). "stop" only before a word in -ing
+# ("stop turning on bluetooth"): "stop bluetooth" is a switch.
+NO_WORDS = {"no", "nope", "nah", "nobody", "cancel", "avoid", "skip", "refuse"}
+NO_RUNS = {("nothing", "should"), ("forget", "it"), ("forget", "that"), ("scratch", "that"),
+           ("just", "kidding"), ("hold", "off")}
 # A sign between two letters or digits, as in "yes,turn on bluetooth" or "uninstall-it": the
 # rules see one word there
 GLUE = re.compile(r"(?<=[^\W_])[,;_-]+(?=[^\W_])")
@@ -1690,7 +1697,8 @@ SWITCH_NAMES = {*BLUETOOTH_WORDS, *THEME, "windows", "apps", "app", "system", "c
                 "laptop", "pc"}         # the words of a part that name its switch
 # A part with no switch in it, made only of these words ("turn it off", "off"), is about the
 # last switch named before it: "turn bluetooth on and then turn it off again".
-POINTING = {"it", "that", "this", "on", "off", *SWITCH, "again", "back", "now"}
+POINTING = {"it", "that", "this", "on", "off", *SWITCH, "again", "back", "now", "actually",
+            "i", "mean"}        # "turn bluetooth on, actually off", "i mean off", "make that off"
 PARTS = re.compile(r"[.,;:!?\n/&+-]|\b(?:and|then|also|pls|please|plz)\b"
                    r"|(?=\b(?:turn|switch)\b)")       # also before each "turn" and "switch"
 CANT_FORM = re.compile("|".join(f"(?:{form})" for form in CANT.values()))
@@ -1706,10 +1714,7 @@ def _unseen(typed, words, span):
     and a word of CANT in parts ("un-install", "de lete"). A word glued to another
     ("uninstall-it") is read by route's second reading. Each different word is looked at
     once, so a long request stays quick."""
-    called = {b for a, b in zip(words, words[1:]) if a.kind == "word" and a.low in ("called",
-                                                                                    "named")}
-    told = [w for w in words if w.kind == "word" and w not in called
-            and not (span and span[0] <= w.start and w.end <= span[1])]
+    told = _told(words, span)
     parts = [part for w in told for part in re.findall(r"[^\W\d_]+", w.low)]
     joined = {"".join(parts[i:j]) for i in range(len(parts)) for j in (i + 2, i + 3)
               if j <= len(parts)}
@@ -1717,7 +1722,8 @@ def _unseen(typed, words, span):
     # Words side by side in one sentence: "log in. case closed" has no "in case"
     sentences = [re.findall(r"[^\W\d_]+", one) for one in re.split(r"[.!?;]", typed)]
     return [why for why, found in (
-        ("stopped", any(_mistyped_stop(low) or GLUED_STOP.fullmatch(low) for low in set(every))),
+        ("stopped", any(_mistyped_stop(low) or GLUED_STOP.fullmatch(low) for low in set(every))
+         or _says_no(_told(words, None, quotes=True))),
         ("if", any(_says_if(one) for one in sentences)),
         ("typed_yes", any(CODE.fullmatch(low) for low in {w.low for w in told})),
         ("cant", any(CANT_FORM.fullmatch(part) for part in joined)))
@@ -1740,13 +1746,13 @@ def _says_if(sentence):
 
 
 def _both_ways(text, words, span, look):
-    """Whether one switch is asked both ways in two parts of the request. See SWITCHES. Not
-    in a note's own text (span) or a name after "called", which hold no order."""
+    """The first two jobs that ask one switch two ways, in two parts of the request, or None.
+    See SWITCHES. Not in a note's own text (span) or a name after "called", which hold no
+    order."""
     told = list(text)
-    called = {b for a, b in zip(words, words[1:]) if a.low in ("called", "named")}
-    for start, end in [*[span][:bool(span)], *((w.start, w.end) for w in called)]:
+    for start, end in [*[span][:bool(span)], *((w.start, w.end) for w in _names(words))]:
         told[start:end] = " " * (end - start)
-    asked, last = {}, ""
+    asked, last = {}, ""        # for each switch, the first job that asks for it
     for part in PARTS.split(_clean("".join(told))):
         found = re.findall(r"[^\W\d_]+", part)      # in small letters, see _clean
         if SWITCHES & set(found):       # each name once, so that a long part stays short
@@ -1758,10 +1764,10 @@ def _both_ways(text, words, span, look):
         for rule in (_bluetooth, _theme):
             job = getattr(rule(_Rest(_words(part)), look), "job", None)     # a _Found
             if isinstance(job, Job) and job.name in OPPOSITES:
-                asked.setdefault(job.name, set()).add(repr(sorted(job.input.items())))
-                if len(asked[job.name]) > 1:
-                    return True
-    return False
+                first = asked.setdefault(job.name, job)
+                if first.input != job.input:
+                    return first, job
+    return None
 
 
 def _spell(words, skip):
@@ -1819,16 +1825,24 @@ def route(text, look):
     The rules compare words with hidden characters taken out, so "blue\u00adtooth" (a soft
     hyphen) is "bluetooth". But a hidden character can also stand between two words, as in
     "dont\u200bturn on bluetooth" (a zero-width space), and so can a sign (see GLUE). So such
-    a request is read a second time, with each of these made a space. A refusal in that
+    a request is read a second time, with each of these made a space, but a note's own text
+    and words in quotes as typed: "file_not_found" there is no "not". A refusal in that
     reading holds too, and nothing may read the request again. REX shows it if it has no
-    buttons, unless the first reading is a refusal with no buttons too."""
+    buttons, unless the first reading is a refusal with no buttons too. A password counts
+    with every one made a space, also in a note's own text."""
     answer = _route(text, look)
     spaced = _spaced(text)
     if spaced == text:
         return answer
+    if _secret(_clean(spaced), _words(spaced)):     # so that the secret is never shown again
+        return _because(Nothing(PASSWORD), "password")
+    words = _words(text)
+    note = _note(_Rest(words), look, text, {})[1]
+    quotes = [(w.start, w.end) for w in words if w.kind == "quote"]
+    spaced = _spaced(text, [*quotes, *[note][:bool(note)]])
+    if spaced == text:
+        return answer
     other = _route(spaced, look)        # also after a refusal, so each refusal is recorded
-    if other.why == "password":         # so that the secret is never shown again
-        return other
     if other.why not in REFUSALS:
         return answer
     if isinstance(other, Nothing) and not (isinstance(answer, Nothing) and answer.why in REFUSALS):
@@ -1836,12 +1850,12 @@ def route(text, look):
     return answer if answer.why in REFUSALS else _because(answer, other.why)
 
 
-def _spaced(text):
+def _spaced(text, kept=()):
     """text with each hidden character but a soft hyphen, and each run of signs of GLUE, made a
     space. A soft hyphen only marks where a word may break, so it is taken out: "not\u00adable"
-    is "notable". A path stays as it is: "D:\\to_delete" is a name. (Words in quotes are never
-    read as an order.)"""
-    kept = sorted((w.start, w.end) for w in _words(text) if w.kind == "path")
+    is "notable". A path stays as it is ("D:\\to_delete" is a name), and so does each span
+    (start, end) of kept."""
+    kept = sorted([*kept, *((w.start, w.end) for w in _words(text) if w.kind == "path")])
     out, at = [], 0
     for start, end in [*kept, (len(text), len(text))]:
         between = text[at:max(at, start)]
@@ -1865,14 +1879,97 @@ def _route(text, look):
     span = _note(_Rest(words), look, text, memo)[1]     # where a note's own text is
     answer = _match(words, look, text, memo=memo)
     shown = answer if isinstance(answer, Job) else _fixed(answer, words, look, text, memo, span)
+    found = list(memo.get("refused") or ())     # what the rules found, in any reading
     for why in _unseen(typed, words, span):     # after what the rules found, which comes first
         _refuse(memo, why)
-    if _both_ways(text, words, span, look):
+    both = _both_ways(text, words, span, look)
+    if both:
         _refuse(memo, "changed_mind")
     # A refusal found anywhere, in the words as typed or after a spelling fix, holds for the
     # whole request: REX may show another answer, but nothing may read the request again.
     refused = memo.get("refused")
+    # Only the gate found a "dont": REX starts nothing, as for a typed one. But not for one in
+    # a note's own text, a name or a path, which may be no "dont" ("visit notre dame").
+    stop = refused and refused[0] == "stopped" and _gate_stop(_told(words, span))
+    if stop:
+        return _because(Nothing(STOPPED.format(stop)), "stopped")
+    # Only the gate found a "cant" or a switch asked both ways: REX shows what it shows for
+    # the word typed whole ("de-lete it" as "delete it"), or for the two jobs. For the switch,
+    # not where the rules read one clear job, or read one sentence and ask which one with no
+    # button ("turn bluetooth on and off") or offer the side asked last ("dark mode, can you
+    # turn that off")
+    if refused and refused[0] == "cant":
+        whole = _whole_cant(text, _told(words, span))
+        plain = whole and route(whole, look)    # no word there is split now, so this ends
+        if plain and plain.why in REFUSALS:
+            return plain
+    offered = [(job.name, job.input) for job in getattr(shown, "jobs", ())]     # a Job has none
+    if (refused and refused[0] == "changed_mind" and "changed_mind" not in found and both
+            and (isinstance(shown, Nothing) or shown.why == "sentences"
+                 or offered and (both[1].name, both[1].input) not in offered)):
+        said = CHANGED_MIND.format(*(job.says for job in both))
+        # The clear jobs of other sentences keep their buttons, as in _each_sentence
+        jobs = getattr(shown, "jobs", ()) if shown.why == "sentences" else ()
+        jobs = tuple(job for job in jobs if job.name != both[0].name)
+        return _because(Guess(f"{said}\n{CLEAR_PART}", jobs) if jobs
+                        else Nothing(f"{said}\nI started nothing. {I_CAN}"), "changed_mind")
     return _because(shown, refused[0]) if refused else shown
+
+
+def _whole_cant(text, told):
+    """text with each word of CANT that is split in two or three parts typed whole, outside
+    told: "de-lete it" as "delete it", "un install chrome" as "uninstall chrome". None if
+    there is none."""
+    parts = [(m[0].lower(), w.start + m.start(), w.start + m.end())
+             for w in told for m in re.finditer(r"[^\W\d_]+", text[w.start:w.end])]
+    out, at, i = [], 0, 0
+    while i < len(parts):
+        for j in (i + 2, i + 3):
+            whole = "".join(part for part, _, _ in parts[i:j])
+            if j <= len(parts) and CANT_FORM.fullmatch(whole):
+                out += [text[at:parts[i][1]], whole]
+                at, i = parts[j - 1][2], j
+                break
+        else:
+            i += 1
+    return "".join([*out, text[at:]]) if out else None
+
+
+def _names(words):
+    """The words after "called" or "named": names, never orders."""
+    return {b for a, b in zip(words, words[1:]) if a.kind == "word" and a.low in ("called",
+                                                                                "named")}
+
+
+def _told(words, span, quotes=False):
+    """The words outside a note's own text (span), a name (see _names), a path, and words in
+    quotes unless quotes."""
+    names = _names(words)
+    return [w for w in words if (w.kind == "word" or quotes and w.kind == "quote")
+            and w not in names and not (span and span[0] <= w.start and w.end <= span[1])]
+
+
+def _tokens(told):
+    return [t for w in told for t in re.findall(r"[^\W\d_]+|\d+", w.low)]
+
+
+def _says_no(told):
+    """The first way to say no in told, see NO_WORDS, or None."""
+    tokens = _tokens(told)
+    for before, word, after in zip(["", *tokens], tokens, [*tokens[1:], ""]):
+        if word in NO_WORDS and not (word == "no" and (after.isdigit() or before == "or")):
+            return word
+        if (word, after) in NO_RUNS or word == "stop" and after.endswith("ing"):
+            return f"{word} {after}"
+    return None
+
+
+def _gate_stop(told):
+    """The first word in told that _unseen reads as a "dont": mistyped or glued ("dnot",
+    "dontturnon"), or another way to say no. Each different word is looked at once, so a long
+    request stays quick."""
+    return next((low for low in dict.fromkeys(_tokens(told))
+                 if _mistyped_stop(low) or GLUED_STOP.fullmatch(low)), None) or _says_no(told)
 
 
 def _fixed(answer, words, look, text, memo, span):

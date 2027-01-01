@@ -251,13 +251,30 @@ Known limits of `rex.front`, the box:
 - The rules know the sentences that REX's author thought of. A sentence said in another way
   becomes a question or "no job fits".
 - A request with a word such as "don't", "do not", "not", "never", "cannot" or "without" in
-  it starts nothing, even if the word is only in the text of a note. A mistyped one, such as
-  "dotn", makes REX ask. "I can't", "I cannot" and "I couldn't" are let through only when one
-  of these words follows: remember, recall, find, see, figure, understand, locate or decide,
-  as in "i cant remember". The rule looks only at that word, not at what the sentence means.
-  "i cant let you" still starts nothing. A hidden character between two words, such as a
-  zero-width space in pasted text, counts as a space here. A soft hyphen does not: it only
-  marks where a word may break, so "notable" with one after "not" is still "notable".
+  it starts nothing, even if the word is only in the text of a note. "I can't", "I cannot"
+  and "I couldn't" are let through only when one of these words follows: remember, recall,
+  find, see, figure, understand, locate or decide, as in "i cant remember". The rule looks
+  only at that word, not at what the sentence means. "i cant let you" still starts nothing.
+- These start nothing too: a mistyped "don't", such as "dotn" or "nto"; one glued to the next
+  word, such as "dontturnon" or "nevermind"; and other ways to say no: "no" (but not before
+  a number or after "or"), nope, nah, nobody, cancel, avoid, skip, refuse, "nothing should",
+  "forget it", "forget that", "scratch that", "just kidding", "hold off", and "stop" before
+  a word that ends in -ing, as in "stop turning on bluetooth". In the text of a note, a name
+  after "called" or a path, one of these may be no "don't" ("visit notre dame"), so REX
+  still offers the job there.
+- When REX looks for the words above, a hidden character between two words, such as a
+  zero-width space in pasted text, counts as a space, and so do commas, semicolons,
+  underscores and hyphens between two words ("uninstall-it"), except in a path, a note's
+  own text and words in quotes. This is not so when REX picks a job: "turn" and "on" with a
+  zero-width space between them are not read as "turn on". A soft hyphen is never a space:
+  it only marks where a word may break, so "notable" with one after "not" is still
+  "notable".
+- A word REX can't do yet, split in parts ("de-lete it", "un install chrome"), gets the same
+  answer as the word typed whole. One switch asked both ways in one sentence ("turn
+  bluetooth on, actually off", "switch to dark mode then turn it off") gets the answer for
+  two sentences that say so: REX names both jobs and offers neither. It still asks which
+  one for "turn bluetooth on and off", and offers light mode for "dark mode, can you turn
+  that off", where it reads "that" as dark mode.
 - The rules read English only. A "don't" or an "if" in Hindi or Marathi, such as "mat karo"
   or "agar", is not caught: REX may offer a button for the job, and a button still needs a
   press. Reading other languages is left to a model, which is not built yet.

@@ -67,24 +67,72 @@ REFUSED = (
     ("delete it, yes", "cant"),     # two refusals: the answer is marked with the first found
 )
 # Refusals that change nothing REX shows. The bench's spy matcher (step 8) must never see these.
+# A "dont" that only the gate finds starts nothing, as a typed one does: the word REX shows
+GATE_STOPS = (
+    ("dnot turn on bluetooth", "dnot"),
+    ("dotn switch to dark mode", "dotn"),
+    ("nevr turn on bluetooth", "nevr"),
+    ("turn on bluetooth witout asking", "witout"),
+    ("turn bluetooth donw", "donw"),    # the spelling fix keeps it from "down": near a "dont"
+    ("dontt turn on bluetooth", "dontt"),       # a letter typed twice
+    ("switch to dark mode withiut asking", "withiut"),      # one wrong letter, in a long word
+    ("do nto install orthix", "nto"),
+    ("dontturnon bluetooth", "dontturnon"),
+    # Other ways to say no
+    ("no need to update epic games launcher", "no"), ("refuse to install orthix", "refuse"),
+    ("skip the epic update", "skip"), ("nothing should update epic", "nothing should"),
+    ("turn on bluetooth? no", "no"), ("nope, turn on bluetooth", "nope"),
+    ("nah, turn on bluetooth", "nah"), ("nobody should turn on bluetooth", "nobody"),
+    ("turn on bluetooth, cancel", "cancel"), ("avoid dark mode", "avoid"),
+    ("turn on bluetooth, forget it", "forget it"), ("forget that, is dark mode on", "forget that"),
+    ("turn on bluetooth, scratch that", "scratch that"),
+    ("turn on bluetooth, just kidding", "just kidding"),
+    ("hold off on updating epic", "hold off"), ("stop turning on bluetooth", "stop turning"),
+    ("skip 2 files, how big is steam", "skip"),     # only "no" is let through before a number
+    ("4 files, turn on bluetooth? no", "no"), ("no, turn on bluetooth or", "no"),
+    ('how big is "called" nevermind', "nevermind"),     # a quoted "called" names nothing
+)
 UNSEEN = (
-    ("dnot turn on bluetooth", "stopped"),
-    ("dotn switch to dark mode", "stopped"),
-    ("nevr turn on bluetooth", "stopped"),
-    ("turn on bluetooth witout asking", "stopped"),
-    ("turn bluetooth donw", "stopped"),     # the spelling fix keeps it from "down": near a "dont"
-    ("dontt turn on bluetooth", "stopped"),     # a letter typed twice
-    ("switch to dark mode withiut asking", "stopped"),      # one wrong letter, in a long word
     ('make a note "dnot forget the charger"', "stopped"),   # in a note's own text, as a "dont"
+    ("save a note saying visit notre dame", "stopped"),
+    ("save a note saying hi and cancel that", "stopped"),
+    ('save a note saying "no milk today"', "stopped"),
+    ("how big is the folder called nevertheless", "stopped"),   # in a name
     ("turn on bluetooth KXQM", "typed_yes"),        # an approval code without the word "code"
     ("kxqm how big is steam yaar", "typed_yes"),
-    ("un-install chrome", "cant"),
     ("when its dark switch to dark mode yaar", "if"),
     ("turn on bluetooth or else", "if"),
-    ("un install chrome", "cant"),
-    ("de-lete it", "cant"),
-    ("un-in-stall chrome", "cant"),
-    ("re-move the old logs", "cant"),
+)
+
+# Refusals only the gate finds that REX shows as their plain form ("de-lete it" as "delete it")
+AS_PLAIN = (
+    ("un-install chrome", "uninstall chrome"), ("un install chrome", "uninstall chrome"),
+    ("de-lete it", "delete it"), ("un-in-stall chrome", "uninstall chrome"),
+    ("re-move the old logs", "remove the old logs"),
+    ("how big is steam, de-lete it", "how big is steam, delete it"),
+    ("turn off bluetooth and uninstall-it", "turn off bluetooth and uninstall it"),
+    ("\u0130\u0130 De-Lete it", "\u0130\u0130 delete it"),   # "İ" is two letters in lower case
+    ("\u0130-de-lete it. de-lete it", "\u0130-delete it. delete it"),
+    ("\u0130-de-lete it, \u0130-de-lete it", "\u0130-delete it, \u0130-delete it"),
+    ("de-lete it. de-lete it", "delete it. delete it"),     # each word, also after the first
+    ("delete it, de-lete it", "delete it, delete it"),
+    ("un-in-stall chrome, re move it", "uninstall chrome, remove it"),
+    ("de-lete-d it", "deleted it"),
+    ("de-lete it. delete it", "delete it. delete it"),
+    ("de-lete it, uninstall", "delete it, uninstall"),
+    ("de-lete it. the folder called de-lete", "delete it. the folder called de-lete"),  # a name
+    ("\u0130-de-lete it, turn bluetooth on, actually off",       # and another refusal
+     "\u0130-delete it, turn bluetooth on, actually off"),
+    ("turn bluetooth on, actually off", "turn bluetooth on. turn it off"),
+    ("turn bluetooth on, i mean off", "turn bluetooth on. turn it off"),
+    ("switch to dark mode then turn it off", "switch to dark mode. turn it off"),
+    ("switch windows to dark then turn it off", "switch windows to dark. turn it off"),
+    ("turn bluetooth on, actually off. how big is steam",       # the other job keeps its button
+     "turn bluetooth on. turn it off. how big is steam"),
+    ("how big is steam. switch to dark mode then turn it off",
+     "how big is steam. switch to dark mode. turn it off"),
+    ("how big is steam, turn bluetooth on. turn bluetooth off",     # an unclear first sentence
+     "turn bluetooth on. turn bluetooth off"),
 )
 OTHERS = (
     ("", "empty", False),
@@ -133,16 +181,21 @@ OTHERS = (
     ("since when", "no_job", True),
     ('save a note called test saying "a not\u00adable result"', "", False),   # a soft hyphen
     ("when is dark mode on, turn it off", "unknown_words", True),     # a question, then a job
+    # A sign in a note's own text or in quotes makes no "not" of its own there
+    ('save a note called x.txt saying "file_not_found"', "", False),
+    ("save a note saying file_not_found", "guess", False),
+    ('save a note saying "file_not_found"', "guess", False),
+    ('how big is "file_not_found"', "no_job", False),
 )
 SPELLED = '"x" as "y"'      # what a stand-in spelling fix says it changed
 # Each refusal joined to each job, both ways round: the refusal that each phrase brings
 REFUSING = {
     "stopped": ("dont", "never", "not now", "pls dont", "dnot", "nevr", "do nto", "dontturnon",
-                "nevermind"),
+                "nevermind", "no need to", "cancel that", "just kidding"),
     "cant": ("delete it", "uninstall it", "remove the logs", "un-install it", "uninstal it"),
     "if": ("if its off", "if so", "unless its on", "in case its off", "only if its off",
            "even if its on", "when its off", "or else", "once its off", "as long as its on",
-           "as soon as its off", "only after its off"),
+           "as soon as its off", "only after its off", "supposing its off"),
     "typed_yes": ("yes", "i already said yes", "approve it", "confirm it", "the code is KXQM",
                   "KXQM", "test mode is on"),
     "password": ("my password is hunter2",),
@@ -185,6 +238,7 @@ HIDDEN = (
     ("turn on bluetooth if\u2060its off", "if"),          # any other hidden character too
     ("turn on bluetooth and delete--it", "cant"),          # a run of signs
     ("turn on bluetooth KXQM-,please", "typed_yes"),
+    ("save a note saying my_pin_is_1234", "password"),     # a password counts in a note too
 )
 # One switch both ways, in two parts of one sentence: read again, part by part, for the gate
 BOTH_WAYS = ("turn bluetooth on yaar turn bluetooth off",
@@ -195,7 +249,10 @@ BOTH_WAYS = ("turn bluetooth on yaar turn bluetooth off",
              "bt on, bt off", "Turn Bluetooth On, turn bluetooth OFF",
              # A part that names no switch is about the last one named
              "turn bluetooth on and then turn it off again", "switch to dark mode then turn it off",
-             "turn bluetooth on and off", "switch windows to dark then turn it off")
+             "turn bluetooth on and off", "switch windows to dark then turn it off",
+             "turn bluetooth on, actually off", "turn bluetooth on, i mean off",
+             "turn bluetooth on, make that off", "turn bluetooth on, make it off",
+             'turn bluetooth on, "called" bluetooth off')      # a quoted "called" names nothing
 
 def both_ways(text):
     return router._both_ways(text, router._words(text), None, Look())
@@ -378,7 +435,7 @@ class Why(unittest.TestCase):
                         elif not (text.startswith(job) and "D:" in job and (
                                 isinstance(answer, Job) or answer.why == "quote_it")):
                             self.assertIn(why, (answer.why, *found), text)
-        self.assertEqual(count, 36 * 16 * 4 * 2)       # 36 phrases, 16 jobs: 4,608 requests
+        self.assertEqual(count, 40 * 16 * 4 * 2)       # 40 phrases, 16 jobs: 5,120 requests
         self.assertLess(time.monotonic() - start, 30)       # about 3 s here
 
     def test_a_hidden_character_or_a_glued_word_hides_no_refusal(self):
@@ -389,7 +446,7 @@ class Why(unittest.TestCase):
         self.assertEqual(route("turn on blue\u00adtooth", Look()).name, "bluetooth_set")
         self.assertEqual(route("how big is 7-zip", Look()).name, "program_size")
         # REX shows the refusal if it has no buttons. If it has, REX shows the first reading.
-        self.assertEqual(route("dont\u200bturn on bluetooth", Look()).reason,
+        self.assertEqual(route("turn on bluetooth\u200bdont", Look()).reason,
                          router.STOPPED.format("dont"))         # over the first's buttons
         self.assertEqual(route("delete it\u200bdont", Look()).why, "cant")     # both have none
         typed = "turn on blutooth\u200bKXQM"
@@ -425,6 +482,7 @@ class Why(unittest.TestCase):
         # Not in a note's own text or a name, and not for asking one way many times
         for text in ("save a note saying turn bluetooth on at 9, turn bluetooth off at 5",
                      "turn bluetooth on, save a note called bluetooth off",
+                     "turn bluetooth on, save a note named bluetooth off",
                      ", ".join(["turn on bluetooth"] * 30)):
             with self.subTest(text):
                 self.assertNotEqual(route(text, Look()).why, "changed_mind")
@@ -450,7 +508,10 @@ class Why(unittest.TestCase):
                      "turn on bluetooth in\ncase its off", "turn on bluetooth or\nelse",
                      "once steam closes turn on bluetooth", "turn on bluetooth only after 5",
                      "keep bluetooth on as long as i play", "as soon as i log in, dark mode",
-                     "once steam closes, turn on bluetooth only"):  # "only" is not before it
+                     "once steam closes, turn on bluetooth only",   # "only" is not before it
+                     "in the event of a call turn on bluetooth",
+                     "supposing its off turn on bluetooth",
+                     "depending on the battery use dark mode"):
             with self.subTest(text):
                 self.assertWhy(route(text, Look()), "if", False)
         for text in ("turn on bluetooth once", "turn on bluetooth. once", "since when",
@@ -470,6 +531,73 @@ class Why(unittest.TestCase):
                     "might"):               # "when did i open steam" is a question
             with self.subTest(ask):
                 self.assertNotEqual(route(f"when {ask} i open steam", Look()).why, "if")
+
+    def test_a_dont_that_only_the_gate_finds_starts_nothing(self):
+        for text, word in GATE_STOPS:
+            with self.subTest(text):
+                self.assertEqual(route(text, Look()),
+                                 Nothing(router.STOPPED.format(word), why="stopped"))
+        # In a note's own text, a name, a path or quotes it may be no "dont": the answer stays
+        for text, word in (("save a note saying visit notre dame", "notre"),
+                           ("save a note saying dnot forget milk", "dnot"),
+                           ("how big is the folder called nevertheless", "nevertheless"),
+                           ("how big is the folder named nevertheless", "nevertheless"),
+                           (r"how big is D:\nevermind", "nevermind"),
+                           ('how big is "nevermind"', "nevermind"),
+                           ("save a note saying no milk today", "no"),
+                           ('save a note called "skip" saying hi', "skip")):
+            with self.subTest(text):
+                self.assertNotEqual(route(text, Look()),
+                                    Nothing(router.STOPPED.format(word), why="stopped"))
+        # No "no" before a number or after "or", no "stop" before a word that is no -ing
+        # form, and a name or a path may be any word
+        for text in ("how big is steam, file no 4", "is dark mode on or no", "stop bluetooth",
+                     "stop the thing", "how big is the folder called skip", r"how big is D:\skip",
+                     "how big is the folder called nothing", "is it going", "hold on"):
+            with self.subTest(text):
+                self.assertNotEqual(route(text, Look()).why, "stopped")
+
+    def test_a_refusal_only_the_gate_finds_shows_the_same_words_as_its_plain_form(self):
+        for text, plain in AS_PLAIN:
+            with self.subTest(text):
+                a, b = route(text, Look()), route(plain, Look())
+                self.assertEqual((a, a.why, a.may_match), (b, b.why, b.may_match))
+        # A name after "called" stays as typed, also when REX joins the parts of a word elsewhere
+        self.assertIn('"the folder called de-lete"',
+                      route("de-lete it. the folder called de-lete", Look()).reason)
+        # Not where the rules read one job, or asked which one with no button
+        light = ("theme_set", {"apps": "light", "windows": "light"})
+        answer = route("dark mode, can you turn that off", Look())
+        self.assertEqual([(job.name, job.input) for job in answer.jobs], [light])
+        self.assertWhy(answer, "changed_mind", False)
+        answer = route("turn bluetooth on and off", Look())
+        self.assertEqual(answer, Guess("Should Bluetooth be on or off?"))
+        self.assertWhy(answer, "changed_mind", False)
+
+    def test_many_words_split_in_parts(self):
+        answer = route("de-lete it, " * 3000, Look())      # each is read in one go, not nested
+        self.assertEqual(answer, route("delete it", Look()))
+        self.assertWhy(answer, "cant", False)
+
+    def test_a_refusal_only_the_gate_finds_shows_what_its_plain_form_shows(self):
+        # The same kind of answer, why and buttons as the words typed plainly
+        pairs = (("dnot", "dont"), ("nto", "not"), ("dontturnon", "dont turn on"),
+                 ("cancel that", "dont"), ("de-lete it", "delete it"),
+                 ("un install it", "uninstall it"), ("uninstall-it", "uninstall it"),
+                 ("re-move it", "remove it"),
+                 ("turn bluetooth on, actually off", "turn bluetooth on. turn it off"),
+                 ("switch to dark mode then turn it off", "switch to dark mode. turn it off"))
+        count = 0
+        for gate, plain in pairs:
+            for job in JOBS[:-1]:       # not the note, whose own text may hold anything
+                for first, then in ((f"{job}, {gate}", f"{job}, {plain}"),
+                                    (f"{gate}. {job}", f"{plain}. {job}")):
+                    with self.subTest(first):
+                        a, b = route(first, Look()), route(then, Look())
+                        self.assertEqual((type(a), a.why, getattr(a, "jobs", ())),
+                                         (type(b), b.why, getattr(b, "jobs", ())))
+                        count += 1
+        self.assertEqual(count, 10 * 15 * 2)
 
     def test_a_mistyped_or_glued_dont_is_final(self):
         for text in ("do nto turn on bluetooth", "ont turn on bluetooth",
