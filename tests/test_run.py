@@ -1,4 +1,5 @@
 """The bench's runner, with stand-in matchers in fresh workers. No model or Ollama is run."""
+import importlib.util
 import io
 import json
 import os
@@ -323,6 +324,13 @@ class Runner(unittest.TestCase):
                 self.assertIn("- minilm (sentence-transformers, cpu): skipped, package_missing",
                               self.report("minilm"))
             self.assertIn("skipped, model_missing", self.report("e5-small"))
+            # Qwen's weights go straight to the device only with accelerate.
+            find = importlib.util.find_spec
+            with mock.patch("importlib.util.find_spec",
+                            side_effect=lambda name, *rest: None if name == "accelerate"
+                            else find(name, *rest)):
+                self.assertIn("- qwen (transformers, cpu): skipped, package_missing",
+                              self.report("qwen"))
             self.assertIn("- ollama (Ollama, cpu): skipped, no_model_named", self.report("ollama"))
             self.assertIn("skipped, program_missing", self.report("ollama=tiny"))
             program = folder / "Programs/Ollama/ollama.exe"

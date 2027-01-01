@@ -497,7 +497,10 @@ def _qwen(data):
     def load():
         name = data.get("model", "Qwen/Qwen2.5-1.5B-Instruct")
         tokenizer = AutoTokenizer.from_pretrained(name, **LOCAL)
-        model = AutoModelForCausalLM.from_pretrained(name, dtype="auto", **LOCAL).to(device).eval()
+        # Straight to the device (this needs accelerate). Moving it after loading would first
+        # read every weight into RAM.
+        model = AutoModelForCausalLM.from_pretrained(name, dtype="auto", device_map={"": device},
+                                                     **LOCAL).eval()
 
         def ask(messages, schema):
             prompt = tokenizer.apply_chat_template(messages, tokenize=False,

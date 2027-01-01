@@ -536,7 +536,7 @@ class Inputs(unittest.TestCase):
         self.assertLess(sorted(times)[1], .2)
 
 
-PACKAGES = ("torch", "transformers", "sentence_transformers")
+PACKAGES = ("torch", "transformers", "sentence_transformers", "accelerate")
 OFFLINE = ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_HUB_DISABLE_TELEMETRY")
 LOAD = dict(local_files_only=True, trust_remote_code=False)
 
@@ -645,7 +645,7 @@ class Work(unittest.TestCase):
         tok.apply_chat_template.return_value = "prompt"
         ids = SimpleNamespace(shape=(1, 14))
         tok.return_value.to.return_value = {"input_ids": ids}
-        model = factory.return_value.to.return_value.eval.return_value
+        model = factory.return_value.eval.return_value
         tokens = model.generate.return_value = mock.MagicMock()
         tok.decode.return_value = reply(STEAM, OFF)
         load, warm, answers, sync, _ = WORK["qwen"](self.data)
@@ -653,8 +653,9 @@ class Work(unittest.TestCase):
         self.assertFalse(factory.called)
         matcher = load()
         tokenizer.assert_called_once_with("local", **LOAD)
-        factory.assert_called_once_with("local", dtype="auto", **LOAD)
-        factory.return_value.to.assert_called_once_with("cuda")
+        # Straight to the card: moving it after loading first reads every weight into RAM.
+        factory.assert_called_once_with("local", dtype="auto", device_map={"": "cuda"}, **LOAD)
+        factory.return_value.to.assert_not_called()
         warm(matcher)
         self.assertEqual(scored("M1", *answers[0](matcher)).category, score.UNDERSTOOD)
         self.assertEqual(model.generate.call_count, 2)

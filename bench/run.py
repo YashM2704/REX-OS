@@ -45,8 +45,8 @@ MATCHERS = {
     "minilm": Matcher("sentence-transformers", TORCH, "sentence-transformers/all-MiniLM-L6-v2",
                       5, 1800),
     "e5-small": Matcher("sentence-transformers", TORCH, "intfloat/multilingual-e5-small", 5, 1800),
-    "qwen": Matcher("transformers", ("torch", "transformers"), "Qwen/Qwen2.5-1.5B-Instruct", 3,
-                    3600),
+    "qwen": Matcher("transformers", ("torch", "transformers", "accelerate"),
+                    "Qwen/Qwen2.5-1.5B-Instruct", 3, 3600),
     "ollama": Matcher("Ollama", (), None, 3, 3600),
 }
 
