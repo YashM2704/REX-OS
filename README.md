@@ -288,14 +288,14 @@ Known limits of `rex.front`, the box:
   ("pass word"), with spaces or dots between the letters ("p a s s w o r d"), with digits or
   signs for letters ("passw0rd", "p@ssword"), and one slip of a finger away ("pasword").
   Outside a path, so do "pw", "pwd", "creds", a one-time or card code ("otp", "o.t.p.",
-  "totp", "one time code", "cvv", "cvc2", "mpin"), "p.i.n." spelled out, a key such as "api
-  key", "api_key", "apikey", "ssh key" or "wifi key", a code such as "verification code" or
-  "otp code", a token such as "access token", "bearer token" or "authToken", a recovery or
-  seed phrase, and an "api secret" or a "client secret". A token alone is no secret, as in
-  "the blue token in the board game". So "pass code to it" is refused too. "pass" counts
-  before "is", "was", "=" or ":" with a value of four or more letters that has a digit, as
-  in "my pass is hunter2", but not after a word for a ticket, as in "my bus pass: 2024", and
-  not in "pass: fail".
+  "totp", "one time code", "cvv", "cvc2", "mpin"), "p.i.n." or "p.w." spelled out, a key
+  such as "api key", "api_key", "apikey", "ssh key" or "wifi key", a code such as
+  "verification code" or "otp code", a token such as "access token", "bearer token" or
+  "authToken", a recovery or seed phrase, and an "api secret" or a "client secret". A
+  token alone is no secret, as in "the blue token in the board game". So "pass code to it"
+  is refused too. "pass" counts before "is", "was", "=" or ":" with a value of four or
+  more letters that has a digit, as in "my pass is hunter2", but not after a word for a
+  ticket, as in "my bus pass: 2024", and not in "pass: fail".
   A PIN given with "pin" always counts, as in "pin is 4821", "pin no 4821" or "pin4821".
   Without one, "pin" counts only as a thing, as in "my pin", "pin code", "pin for my sim" or
   "pin 4821", and not when "taskbar" or "start" comes later in the sentence, as in "pin 2024

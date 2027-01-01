@@ -1849,7 +1849,7 @@ def _secret(text, words):
         if len(word) == 1 and word.isalpha():
             run.append(word)
         else:
-            letters += ["".join(run)] if len(run) >= 3 else []
+            letters += ["".join(run)] if len(run) >= 2 else []     # "p.w.", "o.t.p."
             run = []
     joined = {first + then for first, then in pairs if 6 <= len(first + then) <= 12}
     if (SECRET_WORDS | GLUED_KEYS) & {*words_out, *letters} or "pin" in letters or any(

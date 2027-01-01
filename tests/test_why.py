@@ -292,6 +292,8 @@ SECRETS = (
     "save my totp seed", "show my cvc2 number", "export my sshkey", "read my recovery phrase",
     "make a note saying api secret=fake_xyz_123", "save my onetimecode 662810",
     "read my one time code", "save my p.i.n. 4821",
+    # "pw" spelled out in two letters
+    "save a note saying my p.w. is hunter2", "save a note saying p w hunter2",
     'write "cvv 761" in a note called wallet.txt', 'save a note saying "OTP 297451"',
     "update epic with api_key=DEMO_KEY_47",
     # A PIN in a note's own text
@@ -327,6 +329,7 @@ NOT_SECRETS = (
     "move the blue token in the board game", "how many tokens are in this document?",
     "count every word token in essay.txt", "save a note saying buy 10 arcade tokens",
     "what is the time code of this clip", "read the key phrase", "keep it a secret",
+    "save a note saying plan the a b test", "save a note saying o k, see you",    # two letters
 )
 
 
