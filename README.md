@@ -471,6 +471,10 @@ Built so far for it, with no model downloaded, run or built in:
 - `bench/examples.py` holds example requests for each job and for no job. `bench/leaks.py`
   keeps them apart from the test sentences. `bench/threshold.py` sets the threshold on a
   quarter of them, kept apart, by a rule fixed before any model is run.
+- `bench/ollama.py` starts a server of its own for the bench, with Ollama's cloud features off.
+  It first sends a made-up request and checks that it shows up neither in the server's output
+  nor in Ollama's folders. It is tested only with a stand-in: the real Ollama has not been
+  started.
 
 The last part of Phase 2, a summary of what a file does, is the first part that needs a
 language model. None is chosen yet.

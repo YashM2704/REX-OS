@@ -1,0 +1,505 @@
+"""Exercise the real pipes, jobs and loopback connections with a stand-in only."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import _winapi
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from unittest import mock
+
+import win32api
+import win32con
+import win32event
+import win32job
+import win32process
+
+
+def stand_in(mode):
+    root = Path(os.environ["USERPROFILE"])
+    home = root / ".ollama"
+    logs = Path(os.environ["LOCALAPPDATA"]) / "Ollama"
+    host, port = os.environ["OLLAMA_HOST"].split(":")
+
+    def record(event):
+        with (root / "events").open("a") as file:
+            print(event, file=file)
+
+    if mode == "foreign":
+        print("Ollama cloud disabled: true", flush=True)
+        time.sleep(60)
+        return
+    if mode == "child":
+        child = subprocess.Popen([sys.executable, "-I", "-B", __file__, "normal"],
+                                 stdout=sys.stdout, stderr=sys.stderr,
+                                 creationflags=subprocess.DETACHED_PROCESS)
+        child.wait()
+        return
+    if mode != "outsider":
+        subprocess.Popen([sys.executable, "-I", "-B", "-c", "import time; time.sleep(60)"],
+                         creationflags=subprocess.DETACHED_PROCESS)
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            record(self.path)
+            if self.path == "/api/version":
+                self.answer({"version": "test"})
+            elif self.path == "/api/tags":
+                names = ["tiny:latest", "other", "tiny:cloud", "cloud:latest", "tiny:7b-cloud",
+                         "tiny:CLOUD", "example.org/tiny", "host:80/tiny", "x/y/z"]
+                if (root / "removed").exists():
+                    names = []
+                self.answer({"models": [{"name": name} for name in names] +
+                             [{"name": "remote", "remote_host": "elsewhere"},
+                              {"name": "far", "remote_model": "elsewhere"}]})
+            elif self.path == "/api/ps":
+                rows = []
+                if self.server.loaded:
+                    rows = [{"name": "tiny:latest", "size_vram": self.server.size}]
+                    if self.server.unloading and mode != "stuck":
+                        self.server.loaded = False
+                self.answer({"models": rows})
+            else:
+                self.send_error(404)
+
+        def do_POST(self):
+            record(self.path)
+            if self.path != "/api/chat":
+                self.send_error(404)
+                return
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if data["stream"] is not False or data["model"] != "tiny":
+                self.send_error(400)
+                return
+            if not data["messages"]:
+                if data["keep_alive"] == 0:
+                    self.server.unloading = True
+                else:
+                    self.server.loaded = True
+                    self.server.size = data.get("options", {}).get("size")
+            elif self.server.first:
+                self.server.first = False
+                text = data["messages"][0]["content"]
+                word, path = text.split()
+                if (len(word) < 20 or "\\" not in path or data["keep_alive"] != 0
+                        or len(data["messages"]) != 1):
+                    self.send_error(400)
+                    return
+                escaped = json.dumps(path)[1:-1]
+                if mode == "stdout":
+                    print(word, flush=True)
+                if mode == "stderr":
+                    sys.stderr.buffer.write(escaped.encode("utf-16-le") + b"x" * (2 << 20))
+                    sys.stderr.flush()
+                if mode == "split":
+                    print(path[:9], end="", flush=True)
+                    time.sleep(.06)
+                    print(path[9:], flush=True)
+                if mode == "log":
+                    (logs / "old.log").write_bytes(b"x" * 65530 + escaped.encode())
+                if mode == "history":
+                    (home / "history").write_bytes(path.encode("utf-16-le"))
+                if mode == "manifest":
+                    (home / "models/manifest").write_bytes(word.encode("utf-16-be"))
+                if mode == "blobs":
+                    (home / "models/blobs/data").write_bytes(text.encode())
+                if mode == "late":
+                    self.server.word = word
+            else:
+                if data["messages"] != MESSAGES:
+                    self.send_error(400)
+                    return
+                if mode == "redirect":
+                    self.send_response(302)
+                    self.send_header("Location", "/unexpected")
+                    self.end_headers()
+                    return
+                if mode == "hang":
+                    time.sleep(60)
+                if mode == "slow":
+                    self.send_response(200)
+                    self.end_headers()
+                    for _ in range(100):
+                        self.wfile.write(b" ")
+                        time.sleep(.1)
+                if mode == "large":
+                    self.answer({"done": True, "message": {"content": "z" * (2 << 20)}})
+                    return
+                if mode == "unbounded":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'{"done":true,"message":{"content":"ok"}}')
+                    self.wfile.write(b" " * (2 << 20))
+                    return
+                if mode == "broken":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'{"private answer": "private prompt"')
+                    return
+                if mode == "late":
+                    print(self.server.word, flush=True)
+                    time.sleep(.2)
+                if mode == "removed":
+                    (root / "removed").touch()
+                self.server.loaded = bool(data["keep_alive"])
+                self.server.size = data.get("options", {}).get("size")
+                if data.get("format") == {"type": "string"}:
+                    record("schema")
+                if "think" in data:
+                    record(f"think {data['think']}")
+            self.answer({"done": True, "message": {"content": "reply"}})
+
+        def answer(self, body):
+            data = json.dumps(body).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    with HTTPServer((host, int(port)), Handler) as server:
+        server.first = True
+        server.loaded = server.unloading = False
+        keys = {key for key in os.environ if key.startswith("OLLAMA_")
+                or key.endswith("_PROXY") or key == "PROXY"}
+        if (keys == {"OLLAMA_HOST", "OLLAMA_NO_CLOUD", "OLLAMA_NOHISTORY",
+                     "OLLAMA_MAX_LOADED_MODELS"} and host == "127.0.0.1"
+                and all(os.environ[k] == "1" for k in keys - {"OLLAMA_HOST"})):
+            record("clean")
+        if mode == "noisy":
+            for pipe in (sys.stdout, sys.stderr):
+                print("z" * (2 << 20), file=pipe, flush=True)
+        if mode == "silent":
+            print("Ollama cloud disabled: trueish", flush=True)
+        else:
+            print('msg="Ollama cloud disabled: true"', file=sys.stderr, flush=True)
+        server.serve_forever()
+
+
+MESSAGES = [{"role": "user", "content": "private prompt"}]
+
+if __name__ == "__main__":
+    stand_in(sys.argv[1])
+    sys.exit()
+
+from bench import ollama  # noqa: E402
+
+
+class LocalServer(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        local = self.root / "local"
+        (local / "Ollama").mkdir(parents=True)
+        (self.root / ".ollama/models/blobs").mkdir(parents=True)
+        self.enterContext(mock.patch.dict(os.environ, {
+            "LOCALAPPDATA": str(local), "USERPROFILE": str(self.root),
+            "Ollama_debug": "1", "OLLAMA_DEBUG_LOG_REQUESTS": "1",
+            "OLLAMA_REMOTES": "bad", "oLlAmA_unknown": "bad", "OLLAMA_HOST": "bad",
+            "HTTP_PROXY": "bad", "https_proxy": "bad", "ALL_PROXY": "bad", "NO_PROXY": "*",
+            "PROXY": "bad"}))
+        self.program = local / "Programs/Ollama/ollama.exe"
+        self.handles = []
+
+    def events(self):
+        path = self.root / "events"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def server(self, mode="normal", timeout=5):
+        command = [sys.executable, "-I", "-B", __file__, mode]
+        self.enterContext(mock.patch.object(ollama, "_command", return_value=command))
+        return ollama.Server(program=self.program, timeout=timeout)
+
+    def capture(self, job):
+        for pid in win32job.QueryInformationJobObject(job, win32job.JobObjectBasicProcessIdList):
+            handle = win32api.OpenProcess(win32con.SYNCHRONIZE, False, pid)
+            self.addCleanup(handle.Close)
+            self.handles.append(handle)
+
+    def ended(self, count=2):
+        self.assertEqual(len(self.handles), count)
+        for handle in self.handles:
+            self.assertEqual(win32event.WaitForSingleObject(handle, 2000),
+                             win32event.WAIT_OBJECT_0)
+
+    def test_only_serve(self):
+        self.assertEqual(ollama._command(None), [str(self.program), "serve"])
+        self.assertEqual(ollama._command(self.program), [str(self.program), "serve"])
+        for bad in ("ollama.exe", self.program.with_name("ollama app.exe"),
+                    self.root / "ollama.exe"):
+            with self.assertRaises(ValueError):
+                ollama._command(bad)
+
+    def test_environment_and_child_listener(self):
+        with self.server("child") as server:
+            self.capture(server.job)
+            self.assertEqual(self.events(), ["clean", "/api/version"])
+            self.assertEqual(server.canary("tiny"), "not found")
+            answer = server.ask("tiny", MESSAGES, {"type": "string"}, {"size": 12}, "1m")
+            self.assertEqual(answer, "reply")
+            self.assertIn("schema", self.events())
+            self.assertEqual(server.graphics("tiny"), 12)
+            self.assertIsNone(server.graphics("other"))
+            server.unload("tiny")
+            self.assertEqual(self.events()[-2:], ["/api/ps", "/api/ps"])
+            self.assertIsNone(server.graphics("tiny"))
+        self.ended(3)
+
+    def test_start_suspended_in_kill_on_close_job(self):
+        create = win32process.CreateProcess
+        flags = []
+
+        def observe(*args):
+            flags.append(args[5])
+            return create(*args)
+
+        with mock.patch.object(win32process, "CreateProcess", observe), self.server() as server:
+            self.assertTrue(flags[0] & win32con.CREATE_SUSPENDED)
+            limits = win32job.QueryInformationJobObject(
+                server.job, win32job.JobObjectExtendedLimitInformation)
+            self.assertTrue(limits["BasicLimitInformation"]["LimitFlags"]
+                            & win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+
+    def test_outer_job_sees_the_whole_tree(self):
+        outer = win32job.CreateJobObject(None, "")
+        self.addCleanup(outer.Close)
+        assign = win32job.AssignProcessToJobObject
+
+        def nest(job, process):
+            assign(outer, process)
+            assign(job, process)
+
+        with mock.patch.object(win32job, "AssignProcessToJobObject", nest), self.server():
+            self.capture(outer)
+        self.ended()
+
+    def test_failed_assignment_ends_suspended_process(self):
+        def refuse(job, process):
+            pid = win32process.GetProcessId(process)
+            handle = win32api.OpenProcess(win32con.SYNCHRONIZE, False, pid)
+            self.addCleanup(handle.Close)
+            self.handles.append(handle)
+            raise PermissionError
+
+        with mock.patch.object(win32job, "AssignProcessToJobObject", refuse):
+            with self.assertRaisesRegex(RuntimeError, "PermissionError"):
+                with self.server():
+                    self.fail()
+        self.ended(1)
+        self.assertEqual(self.events(), [])
+
+    def test_full_pipes(self):
+        with self.server("noisy") as server:
+            self.assertEqual(server.canary("tiny"), "not found")
+            for output in server.outputs:
+                self.assertLessEqual(len(output.tail), 1024)
+
+    def test_zero_and_unknown(self):
+        with self.server() as server:
+            self.assertEqual(server.canary("tiny"), "not found")
+            for value in (0, -1, True, None, "0"):
+                server.ask("tiny", MESSAGES, options={"size": value}, keep_alive=10)
+                self.assertEqual(server.graphics("tiny"), 0 if value == 0 else None)
+            server.ask("tiny", MESSAGES)
+            self.assertIsNone(server.graphics("tiny"))
+
+    def test_before_canary(self):
+        with self.server() as server:
+            before = self.events()
+            with self.assertRaises(RuntimeError):
+                server.ask("tiny", MESSAGES)
+            self.assertEqual(self.events(), before)
+
+    def test_canary_is_for_one_model(self):
+        with self.server() as server:
+            server.canary("tiny")
+            with self.assertRaises(RuntimeError):
+                server.ask("other", MESSAGES)
+            self.assertEqual(self.events().count("/api/chat"), 1)
+
+    def test_local_names_only(self):
+        for bad in ("tiny:cloud", "cloud:latest", "tiny:7b-cloud", "tiny:CLOUD",
+                    "example.org/tiny", "host:80/tiny", "x/y/z", "remote", "far", "missing"):
+            with self.subTest(model=bad), self.server() as server:
+                with self.assertRaises(RuntimeError):
+                    server.canary(bad)
+                self.assertNotIn("/api/chat", self.events())
+
+    def test_removed_after_canary(self):
+        with self.server("removed") as server:
+            server.canary("tiny")
+            server.ask("tiny", MESSAGES)
+            with self.assertRaises(RuntimeError):
+                server.ask("tiny", MESSAGES)
+            self.assertEqual(self.events().count("/api/chat"), 2)
+
+    def test_markers(self):
+        for mode in ("stdout", "stderr", "split", "log", "history", "manifest"):
+            with self.subTest(mode=mode), self.server(mode) as server:
+                self.handles.clear()
+                self.capture(server.job)
+                self.assertEqual(server.canary("tiny"), "found")
+                self.ended()
+                with self.assertRaises(RuntimeError):
+                    server.ask("tiny", MESSAGES)
+
+    def test_late_output(self):
+        with self.server("late") as server:
+            self.capture(server.job)
+            self.assertEqual(server.canary("tiny"), "not found")
+            with self.assertRaises(RuntimeError):
+                server.ask("tiny", MESSAGES)
+        self.ended()
+
+    def test_load_and_think(self):
+        with self.server() as server:
+            with self.assertRaises(RuntimeError):
+                server.load("tiny", "1m")
+            self.assertNotIn("/api/chat", self.events())
+        with self.server() as server:
+            server.canary("tiny")
+            server.load("tiny", "1m", {"size": 7})
+            self.assertEqual(server.graphics("tiny"), 7)
+            server.ask("tiny", MESSAGES, think=False)
+            self.assertEqual([e for e in self.events() if "think" in e], ["think False"])
+
+    def test_clean_files_pass(self):
+        (self.root / "local/Ollama/server.log").write_bytes(b"x" * 200_000)
+        (self.root / ".ollama/history").write_text("an old line")
+        with self.server() as server:
+            self.assertEqual(server.canary("tiny"), "not found")
+
+    def test_a_link_is_unknown(self):
+        # A junction needs no special rights. Its target could hold anything.
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        for link in (self.root / "local/Ollama/link", self.root / ".ollama/models/blobs"):
+            if link.exists():
+                link.rmdir()
+            _winapi.CreateJunction(str(elsewhere), str(link))
+            with self.subTest(link=link.name), self.server() as server:
+                with self.assertRaisesRegex(RuntimeError, "unknown"):
+                    server.canary("tiny")
+            link.rmdir()
+
+    def test_an_interrupted_close_ends_the_rest(self):
+        server = self.server()
+        with server:
+            self.capture(server.job)
+            handle = server.job
+            with mock.patch.object(server.stack, "close", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    server.close()
+            self.assertTrue(handle.handle)
+            server.close()
+            self.assertFalse(handle.handle)
+        self.ended()
+
+    def test_skip_blobs_only(self):
+        with self.server("blobs") as server:
+            self.assertEqual(server.canary("tiny"), "not found")
+
+    def test_unreadable_is_unknown(self):
+        (self.root / ".ollama/history").touch()
+        with self.server() as server:
+            with mock.patch.object(Path, "open", side_effect=PermissionError("private prompt")):
+                with self.assertRaisesRegex(RuntimeError, "unknown"):
+                    server.canary("tiny")
+            with self.assertRaises(RuntimeError):
+                server.ask("tiny", MESSAGES)
+            self.assertEqual(self.events().count("/api/chat"), 1)
+
+    def test_no_cloud_confirmation(self):
+        terminate = win32job.TerminateJobObject
+
+        def observe(job, code):
+            self.capture(job)
+            terminate(job, code)
+
+        with mock.patch.object(win32job, "TerminateJobObject", observe):
+            with self.assertRaisesRegex(RuntimeError, "TimeoutError"):
+                with self.server("silent", timeout=1):
+                    self.fail()
+        self.assertEqual(self.events(), ["clean"])
+        self.ended()
+
+    def test_foreign_listener(self):
+        start = ollama._start
+
+        def occupy(job, command, port, stack):
+            other = subprocess.Popen([sys.executable, "-I", "-B", __file__, "outsider"],
+                                     env=ollama._environment(port), stderr=subprocess.PIPE,
+                                     creationflags=subprocess.CREATE_NO_WINDOW)
+            self.addCleanup(other.stderr.close)
+            self.addCleanup(other.wait, 5)
+            self.addCleanup(other.kill)
+            self.assertTrue(other.stderr.readline())
+            return start(job, command, port, stack)
+
+        with mock.patch.object(ollama, "_start", occupy):
+            with self.assertRaisesRegex(RuntimeError, "PermissionError"):
+                with self.server("foreign"):
+                    self.fail()
+        self.assertEqual(self.events(), ["clean"])
+
+    def test_recheck_connected_socket(self):
+        owners = ollama._owners
+        with self.server() as server:
+            def wrong(port, client=0):
+                return {os.getpid()} if client else owners(port)
+
+            with mock.patch.object(ollama, "_owners", wrong):
+                with self.assertRaises(RuntimeError):
+                    server.canary("tiny")
+            self.assertEqual(self.events(), ["clean", "/api/version"])
+
+    def test_paths_and_proxy(self):
+        with mock.patch.object(ollama.urllib.request, "getproxies", side_effect=AssertionError):
+            with self.server() as server:
+                for name in ("pull", "push", "create", "copy", "delete", "chat?x"):
+                    with self.assertRaises(ValueError):
+                        server._request("/api/" + name)
+                self.assertEqual(self.events(), ["clean", "/api/version"])
+
+    def test_bad_replies_stop_tree_and_stay_private(self):
+        for mode in ("redirect", "large", "unbounded", "broken", "hang", "slow"):
+            with self.subTest(mode=mode):
+                self.handles.clear()
+                with self.server(mode) as server:
+                    self.capture(server.job)
+                    server.canary("tiny")
+                    server.timeout = .6
+                    chats = self.events().count("/api/chat")
+                    start = time.monotonic()
+                    with self.assertRaises(RuntimeError) as caught:
+                        server.ask("tiny", MESSAGES)
+                    self.assertLess(time.monotonic() - start, 3)
+                    self.assertEqual(self.events().count("/api/chat"), chats + 1)
+                    error = caught.exception
+                    self.assertIsNone(error.__context__)
+                    self.assertRegex(str(error), r"^[A-Za-z]+$")
+                    for secret in ("private", "reply", *server.markers):
+                        self.assertNotIn(secret, repr(error) + repr(server))
+                    self.assertNotIn("/unexpected", self.events())
+                self.ended()
+
+    def test_unload_timeout(self):
+        with self.server("stuck") as server:
+            self.capture(server.job)
+            server.canary("tiny")
+            server.ask("tiny", MESSAGES, keep_alive=30)
+            server.timeout = .5
+            with self.assertRaises(RuntimeError):
+                server.unload("tiny")
+        self.ended()
+
+    def test_caller_error(self):
+        with self.assertRaises(LookupError):
+            with self.server() as server:
+                self.capture(server.job)
+                raise LookupError
+        self.ended()
