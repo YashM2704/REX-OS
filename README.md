@@ -39,7 +39,9 @@ made at once, with Undo (see the approval levels below).
   library. The database stays on your computer.
 - `python -m rex.size 7-zip` measures how big a program's install folder really is.
   The job runs in its own worker process and reports its status. If REX does not know
-  where a program is installed, it says so and does not guess.
+  where a program is installed, it says so and does not guess. When every item could be
+  read and the folder holds only that program, it saves the size in the database,
+  `knowledge/rex.db`, and reads it back.
 - `python -m rex.look --wait 5` shows what you are looking at after 5 seconds: the
   active window, its program, and the folder and selected files in File Explorer. It
   also shows how long you have been idle, and whether Windows says a program may
@@ -102,8 +104,9 @@ Each change has an approval level in the registry, `rex/capabilities.py`. The wo
 from there, never from whoever started the job.
 
 - Level 3: REX opens a small window that shows exactly what will change and a random 4-letter
-  code, new for each question. You type the code and press Enter for that one change. No job
-  is at level 3 today; a new job starts there.
+  code, new for each question. You type the code and press Enter for that one change. Enter
+  with nothing typed does nothing; a wrong code or Esc is a no. No job is at level 3 today;
+  a new job starts there.
 - Level 2, the quick yes: the same window, with a Yes and a No button. Y, or a real click on
   Yes, is a yes. N, Esc, Enter and every other key are a no, except Shift and Caps Lock, which
   are ignored. In the first second it is different: see below. Enter is a no because it is
@@ -294,8 +297,8 @@ Known limits of `rex.front`, the box:
   "bearer token" or "authToken", a recovery or seed phrase, and an "api secret" or a
   "client secret". A token alone is no secret, as in "the blue token in the board game".
   So "pass code to it" is refused too. "pass" counts before "is", "was", "=" or ":" with a
-  value of four or more letters that has a digit, as in "my pass is hunter2"; after "="
-  with any value of four or more letters, as in "pass=letmein" (so "pass = fail" too); and
+  value of four or more characters that has a digit, as in "my pass is hunter2"; after "="
+  with any value of four or more characters, as in "pass=letmein" (so "pass = fail" too); and
   after a word for a network or an account, such as "wifi", "network" or "email", with any
   value, as in "wifi pass: blue horse". It does not count after a word for a ticket, as in
   "my bus pass: 2024", or in "pass: fail". A PIN given with "pin" always counts, as in
@@ -457,10 +460,10 @@ The last column says what of each part is built today.
 ## Next step
 
 **Phase 3.5, part 2: a small model that runs on your computer.** This is specified, not built.
-It will be used only for sentences that the fixed rules don't understand. Two or three models
-will be tested on the same sentences first.
+It will be used only for sentences that the fixed rules don't understand. Models are tested
+on the same sentences first, and three have been so far (see `bench/run.py` below).
 
-Built so far for it, with no model downloaded, run or built in:
+Built so far for it, with no model built in:
 
 - Each answer records why it was given.
 - `tests/expected.py` lists the right answers for the 32 test sentences, and `bench/score.py`
@@ -472,18 +475,24 @@ Built so far for it, with no model downloaded, run or built in:
   keeps them apart from the test sentences. `bench/threshold.py` sets the threshold on a
   quarter of them, kept apart, by a rule fixed before any model is run.
 - `bench/matchers.py` holds the two other ways of reading a request: the nearest example
-  request, and a local language model asked for a fixed JSON shape. A request that the rules
-  refuse never reaches them, and every reply is checked before it becomes a button. They are
-  tested only with stand-ins: no model has been loaded.
+  request, and a local language model asked for a fixed JSON shape. Through Ollama the shape
+  is also sent as the reply's required format; through transformers it is only described in
+  the prompt. A request that the rules refuse never reaches them, and every reply is checked
+  before it becomes a button.
 - `bench/ollama.py` starts a server of its own for the bench, with Ollama's cloud features off.
   It first sends a made-up request and checks that it shows up neither in the server's output
-  nor in Ollama's folders, and once more before the server stops. It is tested only with a
-  stand-in: the real Ollama has not been started.
+  nor in Ollama's folders (apart from its model files, under `models/blobs`), and once more
+  before the server stops. It is tested only with a stand-in: the real Ollama has not been
+  started.
 - `bench/run.py` runs only the matchers named on its command line. Each one is scored, timed
   and measured in fresh processes of its own. The report holds counts, fixed words and the
   sentences' ids, never their text, with the runtime beside each number. A matcher whose
-  package or model is not on this PC is skipped, and nothing is downloaded. It has been run
-  only with stand-ins.
+  package or model is not on this PC is skipped, and nothing is downloaded. On this PC it
+  has run REX's rules and three local models: all-MiniLM-L6-v2 and multilingual-e5-small, on
+  the graphics card and on the processor, and Qwen2.5-1.5B-Instruct, on the graphics card.
+  None gave more right answers than the rules on the test sentences, and none is built into
+  REX. Qwen, asked for the JSON shape through transformers, broke it in 6 of the 14 sentences
+  that reach a model, so those replies gave no buttons.
 
 The last part of Phase 2, a summary of what a file does, is the first part that needs a
 language model. None is chosen yet.
