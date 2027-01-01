@@ -1513,7 +1513,9 @@ def _match(words, look, text, split=True, memo=None):
         conditional = answer is not None
         results = [] if conditional else [note] + [
             size if rule is _size else rule(fresh(span, names), look) for rule in RULES]
-        if not conditional:     # with an "if", _unseen makes the request final
+        if conditional:     # _unseen finds the word too, but a rule records what it finds
+            _refuse(memo, "if")
+        else:
             answer = _choose(results)
         told, unknown = _unknown(words, span, names)
         for said in (*_refused(results), *[answer][:not conditional]):
@@ -1662,18 +1664,43 @@ def _mistyped_stop(low):
 CODE = re.compile(f"[{CODE_LETTERS.lower()}]{{{CODE_LENGTH}}}")     # an approval code's shape
 # Words of a condition. REX can't keep a condition, so after one, nothing may read the request:
 # a model would drop "if its off" and offer the job alone. "only if" and "even if" have "if".
-CONDITIONS = {"if", "unless", "agar", "incase"}     # agar: "if", in Hindi and Marathi
+# In Hindi and Marathi: agar and agr ("if"), jab ("when"), warna ("or else").
+CONDITIONS = {"if", "iff", "unless", "incase", "when", "whenever", "provided", "assuming",
+              "otherwise", "agar", "agr", "jab", "warna"}
+WHEN_ASKS = {"did", "do", "does", "was", "were", "will", "has", "have", "had", "can", "could",
+             "is", "are", "am", "should", "would", "shall", "must", "may", "might"}
+# "when did i open steam" asks a question, so "when" before one of WHEN_ASKS is no condition,
+# and nor is "since when".
+# "Don't" in Hindi and Marathi: nahi, nako and naka, and mat or na before a form of kar ("mat
+# karo", "na karo"). A "na" after one ("on karo na") only makes it softer, and "ya nahi" or
+# "ki nahi" means "or not" ("bluetooth on hai ya nahi").
+NOT_HERE = {"nahi", "nahin", "nhi", "nai", "nako", "naka"}
+KAR = {"kar", "karo", "karna", "karni", "karen", "karein", "kare", "karu", "karun"}
+# A sign between two letters or digits, as in "yes,turn on bluetooth" or "uninstall-it": the
+# rules see one word there
+GLUE = re.compile(r"(?<=[^\W_])[,;_-](?=[^\W_])")
+# A switch asked both ways in two parts of one sentence: "turn bluetooth on yaar turn bluetooth
+# off". The rules compare whole sentences, so each part is read again, for the gate only. Only
+# a part with one of SWITCHES can name a switch: the Bluetooth words, or light or dark.
+SWITCHES = {*BLUETOOTH_WORDS, "light", "dark"}
+# A part with no switch in it, made only of these words ("turn it off", "off", "off karo"), is
+# about the last switch named before it: "turn bluetooth on and then turn it off again".
+POINTING = {"it", "that", "this", "on", "off", *SWITCH, "again", "back", "now", *KAR}
+PARTS = re.compile(r"[.,;:!?\n/&+-]|\b(?:and|then|aur|phir|yaar|also|pls|please|plz)\b"
+                   r"|(?=\b(?:turn|switch)\b)")       # also before each "turn" and "switch"
 CANT_FORM = re.compile("|".join(f"(?:{form})" for form in CANT.values()))
 
 
 def _unseen(typed, words, span):
     """Refusals that change nothing REX shows, but after which nothing may read the request
     again. Anywhere, also in a note's own text and a name after "called", as a "dont" is: a
-    mistyped "dont" ("dnot"), and a word of a condition ("if so", "unless", "in case": the
-    rules refuse an "if" only before a change). Outside the note's text and such a name, as
-    the rules read them: a code without the word "code" ("turn on bluetooth KXQM") and a word
-    of CANT in parts ("un-install", "de lete"). Each different word is looked at once, so a
-    long request stays quick."""
+    mistyped "dont" ("dnot"), a "don't" in Hindi or Marathi ("mat karo", see NOT_HERE), and a
+    word of a condition ("if so", "unless", "in case", "or else"). The rules refuse an "if"
+    only with a check and a change, in either order. Outside the note's text and such a
+    name, as the rules read them: a code without the word "code" ("turn on bluetooth KXQM")
+    and a word of CANT in parts ("un-install", "de lete"). A word glued to another
+    ("uninstall-it") is read by route's second reading. Each different word is looked at
+    once, so a long request stays quick."""
     called = {b for a, b in zip(words, words[1:]) if a.kind == "word" and a.low in ("called",
                                                                                     "named")}
     told = [w for w in words if w.kind == "word" and w not in called
@@ -1682,12 +1709,45 @@ def _unseen(typed, words, span):
     joined = {"".join(parts[i:j]) for i in range(len(parts)) for j in (i + 2, i + 3)
               if j <= len(parts)}
     every = re.findall(r"[^\W\d_]+", typed)
+    # Two words side by side in one sentence: "log in. case closed" has no "in case"
+    sentences = [re.findall(r"[^\W\d_]+", one) for one in re.split(r"[.!?;\n]", typed)]
+    pairs = {pair for one in sentences for pair in zip(one, one[1:])}
     return [why for why, found in (
-        ("stopped", any(_mistyped_stop(low) for low in set(every))),
-        ("if", CONDITIONS & set(every) or ("in", "case") in zip(every, every[1:])),
+        ("stopped", any(_mistyped_stop(low) for low in set(every))
+         or any(word in NOT_HERE and (i == 0 or one[i - 1] not in ("ya", "ki"))
+                for one in sentences for i, word in enumerate(one))
+         or any(first in ("na", "mat") and then in KAR for first, then in pairs)),
+        ("if", CONDITIONS - {"when"} & set(every) or {("in", "case"), ("or", "else")} & pairs
+         or any(first == "when" and then not in WHEN_ASKS for first, then in pairs)
+         or any(one[-1:] == ["when"] and one[-2:-1] != ["since"] for one in sentences)),
         ("typed_yes", any(CODE.fullmatch(low) for low in {w.low for w in told})),
         ("cant", any(CANT_FORM.fullmatch(part) for part in joined)))
         if found]
+
+
+def _both_ways(text, words, span, look):
+    """Whether one switch is asked both ways in two parts of the request. See SWITCHES. Not
+    in a note's own text (span) or a name after "called", which hold no order."""
+    told = list(text)
+    called = {b for a, b in zip(words, words[1:]) if a.low in ("called", "named")}
+    for start, end in [*[span][:bool(span)], *((w.start, w.end) for w in called)]:
+        told[start:end] = " " * (end - start)
+    asked, last = {}, ""
+    for part in PARTS.split(_clean("".join(told))):
+        found = re.findall(r"[^\W\d_]+", part)      # in small letters, see _clean
+        if SWITCHES & set(found):
+            last = " ".join(word for word in found if word in {*BLUETOOTH_WORDS, *THEME})
+        elif last and set(found) <= POINTING:
+            part = f"{part} {last}"
+        else:
+            continue
+        for rule in (_bluetooth, _theme):
+            job = getattr(rule(_Rest(_words(part)), look), "job", None)     # a _Found
+            if isinstance(job, Job) and job.name in OPPOSITES:
+                asked.setdefault(job.name, set()).add(repr(sorted(job.input.items())))
+                if len(asked[job.name]) > 1:
+                    return True
+    return False
 
 
 def _spell(words, skip):
@@ -1740,7 +1800,40 @@ def _secret(typed, words):
 
 
 def route(text, look):
-    """What REX should do with this request. look: the look-ups, see Look in rex/front.py."""
+    """What REX should do with this request. look: the look-ups, see Look in rex/front.py.
+
+    The rules compare words with hidden characters taken out, so "blue\u00adtooth" (a soft
+    hyphen) is "bluetooth". But a hidden character can also stand between two words, as in
+    "dont\u200bturn on bluetooth" (a zero-width space), and so can a sign (see GLUE). So such
+    a request is read a second time, with each of these made a space. A refusal in that
+    reading holds too: REX shows it if it has no buttons, and nothing may read the request
+    again."""
+    answer = _route(text, look)
+    spaced = _spaced(text)
+    if spaced == text:
+        return answer
+    other = _route(spaced, look)        # also after a refusal, so each refusal is recorded
+    if other.why == "password":         # so that the secret is never shown again
+        return other
+    if answer.why in REFUSALS or other.why not in REFUSALS:
+        return answer
+    return other if isinstance(other, Nothing) else _because(answer, other.why)
+
+
+def _spaced(text):
+    """text with each hidden character, and each sign of GLUE, made a space. A path stays as it
+    is: "D:\\to_delete" is a name. (Words in quotes are never read as an order.)"""
+    kept = sorted((w.start, w.end) for w in _words(text) if w.kind == "path")
+    out, at = [], 0
+    for start, end in [*kept, (len(text), len(text))]:
+        between = text[at:max(at, start)]
+        out += [GLUE.sub(" ", "".join(" " if unicodedata.category(c) == "Cf" else c
+                                      for c in between)), text[max(at, start):end]]
+        at = max(at, end)
+    return "".join(out)
+
+
+def _route(text, look):
     typed, words = _clean(text), _words(text)
     if _secret(typed, words):   # first: before a "dont", and before any answer that repeats words
         return _because(Nothing(PASSWORD), "password")
@@ -1756,6 +1849,8 @@ def route(text, look):
     shown = answer if isinstance(answer, Job) else _fixed(answer, words, look, text, memo, span)
     for why in _unseen(typed, words, span):     # after what the rules found, which comes first
         _refuse(memo, why)
+    if _both_ways(text, words, span, look):
+        _refuse(memo, "changed_mind")
     # A refusal found anywhere, in the words as typed or after a spelling fix, holds for the
     # whole request: REX may show another answer, but nothing may read the request again.
     refused = memo.get("refused")

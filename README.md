@@ -255,7 +255,8 @@ Known limits of `rex.front`, the box:
   "dotn", makes REX ask. "I can't", "I cannot" and "I couldn't" are let through only when one
   of these words follows: remember, recall, find, see, figure, understand, locate or decide,
   as in "i cant remember". The rule looks only at that word, not at what the sentence means.
-  "i cant let you" still starts nothing.
+  "i cant let you" still starts nothing. A hidden character between two words, such as a
+  zero-width space in pasted text, counts as a space here.
 - A request that names a password, a PIN, a passcode or credentials starts nothing, even in
   the text of a note or in a path, and the answer doesn't repeat what you typed. The box
   then clears what you typed, so it is no longer on the screen. These count too: the word

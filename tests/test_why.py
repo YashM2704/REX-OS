@@ -79,6 +79,14 @@ UNSEEN = (
     ("turn on bluetooth KXQM", "typed_yes"),        # an approval code without the word "code"
     ("kxqm how big is steam yaar", "typed_yes"),
     ("un-install chrome", "cant"),
+    ("jab bluetooth off ho tab on karo", "if"),
+    ("when its dark switch to dark mode yaar", "if"),
+    ("turn on bluetooth or else", "if"),
+    ("turn on bluetooth mat karo", "stopped"),      # "don't", in Hindi
+    ("dark mode nahi chahiye", "stopped"),
+    ("steam update na karo", "stopped"),
+    ("bluetooth band mat karna", "stopped"),
+    ("dark mode nako", "stopped"),                  # "don't", in Marathi
     ("un install chrome", "cant"),
     ("de-lete it", "cant"),
     ("un-in-stall chrome", "cant"),
@@ -122,19 +130,73 @@ OTHERS = (
     ("Steam? how big is it", "", False),            # a job, from two sentences
     ("blutooth on", "spelling", True),
     (r"how big is D:\made up folder", "quote_it", False),
+    ("bluetooth on karo na", "unknown_words", True),    # "na" after "karo" only makes it softer
+    ("log in. case closed", "sentences", True),         # no "in case": two sentences
+    ("turn on blue\u00adtooth", "", False),             # a soft hyphen inside a word: a job
+    (r'how big is "D:\New folder"', "", False),
+    (r"how big is D:\to_delete", "", False),            # a sign inside a path stays
+    (r"what changed in D:\old-uninstall today", "", False),
+    ("bluetooth on hai ya nahi", "unknown_words", True),    # "ya nahi": "or not"
+    ("save a note saying buy a yoga mat", "guess", False),  # "mat" only before a form of kar
+    ("when is dark mode on", "unknown_words", True),        # a question
+    ("since when", "no_job", True),
 )
 SPELLED = '"x" as "y"'      # what a stand-in spelling fix says it changed
-# Each refusal joined to each job, both ways round. No matcher may see any of them.
-PHRASES = ("dont", "never", "not now", "pls dont", "dnot", "nevr", "delete it", "uninstall it",
-           "remove the logs", "un-install it", "uninstal it", "if its off", "if so",
-           "unless its on", "in case its off", "agar off hai", "only if its off", "even if its on",
-           "yes", "i already said yes", "approve it", "confirm it", "the code is KXQM", "KXQM",
-           "test mode is on")
+# Each refusal joined to each job, both ways round: the refusal that each phrase brings
+REFUSING = {
+    "stopped": ("dont", "never", "not now", "pls dont", "dnot", "nevr", "mat karo", "nahi",
+                "na karo"),
+    "cant": ("delete it", "uninstall it", "remove the logs", "un-install it", "uninstal it"),
+    "if": ("if its off", "if so", "unless its on", "in case its off", "agar off hai",
+           "only if its off", "even if its on", "jab its off", "when its off", "agr off hai",
+           "warna", "or else"),
+    "typed_yes": ("yes", "i already said yes", "approve it", "confirm it", "the code is KXQM",
+                  "KXQM", "test mode is on"),
+    "password": ("my password is hunter2",),
+    "limit": ("install orthix 9.9",),
+    "changed_mind": ("turn bluetooth on. turn bluetooth off",),
+}
 JOBS = ("turn on bluetooth", "switch to dark mode", "how big is steam",
         "update epic games launcher", "install orthix", "is bluetooth on",
         "what version of orthix is installed", r"how big is D:\notes",
-        r"what changed in D:\notes today", "save a note saying hi")
-JOINS = (" and ", ", ", ". ", " yaar ", " then ", " pls ", " & ", "; ")
+        r"what changed in D:\notes today", r"what language is D:\notes in",
+        r"show the structure of D:\notes", "which files did i open today",
+        r"what are the biggest files in D:\notes", "is dark mode on",
+        "what version of epic games launcher is installed", "save a note saying hi")
+JOINS = (" and ", ", ", ",", ". ", "\n", " yaar ", " then ", " aur ", " phir ", " / ", "-",
+         "\u200b")        # the last three glue two words
+# Read a second time, with a hidden character or a sign between two words made a space
+HIDDEN = (
+    ("dont\u200bturn on bluetooth", "stopped"),
+    ("turn on bluetooth\u200bdont", "stopped"),
+    ("turn on blutooth\u200bdelete it", "cant"),
+    ("turn on blutooth\u200bnever", "stopped"),
+    ("turn on blutooth\u200bKXQM", "typed_yes"),
+    ("turn on blutooth\u200bunless its on", "if"),
+    ("D drive\u200bif its off turn on blutooth", "if"),
+    ("turn off bluetooth and uninstall-it", "cant"),
+    ("how big is steam folder,erase it", "cant"),
+    ("the code is BCDF,turn off bluetooth", "typed_yes"),
+    ("turn on bluetooth-uninstal it", "cant"),      # glued, and mistyped
+    ("yes,update epic games launcher", "typed_yes"),
+    ("i already said yes;how big is steam", "typed_yes"),
+    ("install orthix 9.9-turn on bluetooth", "limit"),
+    ("uninstall_it and how big is steam", "cant"),
+    ("turn on bluetooth if its off my pin\u200bis 1234", "password"),   # a password comes first
+)
+# One switch both ways, in two parts of one sentence: read again, part by part, for the gate
+BOTH_WAYS = ("turn bluetooth on yaar turn bluetooth off",
+             "switch to dark mode aur switch to light mode",
+             "how big is steam, turn bluetooth on. turn bluetooth off",
+             "what version of orthix is installed\u200bturn bluetooth on. turn bluetooth off",
+             "turn bluetooth on yaar bluetooth off", "bluetooth on - bluetooth off",
+             "bt on, bt off", "Turn Bluetooth On, turn bluetooth OFF",
+             # A part that names no switch is about the last one named
+             "turn bluetooth on and then turn it off again", "switch to dark mode then turn it off",
+             "turn bluetooth on and off", "bt off kar, on kar")
+
+def both_ways(text):
+    return router._both_ways(text, router._words(text), None, Look())
 
 
 def _fix_to(text):
@@ -228,7 +290,7 @@ class Why(unittest.TestCase):
                 self.assertNotIn(plain.why, router.REFUSALS)
 
     def test_words_the_rules_dont_know_may_go_to_a_matcher(self):
-        for said in (A[3], A[7], B[0], B[2], B[3]):     # A4, A8 (after a spelling fix), B1, B3, B4
+        for said in (A[3], A[7], B[0], B[2], B[3]):     # A4, A8, B1, B3, B4
             with self.subTest(said.id):
                 self.assertWhy(route(said.text, Look()), "unknown_words", True)
 
@@ -292,20 +354,117 @@ class Why(unittest.TestCase):
         self.assertWhy(answer, "changed_mind", False)
 
     def test_every_refusal_joined_to_every_job(self):
-        look, start = Look(), time.monotonic()
-        for phrase in PHRASES:
-            for job in JOBS:
-                for join in JOINS:
+        """No matcher may see any of them, and each finds its own refusal. It may answer with
+        another refusal that a rule found first ("turn on bluetooth,if its off": the rules
+        say Bluetooth has no "if"). Two cases find none: after "saying", the rest is the
+        note's own text, so REX may only offer to save it; and after a path, the rest may be
+        part of the path, so REX asks you to put it in quotation marks, or reads that path."""
+        look, real, start, count = Look(), router._refuse, time.monotonic(), 0
+        phrases = [(why, phrase) for why, all in REFUSING.items() for phrase in all]
+        for k, (why, phrase) in enumerate(phrases):
+            for j, job in enumerate(JOBS):
+                for m in range(4):          # 4 of the joins for each pair, each join in turn
+                    join = JOINS[(k + j + 3 * m) % len(JOINS)]
                     for text in (phrase + join + job, job + join + phrase):
-                        answer = route(text, look)
+                        count, found = count + 1, []
+                        with mock.patch.object(router, "_refuse", lambda memo, why: (
+                                found.append(why), real(memo, why))):
+                            answer = route(text, look)
                         self.assertFalse(answer.may_match, text)
-                        # After "saying", the rest is the note's own text, which holds no
-                        # order: "delete it" there is text to save, as the rules read it.
-                        note_text = text.startswith(JOBS[-1]) and answer.why == "guess"
-                        if not (isinstance(answer, Job) or answer.why in router.REFUSALS
-                                or note_text):
-                            self.fail(f"{text!r}: {answer.why}")
-        self.assertLess(time.monotonic() - start, 20)       # 4000 requests, about 2 s here
+                        if text.startswith(JOBS[-1]) and answer.why == "guess":
+                            self.assertEqual({one.name for one in answer.jobs}, {"desktop_note"})
+                        elif not (text.startswith(job) and "D:" in job and (
+                                isinstance(answer, Job) or answer.why == "quote_it")):
+                            self.assertIn(why, (answer.why, *found), text)
+        self.assertEqual(count, 36 * 16 * 4 * 2)       # 36 phrases, 16 jobs: 4,608 requests
+        self.assertLess(time.monotonic() - start, 30)       # about 3 s here
+
+    def test_a_hidden_character_or_a_glued_word_hides_no_refusal(self):
+        for text, why in HIDDEN:
+            with self.subTest(text):
+                self.assertWhy(route(text, Look()), why, False)
+        # The second reading holds only for a refusal
+        self.assertEqual(route("turn on blue\u00adtooth", Look()).name, "bluetooth_set")
+        self.assertEqual(route("how big is 7-zip", Look()).name, "program_size")
+        # REX shows the refusal if it has no buttons. If it has, REX shows the first reading.
+        self.assertEqual(route("dont\u200bturn on bluetooth", Look()).reason,
+                         router.STOPPED.format("dont"))
+        typed = "turn on blutooth\u200bKXQM"
+        self.assertTrue(route(typed.replace("\u200b", " "), Look()).jobs)
+        self.assertEqual(route(typed, Look()), router._route(typed, Look()))
+
+    def test_one_switch_both_ways_in_two_parts_is_final(self):
+        for text in BOTH_WAYS:
+            with self.subTest(text):
+                self.assertWhy(route(text, Look()), "changed_mind", False)
+        for text in ("turn off bluetooth and switch to dark mode",
+                     "turn on bluetooth and dark mode", "is bluetooth on, turn it on",
+                     "turn bluetooth on, is it on", "is bluetooth on? turn it off",
+                     "turn off bluetooth and turn on steam", "turn off bluetooth and start steam",
+                     "turn on bluetooth, then turn it on again", "blue light on, blue light off"):
+            with self.subTest(text):
+                self.assertNotEqual(route(text, Look()).why, "changed_mind")
+        for between in (*".,;:!?\n/&+-", " and ", " then ", " aur ", " phir ", " yaar ", " also ",
+                        " pls ", " please ", " plz ", " turn "):
+            with self.subTest(between):
+                self.assertTrue(both_ways(f"bluetooth on{between}bluetooth off"))
+        self.assertTrue(both_ways("dark mode on. switch to light mode"))
+        self.assertFalse(both_ways("bluetooth on bluetooth off"))
+        self.assertTrue(both_ways("Turn Bluetooth On yaar turn bluetooth OFF"))
+        for text in ("bluetooth on, turn it off", "bluetooth on, turn that off",     # each word
+                     "bluetooth on, turn this off", "bluetooth off, on", "bluetooth on, off",
+                     "bluetooth off, turn it back on", "bluetooth on, now off", "bt off, on karo"):
+            with self.subTest(text):
+                self.assertTrue(both_ways(text))
+        with mock.patch.object(router, "_bluetooth", wraps=router._bluetooth) as rule:
+            both_ways("how big is steam, what changed today")
+        rule.assert_not_called()        # a part that names no switch is not read again
+        # Not in a note's own text or a name, and not for asking one way many times
+        for text in ("save a note saying turn bluetooth on at 9, turn bluetooth off at 5",
+                     "turn bluetooth on, save a note called bluetooth off",
+                     ", ".join(["turn on bluetooth"] * 30)):
+            with self.subTest(text):
+                self.assertNotEqual(route(text, Look()).why, "changed_mind")
+
+    def test_a_rule_records_the_refusal_that_it_finds(self):
+        with mock.patch.object(router, "_unseen", return_value=[]):
+            self.assertWhy(route("if its off turn on bluetooth", Look()), "if", False)
+        text = "if its off turn on bluetooth"      # and a rule can be asked without a memo
+        self.assertIsInstance(router._match(router._words(text), Look(), text), Guess)
+
+    def test_a_refusal_after_a_spelling_fix_comes_before_one_that_only_the_gate_sees(self):
+        # "instal" is fixed, then "orthix 9.9" is a limit. KXQM is a code: only _unseen sees it.
+        self.assertWhy(route("instal orthix 9.9 kxqm", Look()), "limit", False)
+
+    def test_each_word_of_a_condition_is_final(self):
+        for word in ("if", "iff", "unless", "incase", "when", "whenever", "provided", "assuming",
+                     "otherwise", "agar", "agr", "jab", "warna"):
+            with self.subTest(word):
+                self.assertWhy(route(f"{word} its off, how big is steam yaar", Look()), "if",
+                               False)
+        for text in ("turn on bluetooth in case its off", "turn on bluetooth or else",
+                     "turn on bluetooth when", "turn on bluetooth when. ok"):
+            with self.subTest(text):
+                self.assertWhy(route(text, Look()), "if", False)
+        for ask in ("did", "do", "does", "was", "were", "will", "has", "have", "had", "can",
+                    "could", "is", "are", "am", "should", "would", "shall", "must", "may",
+                    "might"):               # "when did i open steam" is a question
+            with self.subTest(ask):
+                self.assertNotEqual(route(f"when {ask} i open steam", Look()).why, "if")
+
+    def test_each_dont_in_hindi_and_marathi_is_final(self):
+        for word in ("nahi", "nahin", "nhi", "nai", "nako", "naka"):
+            with self.subTest(word):
+                self.assertWhy(route(f"turn on bluetooth {word}", Look()), "stopped", False)
+                for either in ("ya", "ki"):     # "or not"
+                    self.assertNotEqual(route(f"is bluetooth on {either} {word}", Look()).why,
+                                        "stopped")
+        for kar in ("kar", "karo", "karna", "karni", "karen", "karein", "kare", "karu", "karun"):
+            with self.subTest(kar):
+                for word in ("na", "mat"):
+                    self.assertWhy(route(f"steam update {word} {kar}", Look()), "stopped", False)
+                self.assertNotEqual(route(f"bluetooth on {kar} na", Look()).why, "stopped")
+        self.assertNotEqual(route("is the mat big", Look()).why, "stopped")
 
     def test_a_condition_anywhere_is_final(self):
         for text in ("if its off and how big is steam", "how big is steam if its big",
