@@ -85,6 +85,7 @@ def stand_in(mode):
                     self.server.size = data.get("options", {}).get("size")
             elif self.server.first:
                 self.server.first = False
+                record(f"first {data.get('options')}")
                 text = data["messages"][0]["content"]
                 word, path = text.split()
                 if (len(word) < 20 or "\\" not in path or data["keep_alive"] != 0
@@ -362,10 +363,17 @@ class LocalServer(unittest.TestCase):
             self.assertNotIn("/api/chat", self.events())
         with self.server() as server:
             server.canary("tiny")
+            self.assertIn("first None", self.events())
             server.load("tiny", "1m", {"size": 7})
             self.assertEqual(server.graphics("tiny"), 7)
             server.ask("tiny", MESSAGES, think=False)
             self.assertEqual([e for e in self.events() if "think" in e], ["think False"])
+
+    def test_the_first_request_uses_the_same_options(self):
+        # Else a run on the processor alone would first load the model on the graphics card.
+        with self.server() as server:
+            self.assertEqual(server.canary("tiny", {"num_gpu": 0}), "not found")
+            self.assertIn("first {'num_gpu': 0}", self.events())
 
     def test_clean_files_pass(self):
         (self.root / "local/Ollama/server.log").write_bytes(b"x" * 200_000)

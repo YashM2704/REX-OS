@@ -327,7 +327,7 @@ class Server:
             time.sleep(min(.05, self._remaining()))
 
     @_operation
-    def canary(self, model):
+    def canary(self, model, options=None):
         """Check both output pipes and both folders, skipping only .ollama/models/blobs.
 
         Return 'found' or 'not found'. An unreadable file raises an error (unknown).
@@ -335,7 +335,7 @@ class Server:
         self.checked = None
         self._local(model)
         self._empty()
-        self._chat(model, [{"role": "user", "content": " ".join(self.markers)}])
+        self._chat(model, [{"role": "user", "content": " ".join(self.markers)}], options=options)
         self._empty()
         if self._on_disk():
             self.close()

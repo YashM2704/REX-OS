@@ -25,6 +25,7 @@ PHRASES = {
     "package_install": ("install {package}",),
 }
 VALUES = {"state": ("on", "off"), "mode": ("light", "dark")}
+DAY_LINKS = {"before", "until", "till", "after", "or", "except"}
 SWITCH_WORDS = {"on": router.ON, "off": router.OFF, "light": ("light",), "dark": ("dark",)}
 # Read only when the text has neither "light" nor "dark": "this white screen, make it dark".
 COLOUR_WORDS = {"light": ("white",), "dark": ("black",)}
@@ -102,8 +103,8 @@ def _one(answer, job):
     return answer, ""
 
 
-def resolve(job, spans, text, look):
-    """Return (router job, '') or (None, fixed reason). Use only the supplied look-ups."""
+def resolve(job, spans, text, look, *, routed=None):
+    """Return (router job, '') or (None, fixed reason). Share routes only within one request."""
     if type(job) is not str or type(spans) is not dict or type(text) is not str or any(
             type(k) is not str or type(v) is not str for k, v in spans.items()):
         return None, "wrong_type"
@@ -128,24 +129,44 @@ def resolve(job, spans, text, look):
         return None, "quotes"
 
     # Dropping words must not drop a refusal. Quoting a span can hide 'yes' or 'delete'.
-    typed = router.route(text, look)
+    def route(words):
+        if routed is None:
+            return router.route(words, look)
+        if words not in routed:
+            routed[words] = router.route(words, look)
+        return routed[words]
+
+    typed = route(text)
     if typed.why in router.REFUSALS:
         return None, "refused"
     for blank, value in spans.items():
-        if blank not in VALUES and router.route(value, look).why in router.REFUSALS:
+        if blank not in VALUES and route(value).why in router.REFUSALS:
             return None, "refused"
-    answer = router.route(filled, look)
+    answer = route(filled)
     found, reason = _one(answer, job)
     if not found:
         return None, reason
-    if job in ("recent_files", "changed_files") and isinstance(answer, router.Guess):
-        unread = answer.question.partition("I did not understand:")[2]
-        if any(c.isdigit() for c in unread):
+    if "when" in spans:
+        # A shorter span must not hide a modifier immediately beside it.
+        when = spans["when"]
+        match = _standalone(when, text)
+        before = text[:match.end() - len(when)].split()
+        after = text[match.end():].split()
+        if any(w.casefold() in DAY_LINKS for w in before[-1:] + after[:1]):
             return None, "unread_target"
+        # The displayed question can omit words. Check what the day rule consumed.
+        days = router._Rest(router._words(when))
+        router._period(days, look.today())
+        if any(w.low in DAY_LINKS for w in days.words):
+            return None, "unread_target"
+        if isinstance(answer, router.Guess):
+            unread = answer.question.partition("I did not understand:")[2]
+            if any(c.isdigit() for c in unread):
+                return None, "unread_target"
     if spans.keys() & {"path", "folder", "program", "package"}:
         # A single button can drop part of a target. Isolate the folder from time words.
         if job == "changed_files":
-            answer = router.route(_fill(phrase, {**spans, "when": "today"}), look)
+            answer = route(_fill(phrase, {**spans, "when": "today"}))
             plain, reason = _one(answer, job)
             if reason == "refused":
                 return None, reason

@@ -88,6 +88,18 @@ class Phrases(unittest.TestCase):
         self.check("changed_files", {"folder": "D drive", "when": when},
                    f"files changed in D drive {when}", {"folder": "D:\\", **days})
 
+    def test_unread_day_modifiers(self):
+        for when in ("before yesterday", "until monday", "till monday", "after monday",
+                     "today or yesterday", "last week except Friday"):
+            with self.subTest(when=when):
+                self.refused("recent_files", {"when": when}, f"files opened {when}",
+                             "unread_target")
+                self.refused("changed_files", {"folder": "Downloads", "when": when},
+                             f"files changed in Downloads {when}", "unread_target")
+        for when in ("between monday and wednesday", "monday until wednesday"):
+            self.check("recent_files", {"when": when}, f"files opened {when}",
+                       {"first_day": "2026-12-21", "last_day": "2026-12-23"})
+
     def test_unread_second_date(self):
         for job, prefix, spans in (
                 ("recent_files", "files opened", {}),
