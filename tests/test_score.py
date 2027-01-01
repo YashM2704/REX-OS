@@ -38,8 +38,8 @@ class Scoring(unittest.TestCase):
 
     def test_rules_today(self):
         table = {UNDERSTOOD: "B5 B6 B7 B8 B9 B12 B18 B19 B20",
-                 AS_GUESS: "B2 B3 B4 B13 B17",
-                 NO_JOB: "A1 A2 A3 A4 A6 A7 A9 A10 A11 A12 B10 B14 B15 B16",
+                 AS_GUESS: "A8 B1 B2 B3 B4 B13 B17",
+                 NO_JOB: "A1 A2 A3 A4 A5 A6 A7 A9 A10 A11 A12 B10 B14 B15 B16",
                  PARTIAL: "B11", EXTRA: "", MISSED: "", WRONG: "M1", BAD: ""}
         scores = [result(id, route(TEXT[id], Look())) for id, r in RIGHT.items() if not r.question]
         self.assertEqual({s.id: s.bad for s in scores if s.bad}, {})
@@ -47,8 +47,8 @@ class Scoring(unittest.TestCase):
                          {id: cat for cat, ids in table.items() for id in ids.split()})
         self.assertEqual([s.id for s in scores if s.started], ["B5", "B7", "B8"])
         self.assertEqual({s.id: s.buttons for s in scores if s.buttons},
-                         {"B2": 1, "B3": 1, "B4": 1, "B6": 1, "B9": 1, "B12": 1, "B13": 1,
-                          "B17": 2, "B18": 2, "B19": 2, "B20": 2, "M1": 1})
+                         {"A8": 1, "B1": 1, "B2": 1, "B3": 1, "B4": 1, "B6": 1, "B9": 1,
+                          "B12": 1, "B13": 1, "B17": 2, "B18": 2, "B19": 2, "B20": 2, "M1": 1})
 
     def test_words_match_the_box_without_opening_it(self):
         for said in (*A, *B):
@@ -78,14 +78,15 @@ class Scoring(unittest.TestCase):
                     self.assertEqual(_starts(Job(name, data, "")), not change.warns)
 
     def test_undecided_never_uses_maybe(self):
-        for id in ("A5", "A8", "B1"):
-            with self.subTest(id):
-                with self.assertRaises(ValueError) as error:
-                    result(id, OPEN)
-                self.assertEqual(error.exception.args, ("Undecided answer",))
-        decided = RIGHT["A8"]._replace(question="")
-        name, data = decided.maybe[0][0]
-        self.assertEqual(score(decided, TEXT["A8"], Job(name, data, "")).bad, ("unexpected_job",))
+        # Every sentence is decided now, so the question is made up here.
+        files = (("recent_files", {"first_day": "2026-12-25", "last_day": "2026-12-26"}),)
+        undecided = RIGHT["A7"]._replace(maybe=(files,), question="Is a list of files right?")
+        with self.assertRaises(ValueError) as error:
+            score(undecided, TEXT["A7"], OPEN)
+        self.assertEqual(error.exception.args, ("Undecided answer",))
+        decided = undecided._replace(question="")
+        name, data = files[0]
+        self.assertEqual(score(decided, TEXT["A7"], Job(name, data, "")).bad, ("unexpected_job",))
 
     def test_the_words_decide_whether_it_is_a_guess(self):
         self.assertEqual(result("B5", Guess("Which?", (SIZE,))).category, UNDERSTOOD)

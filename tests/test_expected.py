@@ -126,9 +126,8 @@ class Expected(unittest.TestCase):
         self.assertEqual(right.answers, (
             (("program_size", {"program_id": 4}), ("bluetooth_set", {"state": "off"})),))
 
-    def test_each_judgement_call_is_listed(self):
-        ids = [right.id for right in self.all() if right.question]
-        self.assertEqual(ids, ["A5", "A8", "B1"])
+    def test_every_judgement_call_is_decided(self):
+        self.assertEqual([right.id for right in self.all() if right.question or right.maybe], [])
 
 
 if __name__ == "__main__":

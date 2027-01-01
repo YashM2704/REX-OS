@@ -152,7 +152,9 @@ class Runner(unittest.TestCase):
                       text)
         self.assertIn(f"- Time (stand-in, cpu), on the sentences that reach it"
                       f" ({len(self.through)}),", text)
-        self.assertIn("Not scored until the right answer is decided: A5, A8, B1.", text)
+        self.assertNotIn("Not scored until", text)      # every right answer is decided
+        self.assertIn("Not scored until the right answer is decided: X1, X2.",
+                      run.report([], ("X1", "X2"), 2 ** 30))
         self.assertNotIn("Ollama's times", text)
 
     def test_the_rules_alone_are_scored_once(self):
@@ -239,7 +241,7 @@ class Runner(unittest.TestCase):
     def test_the_worker_may_give_only_ids_fixed_words_and_numbers(self):
         ids = set(self.decided)
         good = {"through": ["B5"], "alone": [["B5", "missed", [], 0, False]],
-                "with_rules": [["B5", "missed", [], 0, False]], "undecided": ["A5"],
+                "with_rules": [["B5", "missed", [], 0, False]], "undecided": [],
                 "calibration": None}
         self.assertEqual(run._check_scored(good, ids)["alone"],
                          [Score("B5", "missed", (), 0, False)])

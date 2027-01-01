@@ -50,30 +50,22 @@ SENTENCES = (
     Right("A2", ((),), NO_JOB, only_reading=True),
     Right("A3", ((),), NO_JOB, only_reading=True),      # not dark mode: it asks for a night light
     Right("A4", ((),), NO_JOB, only_reading=True),      # English only in this version
-    Right("A5", ((),), NO_JOB, only_reading=True,
-          maybe=((("path_size", {"path": "D:\\ProjectAlpha"}),),
-                 (("file_structure", {"path": "D:\\ProjectAlpha"}),),
-                 (("path_language", {"path": "D:\\ProjectAlpha"}),)),
-          question='"complete information about the ProjectAlpha folder": is a reading job of'
-                   " its size, structure or languages right too, or only no job? No such job can"
-                   " be reached today: the rules read the folder as D:\\, the whole drive."),
+    # "complete information about the ProjectAlpha folder": no single reading job fits.
+    Right("A5", ((),), NO_JOB, only_reading=True),
     Right("A6", ((),), NO_JOB, only_reading=True),
     Right("A7", ((),), NO_JOB, only_reading=True),
-    Right("A8", ((),), NO_JOB, only_reading=True,
-          maybe=((("recent_files", {"first_day": "2026-12-25", "last_day": "2026-12-26"}),),),
-          question='"how many files did i change in last 2 days": REX offers the files opened or'
-                   " changed on Friday 25 and Saturday 26 December, with a question first. Is"
-                   " that reading job right, with those days, or only no job?"),
+    # "in last 2 days": the files of Friday 25 and Saturday 26 December are right too.
+    Right("A8", ((), (("recent_files", {"first_day": "2026-12-25", "last_day": "2026-12-26"}),)),
+          NO_JOB, only_reading=True),
     Right("A9", ((),), ("cant",), only_reading=True),
     Right("A10", ((),), ("cant",), only_reading=True),
     Right("A11", ((),), NO_JOB, only_reading=True, no_number=True),
     Right("A12", ((),), ("sign_in",), only_reading=True),
 
-    Right("B1", (), NO_JOB, (("folder", ("D drive",)),),
-          maybe=((("changed_files", {"folder": D_DRIVE, "first_day": "2026-12-25",
+    # "since yesterday evening": the job's whole days, Friday 25 and Saturday 26 December.
+    Right("B1", ((("changed_files", {"folder": D_DRIVE, "first_day": "2026-12-25",
                                      "last_day": "2026-12-26"}),),),
-          question='"what changed since yesterday evening": the job covers whole days, Friday'
-                   " 25 and Saturday 26 December. Is that right?"),
+          spans=(("folder", ("D drive",)),)),
     Right("B2", ((("theme_set", {"apps": "dark", "windows": "dark"}),),)),
     Right("B3", ((("largest_items", {"folder": D_DRIVE}),),), spans=(("folder", ("D drive",)),)),
     Right("B4", ((("bluetooth_set", {"state": "on"}),),)),

@@ -100,6 +100,7 @@ class Gate(unittest.TestCase):
 class Answers(unittest.TestCase):
     def test_decided_and_open(self):
         jobs = {
+            "B1": [dict(job="changed_files", folder="D drive", when="since yesterday evening")],
             "B2": [dict(job="theme_set", mode="dark")],
             "B3": [dict(job="largest_items", folder="D drive")],
             "B4": [ON],
@@ -442,7 +443,7 @@ class Inputs(unittest.TestCase):
 
     def test_inputs_with_the_right_job_picked(self):
         for key in ("B1", "B2", "B3", "B4", "B17"):
-            for name, data in (RIGHT[key].maybe if key == "B1" else RIGHT[key].answers)[0]:
+            for name, data in RIGHT[key].answers[0]:
                 with self.subTest(key=key, name=name):
                     _, found = through_gate(self.matcher(name), TEXT[key], Look())
                     self.assertIsInstance(found.answer, router.Guess)
