@@ -77,7 +77,9 @@ def _whole(value, full):
 def _possible(name, blank, value, look):
     """Skip runs without a possible target. Only resolve can supply an input."""
     if blank == "program":
-        if name != "program_size":
+        if name == "program_version" and value.lower() in router.EPIC:
+            return True
+        if name == "program_update":
             return any(_whole(value, p.name) for p in update.PROGRAMS.values())
         try:
             programs = look.programs(" ".join(value.split()))
@@ -121,7 +123,7 @@ def _beside_name(text, sentences, target, runs, job, look):
                 if value == "I" or not (capital or marked):
                     break
                 # A partial next word can still belong to the same installed program.
-                if job.name == "program_size" and word.start >= target.end:
+                if "program_id" in job.input and word.start >= target.end:
                     longer = " ".join(text[target.start:word.end].split())
                     try:
                         if any(i == job.input["program_id"] for i, _ in look.programs(longer)):
@@ -372,7 +374,7 @@ def _violation(name, item, words, text, job, why):
     # The update and install rules know the accepted names, including aliases.
     if job is None:
         if why in ("no_job", "refused", "wrong_job"):
-            if name in ("program_version", "program_update"):
+            if name == "program_update":
                 return "program"
             if "package" in item:
                 return "package"

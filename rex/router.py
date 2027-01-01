@@ -19,6 +19,7 @@ from rex.capabilities import CAPABILITIES
 from rex.codes import CODE_LENGTH, CODE_LETTERS
 from rex.files import full_path
 from rex.package import PACKAGES
+from rex.update import display, PROGRAMS
 
 # Checked before anything else, on the words as typed. The spelling fix never sees these.
 STOP = re.compile(r"\b(?:not|never|without|cannot|donot|dnt|\w+n't|\w+'nt|(?:do|does|did|ca|wo|is"
@@ -142,7 +143,7 @@ NEWEST = "latest version", "newest version", "latest", "newest"
 INSTALL = "pip install", "install"
 PACKAGE = ("python package", "pip package", "package", "python", "library", "module", "with pip",
            "using pip", "from pypi")
-VERSION = "version", "installed"
+VERSION = "version", "installed", "ver"
 SIZE = ("how big", "how large", "size", "how much disk space", "how much space",
         "how much storage", "measure")
 COMPARE = ("which is bigger", "which one is bigger", "which is larger", "which one is larger",
@@ -410,6 +411,7 @@ class _Rest:
         self.asking = _question(self.words)
         self.any = {w.low for w in self.words}      # to skip most phrases quickly
         self.named = []     # words that a rule found to be a program's name
+        self.understood = ()     # words known only as part of a phrase
 
     def take(self, *phrases):
         """Remove the first of these phrases that is there, longest first. Return it."""
@@ -529,6 +531,20 @@ def _shared(words):
     return shared
 
 
+def _after_version(words):
+    """In "what version of Epic and turn on Bluetooth" only the first part is a question. So
+    too with "then" or "and then" before the order."""
+    version = False
+    for i, word in enumerate(words):
+        if word.kind != "word":
+            continue
+        if word.low in ORDERS:
+            return version and words[i - 1].kind == "word" and words[i - 1].low in ("and", "then")
+        if word.low in VERSION:
+            version = True
+    return False
+
+
 def _bluetooth(rest, look):
     # In "turn bluetooth off and turn on dark mode", "on" is about dark mode. In "turn on dark
     # mode and bluetooth", it is about both.
@@ -536,12 +552,14 @@ def _bluetooth(rest, look):
     verb = rest.verb(SWITCH, (*ON, *OFF, *BLUETOOTH_WORDS, "it", "that", "this"))
     if not rest.take(*BLUETOOTH):
         return None
+    asking = rest.asking and not _after_version(rest.words)
     switch = verb and rest.take(verb)
     on, off = rest.take(*ON), rest.take(*OFF)
     switch = switch or (on or off) not in (None, "on", "off")   # "enable" says it all
-    if switch and rest.asking:      # a question is never an order
+    if switch and asking:      # a question is never an order
         rest.drop(*STATE)
-        return _Found(Job("bluetooth_state", {}, "Say whether Bluetooth is on"), rest.left(), False)
+        job = Job("bluetooth_state", {}, "Say whether Bluetooth is on")
+        return _Found(job, rest.left(), False)
     asks = rest.drop(*STATE_IF, *STATE) if not switch else ()
     if set(asks).intersection(STATE_IF) and set(asks) & {"enabled", "disabled"}:
         rest.take("this laptop has", "this pc has", "this computer has")
@@ -635,8 +653,20 @@ def _other_switch(rest, look):
                             " dark mode. I started nothing."), "only")
 
 
+def _epic_update():
+    return Job("program_update", {"program": "epic"}, "Update Epic Games Launcher")
+
+
 def _update(rest, look):
-    if not rest.take(*UPDATE):
+    # "Which version ... needs an update?" asks for a read. "Update ... to the
+    # latest version" still starts with the update.
+    first = next((w.low for w in rest.words if w.kind == "word" and
+                  w.low in (*UPDATE, *VERSION)), None)
+    # But an update ordered after "and" or "then" is an order of its own.
+    said = [w.low for w in rest.words if w.kind == "word"]
+    ordered = any(word in UPDATE and i and said[i - 1] in ("and", "then")
+                  for i, word in enumerate(said))
+    if first not in UPDATE and not ordered or not rest.take(*UPDATE):
         return None
     if rest.take(*EPIC):
         rest.take(*NEWEST)
@@ -644,8 +674,7 @@ def _update(rest, look):
             return _because(Nothing("I can't choose the version. I update Epic Games Launcher"
                                     " only to the version that winget offers. I started nothing."),
                             "limit")
-        return _Found(Job("program_update", {"program": "epic"}, "Update Epic Games Launcher"),
-                      rest.left(), not rest.asking)
+        return _Found(_epic_update(), rest.left(), not rest.asking)
     return _because(Nothing("I can update only Epic Games Launcher so far. I started nothing."),
                     "only")
 
@@ -666,20 +695,69 @@ def _install(rest, look):
     return _because(Nothing("I can install only orthix so far. I started nothing."), "only")
 
 
+def _version_job(number, full):
+    epic = full.lower() == PROGRAMS["epic"].name.lower()
+    data = {"program": "epic"} if epic else {"program_id": number}
+    return Job("program_version", data, f"Say which version of {display(full)} is installed")
+
+
 def _version(rest, look):
-    if not rest.take(*VERSION):
+    requested = rest.take(*VERSION)
+    if not requested and "date" not in rest.any:
         return None
-    epic, orthix = rest.take(*EPIC), rest.take(*ORTHIX)
-    rest.drop(*VERSION_ASKS, *VERSION, *PACKAGE)
-    if epic:
-        return _Found(Job("program_version", {"program": "epic"},
-                          "Say which version of Epic Games Launcher is installed"),
-                      rest.left() + ((orthix,) if orthix else ()))
-    if orthix:
+    rest.drop(*HERE)
+    trial = _Rest(rest.words)
+    about_update = trial.take("up to date", "needs updating", "needs an update",
+                              "and check for updates")
+    if not requested and about_update != "up to date":
+        return None
+    # A separate Epic update still gets its own rule and button.
+    if not about_update or ("epic" in rest.any and trial.take(*UPDATE)):
+        return _installed_version(rest, look)
+    trial.take("and whether it")
+    rest.understood = set(rest.words).difference(trial.words)
+    rest.words = trial.words
+    answer = _installed_version(rest, look)
+    jobs = (answer.job,) if isinstance(answer, _Found) else getattr(answer, "jobs", ())
+    if not jobs:
+        return answer
+    if len(jobs) == 1 and jobs[0].input.get("program") == "epic":
+        question = "Do you want to see the installed version or check for an update?"
+        return Guess(question, (*jobs, _epic_update()))
+    return Guess("I can't check for updates for that program. " + INSTEAD, jobs)
+
+
+def _version_name(rest, names):
+    if name := rest.take(*names):
+        return name
+    for i, word in enumerate(rest.words):
+        if word.kind == "quote" and word.low in names:
+            rest.words[i] = _GAP
+            return word.low
+    return None
+
+
+def _installed_version(rest, look):
+    epic, orthix = _version_name(rest, EPIC), _version_name(rest, ORTHIX)
+    if epic or orthix:
+        rest.drop(*VERSION_ASKS, *VERSION, *PACKAGE)
+        if epic:
+            job = _version_job(None, PROGRAMS["epic"].name)
+            return _Found(job, rest.left() + ((orthix,) if orthix else ()))
         return _Found(Job("package_version", {"package": "orthix"},
                           "Say which version of orthix is installed"), rest.left())
-    return _because(Nothing("I can say the version of only Epic Games Launcher and orthix so"
-                            " far. I started nothing."), "only")
+
+    # Leave a misspelled launcher or package to _fixed. Only it may offer a correction.
+    fixed, changes = _spell(rest.words, None)
+    if changes and _Rest(fixed).take(*EPIC, *ORTHIX):
+        return None
+    small = {*FILLER, *VERSION_ASKS, "installed", "program", "app", "application", "current",
+             "currently", "number"}
+    every = [w for w in rest.words if w is not _GAP]
+    words, before, _, name = _program_words(every, small)
+    if not name:
+        return Guess("Which program? Type its name.")
+    return _program(rest, look, words, before, name, version=True)
 
 
 def _place(rest, look, this=THIS, only_folders=False):
@@ -760,13 +838,28 @@ def _compare(rest, look):
             return Nothing(f'I know no program called "{name}". For a file or folder, type its'
                            " full path. I started nothing.")
         rest.named += part
-        jobs += [Job("program_size", {"program_id": number}, f"Measure how big {full} is")
+        jobs += [Job("program_size", {"program_id": number}, f"Measure how big {display(full)} is")
                  for number, full in programs[:share]]
         if len(programs) > share:
             more += (f' "{name}" fits {len(programs)} programs, and I show {share}. For another'
                      " one, type more of its name.")
     return Guess(f"I measure one at a time, and then you can compare. Which one first?{more}",
                  tuple(jobs))
+
+
+def _program_words(every, small):
+    words = _after_called(every)
+    # "Turn off bluetooth and tell me how big the program called steam is": what comes before
+    # "called" is not part of the name, but it is part of the order.
+    before = tuple(w.text for w in every[:len(every) - len(words)] if w.kind == "word"
+                   and w.low not in {*small, *KINDS, "called", "named", "and"})
+    while words and words[0].low in small:
+        words.pop(0)
+    tail = []
+    while words and words[-1].low in small:
+        tail.append(words.pop().low)
+    name = " ".join(w.text for w in words)      # small words inside a name stay
+    return words, before, tail, name
 
 
 def _size(rest, look):
@@ -789,17 +882,7 @@ def _size(rest, look):
     if _a_file_called(every):
         rest.named += _after_called(every)      # a name, not words REX did not understand
         return Guess(WHICH_FILE)
-    words = _after_called(every)
-    # "Turn off bluetooth and tell me how big the program called steam is": what comes before
-    # "called" is not part of the name, but it is part of the order.
-    before = tuple(w.text for w in every[:len(every) - len(words)] if w.kind == "word"
-                   and w.low not in {*small, *KINDS, "called", "named", "and"})
-    while words and words[0].low in small:
-        words.pop(0)
-    tail = []
-    while words and words[-1].low in small:
-        tail.append(words.pop().low)
-    name = " ".join(w.text for w in words)      # small words inside a name stay
+    words, before, tail, name = _program_words(every, small)
     # "documents" alone may be a kind of file, so "documents folder" is the place.
     place = name.lower() in PLACES or "folder" in tail and f"{name.lower()} folder" in PLACES
     if rest.has_path() or place or _Rest(rest.words).take(*THIS):
@@ -815,6 +898,10 @@ def _size(rest, look):
         return Guess(WHICH_FILE)
     if name.lower() in (*FREE, *MOST):
         return None
+    return _program(rest, look, words, before, name)
+
+
+def _program(rest, look, words, before, name, version=False):
     dotted = len(words) == 1 and re.search(r"\w\.\w{1,5}$", name)
     try:
         programs = look.programs(name)
@@ -829,8 +916,21 @@ def _size(rest, look):
             return Guess(WHICH_FILE)
     if programs:
         rest.named += words
-    jobs = tuple(Job("program_size", {"program_id": number}, f"Measure how big {full} is")
-                 for number, full in programs[:8])
+    if version:
+        # One button per name. The answer lists every version of that name.
+        unique = {}
+        for number, full in programs:
+            unique.setdefault(full.lower(), (number, full))
+        programs = list(unique.values())
+        jobs = tuple(_version_job(number, full)
+                     for number, full in programs[:BUTTONS])
+        if not jobs:
+            return _because(Nothing(f'I know no program called "{display(name)}".'
+                                    " I started nothing."), "only")
+    else:
+        jobs = tuple(Job("program_size", {"program_id": number},
+                         f"Measure how big {display(full)} is")
+                     for number, full in programs[:BUTTONS])
     if not jobs and rest.take(*FREE, *MOST):
         return None
     if not jobs:
@@ -839,7 +939,7 @@ def _size(rest, look):
     whole = re.search(rf"(?<!\w){re.escape(name)}(?!\w)", programs[0][1], re.I)
     if len(programs) == 1 and whole:
         return _Found(jobs[0], before)
-    more = f" There are {len(programs) - 8} more." if len(programs) > 8 else ""
+    more = f" There are {len(programs) - BUTTONS} more." if len(programs) > BUTTONS else ""
     return Guess(f"Which program do you mean?{more}", jobs)
 
 
@@ -1298,7 +1398,7 @@ def _not_understood(words):
     return f" I did not understand: {', '.join(words[:8])}{more}" if words else ""
 
 
-def _unknown(words, span, names):
+def _unknown(words, span, names, understood=()):
     """(the words that count, the words of those that no rule knows, such as "lihun" or
     "\u091a\u093e\u0932\u0942"). The note's own text and its name don't count, and nor do
     the words that name a program: they are names, and REX takes them as typed. A word with a
@@ -1307,6 +1407,7 @@ def _unknown(words, span, names):
     told = [w for w in words if w not in names
             and not (span and span[0] <= w.start and w.end <= span[1])]
     return told, [w.text for w in told if w.kind == "word" and w.low not in SPELLED
+                  and w not in understood
                   and any(c.isalpha() for c in w.low) and all(
                       unicodedata.category(c)[0] in "LM" or c in "'-" for c in w.low)]
 
@@ -1657,6 +1758,11 @@ def _match(words, look, text, split=True, memo=None):
     sized = fresh(span, names)
     size = _size(sized, look)
     names |= set(sized.named)
+    versioned = fresh(span, names)
+    version = _version(versioned, look)
+    if versioned.named:
+        memo.setdefault("version_names", set()).update(versioned.named)
+    names |= set(versioned.named)
     cant = cant_do(fresh(span, names))
     if cant:    # also when a sentence alone reads the word as part of a name
         _refuse(memo, "cant")
@@ -1673,12 +1779,13 @@ def _match(words, look, text, split=True, memo=None):
     else:
         conditional = answer is not None
         results = [] if conditional else [note] + [
-            size if rule is _size else rule(fresh(span, names), look) for rule in RULES]
+            size if rule is _size else version if rule is _version
+            else rule(fresh(span, names), look) for rule in RULES]
         if conditional:     # _unseen finds the word too, but a rule records what it finds
             _refuse(memo, "if")
         else:
             answer = _choose(results)
-        told, unknown = _unknown(words, span, names)
+        told, unknown = _unknown(words, span, names, versioned.understood)
         if unknown and answer == Guess(WHICH_DAYS):     # "after" is known only as a day limit
             unknown = [word for word in unknown if _clean(word) != "after"]
         for said in (*_refused(results), *[answer][:not conditional]):
@@ -1944,13 +2051,13 @@ def _both_ways(text, words, span, look):
     return None
 
 
-def _spell(words, skip):
+def _spell(words, skip, protected=()):
     """Fix typing mistakes. Return (words, what was changed). The result is only ever a guess.
 
     skip: where the text of a note is. That is the user's own text, so it stays as it is.
     """
     unknown = [w for w in words if w.kind == "word" and len(w.low) >= 4 and w.low.isalpha()
-               and w.low not in SPELLED
+               and w.low not in SPELLED and w.start not in protected
                and not (skip and skip[0] <= w.start and w.end <= skip[1])]
     if len(unknown) > MOST_SPELLING:
         return words, []
@@ -2307,6 +2414,12 @@ def _fixed(answer, words, look, text, memo, span):
     fixed, changes = _spell(words, span)
     if changes:
         second = _match(fixed, look, text, memo=memo)
+        protected = {w.start for w in memo.get("version_names", ())}
+        if any(a != b and a.start in protected for a, b in zip(words, fixed)):
+            fixed, changes = _spell(words, span, protected)
+            if not changes:
+                return answer
+            second = _match(fixed, look, text, memo=memo)
         read = f"I read {', '.join(changes)}."
         if isinstance(second, Job):
             shown = _because(Guess(f"{read} Do you mean this?", (second,)), "spelling", True)

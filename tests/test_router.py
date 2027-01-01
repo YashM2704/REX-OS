@@ -223,6 +223,123 @@ class Periods(unittest.TestCase):
 
 
 class Router(unittest.TestCase):
+    def test_version_after_bluetooth(self):
+        for first in ("is bluetooth on", "turn on bluetooth", "enable bluetooth"):
+            for name in ("epic", "orthix"):
+                with self.subTest(first=first, name=name):
+                    second = "what version of " + name
+                    jobs = (route(first, Look()), route(second, Look()))
+                    for text in (first + " and " + second, second + " and " + first):
+                        answer = route(text, Look())
+                        self.assertIn("one at a time", answer.question)
+                        self.assertEqual(answer.jobs, jobs)
+        text = "what version of epic and is it okay to turn on bluetooth"
+        self.assertEqual(route(text, Look()).jobs, (route("is bluetooth on", Look()),
+                                                   route("epic version", Look())))
+
+    def test_version_then_another_order(self):
+        # After "and then" or "then" an order is an order, not part of the question.
+        plain = route("what version of epic and turn on bluetooth", Look())
+        for text in ("what version of epic and then turn on bluetooth",
+                     "what version of epic then turn on bluetooth"):
+            with self.subTest(text=text):
+                self.assertEqual(route(text, Look()).jobs, plain.jobs)
+        # An update ordered after the question keeps its own button.
+        version, update = route("version of epic", Look()), route("update epic", Look())
+        for text in ("which version of epic needs an update and update epic",
+                     "which version of epic do I have and update epic",
+                     "what version of epic and then update epic"):
+            with self.subTest(text=text):
+                answer = route(text, Look())
+                self.assertIsInstance(answer, Guess)
+                self.assertCountEqual(answer.jobs, (version, update))
+
+    def test_spelling_before_a_version_number_or_latest(self):
+        for text, typo, name, request in (
+                ("update epci to the latest version", "epci", "epic", "update epic"),
+                ("install orthx version 0.4.0", "orthx", "orthix", "install orthix")):
+            with self.subTest(text=text):
+                answer = route(text, Look())
+                self.assertIsInstance(answer, Guess)
+                self.assertIn(f'"{typo}" as "{name}"', answer.question)
+                self.assertEqual(answer.jobs, (route(request, Look()),))
+
+    def test_version_before_a_program_lookup(self):
+        look = Look()
+        look.programs = mock.Mock(side_effect=AssertionError("unexpected program lookup"))
+        for name, requests in (
+                ("epic", (
+                    "can you show which version of epic games launcher I have on my laptop",
+                    "could you find out which version of epic I am running right now",
+                    "hey which version of the epic launcher did I get on this pc",
+                    "what version of epci games launcher do I have on my computer",
+                    "could you check the installed version of eipc for me please",
+                    "hey which version of epci did windows find on this pc")),
+                ("orthix", (
+                    "please tell me what version of the orthix python package is installed",
+                    "please see what version my computer reports for orthix today",
+                    "can you look at what version of orthix pip has recorded for me",
+                    "please show which version of orthx is installed on this laptop",
+                    "tell me which version of the python package ortihx I have",
+                    "please look at which version pip lists for ortix on my laptop",
+                    "hey can you look which version pip says for orthix on my pc"))):
+            job = route("version of " + name, look)
+            self.assertEqual(route(f'version of "{name}"', look), job)
+            for text in requests:
+                with self.subTest(text=text):
+                    answer = route(text, look)
+                    if name not in text:
+                        self.assertIsInstance(answer, Guess)
+                        self.assertIn(f'as "{name}"', answer.question)
+                    self.assertEqual((answer,) if isinstance(answer, Job) else answer.jobs, (job,))
+
+    def test_asking_about_updates(self):
+        for name in ("Steam", "epic", "orthix"):
+            jobs = (route("version of " + name, Look()),)
+            if name == "epic":
+                jobs += (route("update epic", Look()),)
+            for text in (f"check which version of {name} I have and whether it needs updating",
+                         f"show the version of {name} and check for updates",
+                         f"which version of {name} needs an update?", f"is my {name} up to date"):
+                with self.subTest(text=text):
+                    answer = route(text, Look())
+                    self.assertIsInstance(answer, Guess)
+                    self.assertEqual(answer.jobs, jobs)
+                    self.assertEqual("can't check for updates" in answer.question, name != "epic")
+                    self.assertNotIn("did not understand", answer.question)
+                    self.assertFalse(answer.may_match)
+
+    def test_short_versions(self):
+        for text in ("ver of steam", "steam version pls", "whats the version of steam"):
+            self.assertEqual(route(text, Look()), route("version of Steam", Look()), text)
+
+    def test_spelling_outside_version_name(self):
+        steam = route("version of steam", Look())
+        answer = route("version of steam on this machien", Look())
+        self.assertEqual(answer,
+                         Guess('I read "machien" as "machine". Do you mean this?', (steam,)))
+        both = route("what version of steam. trun on bluetooth", Look())
+        self.assertIn('"trun" as "turn"', both.question)
+        self.assertEqual(both.jobs, (steam, route("turn on bluetooth", Look())))
+
+    def test_program_versions(self):
+        for request in ("Which version of Steam do I have?", "is Steam installed",
+                        "version of the app called Steam", "Steam version on this machine"):
+            answer = route(request, Look())
+            self.assertIsInstance(answer, Job, answer)
+            self.assertEqual((answer.name, answer.input), ("program_version", {"program_id": 4}))
+        for target, ids in (("Visual Studio", [2, 3]), ("tea", [4]),
+                            ("Microsoft Update Health Tools", [8])):
+            answer = route("version of " + target, Named())
+            jobs = (answer,) if isinstance(answer, Job) else answer.jobs
+            self.assertEqual([(j.name, j.input) for j in jobs],
+                             [("program_version", {"program_id": i}) for i in ids])
+        self.assertIsInstance(route("version of tea", Look()), Guess)
+        self.assertIn("only Epic", route("update Steam", Look()).reason)
+        answer = route("check which version of Steam I have and whether it needs updating", Look())
+        self.assertEqual(answer.jobs, (route("Steam version", Look()),))
+        self.assertIn("can't check for updates", answer.question)
+
     def test_the_word_yes_approves_nothing_but_a_request_may(self):
         # A typed request for a level 1 change is its own yes, so REX can't say that typed
         # words never are. It says that the word "yes" approves nothing.

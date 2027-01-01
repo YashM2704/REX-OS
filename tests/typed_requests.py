@@ -173,7 +173,7 @@ NO_JOB = {     # and a word that the answer must have
     "dotn turn on bluetooth": '"dotn"', "nevr turn on bluetooth": '"nevr"',   # as a "dont"
     "install numpy": "only orthix", "update Chrome": "only Epic Games Launcher",
     "update bluetooth driver": "only Epic Games Launcher",
-    "what version of chrome is installed": "only Epic Games Launcher and orthix",
+    "what version of chrome is installed": "no program called",
     "turn on wifi": "Bluetooth, and light or dark mode",
     "turn on the light": "Bluetooth, and light or dark mode",
     "turn on test mode": "approves nothing",

@@ -338,6 +338,12 @@ class Vectors(unittest.TestCase):
 
 
 class Inputs(unittest.TestCase):
+    def test_version_uses_installed_programs_but_update_does_not(self):
+        text = "Build number for Google Chrome?"
+        found = self.find("program_version", text)
+        self.assertEqual([j.input for j in found.answer.jobs], [{"program_id": 9}])
+        self.assertFalse(getattr(self.find("program_update", text).answer, "jobs", ()))
+
     def matcher(self, name):
         return Meaning(lambda rows: [(1,)] * len(rows), {name: ("one",)}, (), .9)
 

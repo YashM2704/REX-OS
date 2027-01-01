@@ -85,6 +85,11 @@ made at once, with Undo (see the approval levels below).
   "is Bluetooth on" or "how big is 7-zip", and fixed rules turn it into one of REX's jobs. No
   model is used. If REX isn't sure, it asks, and shows its best guesses if it has any. If no
   job fits, it says so. It runs only while you keep it running, and does not start with Windows.
+  In the box, REX says the version of any installed program that `rex.store` has scanned
+  ("which version of GIMP do I have"): the version that Windows lists for it right now, and
+  for a Store app the version in its package's name. It still updates only Epic Games
+  Launcher. Asked whether a program needs an update, it offers the version and says it can't
+  check for updates; for Epic it offers both.
 - `python -m rex.probe` tests the 11 jobs that read and the one change that touches only
   files, the note: 12 of the 16. The note and seven of the reading jobs get a throwaway
   folder. The other four read this computer as it is and change nothing: Bluetooth, light or
