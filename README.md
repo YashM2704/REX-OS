@@ -459,12 +459,18 @@ The last column says what of each part is built today.
 **Phase 3.5, part 2: a small model that runs on your computer.** This is specified, not built.
 It will be used only for sentences that the fixed rules don't understand. Two or three models
 will be tested on the same sentences first.
-Built so far for it: each answer records why it was given, `tests/expected.py` lists the right
-answers for the 32 test sentences, `bench/score.py` scores an answer against that list without
-starting a job, `bench/measure.py` times a job and reads its memory in a fresh process, and
-`bench/phrases.py` puts the words that a model points to into one fixed sentence for each job,
-so that the rules, not the model, give the job's input. No model is downloaded, run or built
-in.
+
+Built so far for it, with no model downloaded, run or built in:
+
+- Each answer records why it was given.
+- `tests/expected.py` lists the right answers for the 32 test sentences, and `bench/score.py`
+  scores an answer against that list without starting a job.
+- `bench/measure.py` times a job and reads its memory in a fresh process.
+- `bench/phrases.py` puts the words that a model points to into one fixed sentence for each
+  job, so that the rules, not the model, give the job's input.
+- `bench/examples.py` holds example requests for each job and for no job. `bench/leaks.py`
+  keeps them apart from the test sentences. `bench/threshold.py` sets the threshold on a
+  quarter of them, kept apart, by a rule fixed before any model is run.
 
 The last part of Phase 2, a summary of what a file does, is the first part that needs a
 language model. None is chosen yet.
