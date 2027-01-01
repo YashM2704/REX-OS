@@ -459,6 +459,9 @@ The last column says what of each part is built today.
 **Phase 3.5, part 2: a small model that runs on your computer.** This is specified, not built.
 It will be used only for sentences that the fixed rules don't understand. Two or three models
 will be tested on the same sentences first.
+Built so far for it: each answer records why it was given, `tests/expected.py` lists the right
+answers for the 32 test sentences, and `bench/measure.py` times a job and reads its memory in
+a fresh process. No model is downloaded, run or built in.
 
 The last part of Phase 2, a summary of what a file does, is the first part that needs a
 language model. None is chosen yet.
