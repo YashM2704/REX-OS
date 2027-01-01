@@ -52,6 +52,8 @@ PIN_LINKS = {"is", "was", "=", ":", "no"}
 PASS_LINKS = {"is", "was", "=", ":"}
 # "pass" with any value after a word for a network or an account: "wifi pass: blue horse"
 PASS_OWNERS = {"wifi", "fi", "wpa", "network", "login", "email"}
+DIGIT_GROUPS = re.compile(r"\b\d+(?:[ \t]+\d+\b)+")
+UNIT = re.compile(r"[ \t]+(?:kb|mb|gb|tb|files|days|percent)\b")
 # Digits glued to a code, as in "pin4821": "otp482913", "cvv761"
 GLUED_CODES = {"otp", "otps", "totp", "cvv", "cvc", "mpin"}
 CODE_LINKS = {"is", "was", "=", ":", "to"}      # "my code is 905214", "set my code to 905214"
@@ -125,6 +127,8 @@ MAY = "can", "could", "will", "would", "should", "shall", "may"   # a question, 
 # The only question words that "is it on?" and "which version?" can answer.
 STATE = ("is", "are", "am", "check", "status", "state", "whether", "if", "or", "enabled",
          "disabled", "turned", "switched", "see", "in", "that")
+STATE_IF = ("see if", "check if", "say if", "know if", "let me know if", "tell me if",
+            "show me if", "can you tell if", "do you know if")
 VERSION_ASKS = ("is", "are", "which", "what", "whats", "what's", "show", "check", "do", "does",
                 "have", "see", "that")
 MODES = "mode", "theme", "colours", "colors"
@@ -538,7 +542,9 @@ def _bluetooth(rest, look):
     if switch and rest.asking:      # a question is never an order
         rest.drop(*STATE)
         return _Found(Job("bluetooth_state", {}, "Say whether Bluetooth is on"), rest.left(), False)
-    asks = rest.drop(*STATE) if not switch else ()
+    asks = rest.drop(*STATE_IF, *STATE) if not switch else ()
+    if set(asks).intersection(STATE_IF) and set(asks) & {"enabled", "disabled"}:
+        rest.take("this laptop has", "this pc has", "this computer has")
     if set(asks) & {"status", "state"}:
         rest.drop("what", "whats", "what's", "show")
     if set(asks) - {"in", "or", "that", "see", *(() if on or off else ("is", "are", "am"))}:
@@ -598,7 +604,7 @@ def _theme(rest, look):
     switch = rest.take(verb) if verb else rest.take("on")
     off = off_here and rest.take(*OFF)
     rest.drop(*SYSTEM)
-    asks = () if switch and switch != "on" else rest.drop(*STATE)
+    asks = () if switch and switch != "on" else rest.drop(*STATE_IF, *STATE)
     if set(asks) - {"in", "or", "that", "see"}:
         if not light and not dark:
             rest.drop("which", "what", "whats", "what's")
@@ -1062,6 +1068,13 @@ def _recent(rest, look):
     used, recent = rest.take(*USED), rest.take(*RECENT)
     period = _period(rest, now)
     start = rest.take("since", "from")
+    # A limit just before the period we took. "day before yesterday" takes its own "before".
+    if period and period != ASK:
+        for word, day in zip(rest.words, rest.words[1:]):
+            if (day is _GAP and word.kind == "word"
+                    and word.low in ("before", "after", "until", "till")):
+                period = ASK
+                break
     if period == ASK:
         return Guess(WHICH_DAYS) if used or _Rest(rest.words).take(*FILES) else None
     # "My recent files and files I opened on Monday": two times, so ask which. But "recent files
@@ -1666,6 +1679,8 @@ def _match(words, look, text, split=True, memo=None):
         else:
             answer = _choose(results)
         told, unknown = _unknown(words, span, names)
+        if unknown and answer == Guess(WHICH_DAYS):     # "after" is known only as a day limit
+            unknown = [word for word in unknown if _clean(word) != "after"]
         for said in (*_refused(results), *[answer][:not conditional]):
             # Each rule that said it can't, not only the one shown. "update chrome": REX has the
             # job, not for that, and it is final only if REX knew every word: "update epik
@@ -1855,7 +1870,7 @@ PARTS = re.compile(r"[.,;:!?\n/&+-]|\b(?:and|then|also|pls|please|plz)\b"
 CANT_FORM = re.compile("|".join(f"(?:{form})" for form in CANT.values()))
 
 
-def _unseen(typed, words, span):
+def _unseen(typed, words, span, shown):
     """Refusals that change nothing REX shows, but after which nothing may read the request
     again. Anywhere, also in a note's own text and a name after "called", as a "dont" is: a
     mistyped or glued "dont" ("dnot", "dontturnon"), and a word of a condition ("if so",
@@ -1870,25 +1885,32 @@ def _unseen(typed, words, span):
     joined = {"".join(parts[i:j]) for i in range(len(parts)) for j in (i + 2, i + 3)
               if j <= len(parts)}
     every = re.findall(r"[^\W\d_]+", typed)
+    # Only a clear state check can read "if" as "whether". Keep any other condition.
+    state = (isinstance(shown, Job) and shown.name in ("bluetooth_state", "theme_state")
+             and CAPABILITIES[shown.name].risk == "read")
     # Words side by side in one sentence: "log in. case closed" has no "in case"
     sentences = [re.findall(r"[^\W\d_]+", one) for one in re.split(r"[.!?;]", typed)]
     return [why for why, found in (
         ("stopped", any(_mistyped_stop(low) or GLUED_STOP.fullmatch(low) for low in set(every))
          or _says_no(_told(words, None, quotes=True))),
-        ("if", any(_says_if(one) for one in sentences)),
+        ("if", any(_says_if(one, state) for one in sentences)),
         ("typed_yes", any(CODE.fullmatch(low) for low in {w.low for w in told})),
         ("cant", any(CANT_FORM.fullmatch(part) for part in joined)))
         if found]
 
 
-def _says_if(sentence):
+def _says_if(sentence, state):
     """Whether the words of one sentence say a condition. See CONDITIONS."""
     runs = {tuple(sentence[i:i + k]) for k in (2, 3) for i in range(len(sentence) - k + 1)}
-    if CONDITIONS - {"when"} & set(sentence) or CONDITION_RUNS & runs:
+    if CONDITIONS - {"when", "if"} & set(sentence) or CONDITION_RUNS & runs:
         return True
     for i, word in enumerate(sentence):
         before = sentence[i - 1] if i else ""
         after = sentence[i + 1] if i + 1 < len(sentence) else ""
+        if word == "if":
+            asks = (" ".join(sentence[j:i + 1]) for j in range(max(0, i - 3), i))
+            if not state or not after or not any(ask in STATE_IF for ask in asks):
+                return True
         if word == "when" and after not in WHEN_ASKS and (after or before != "since"):
             return True
         if word == "once" and after and after not in ONCE_AFTER and before not in ONCE_BEFORE:
@@ -1942,16 +1964,26 @@ def _spell(words, skip):
             [f'"{w.text}" as "{right}"' for w, right in fixes.items()])
 
 
+def _join_digits(match):
+    """Keep a count and a size apart ("2 100 mb"), but read "12 34" as one PIN."""
+    groups = match[0].split()
+    if len(groups[0]) >= 4:     # already a value on its own
+        return match[0]
+    if UNIT.match(match.string, match.end()) and len({len(g) for g in groups}) > 1:
+        return match[0]
+    return "".join(groups)
+
+
 def _as_read(text):
     """Each word, "=" and ":" of text, as (read, typed). Read has digits and signs for letters,
-    so "p1n" reads as "pin". Typed keeps the digits of a value."""
+    so "p1n" reads as "pin". Typed keeps the digits of a value, also in groups ("123 456")."""
     read = text.translate(LETTERS_FOR)
     return [(m[0], text[m.start():m.end()]) for m in re.finditer(r"[^\W_]+|[=:]", read)]
 
 
 def _sign_in(text, words, note):
-    """Whether the request asks REX to log in or sign in: a way of SIGN_INS, also with "me" or
-    "back" inside ("log me in"), or of SIGNED_IN, as the order, at the start of a sentence or
+    """Whether the request asks REX to log in or sign in: a way of SIGN_INS ("log me back in",
+    "get me logged in"), or of SIGNED_IN, as the order, at the start of a sentence or
     after a word of SIGN_IN_BEFORE ("please log in"), or with "to" or "into" after it ("steam
     login to my account"), but for "log" or "sign" after a word of SIGN_THINGS ("copy the log
     into a note"); or "with" or "using" an account (see ACCOUNT_OWNERS). Not in a path, in
@@ -1962,15 +1994,22 @@ def _sign_in(text, words, note):
         for start, end in spans:
             kept[start:end] = " " * (end - start)
         said = re.findall(r"[^\W_]+(?:'[^\W_]+)?|[.!?;,/\n]", _clean("".join(kept)))
-        seen = [".", *said, "", "", ""]     # room to look three words on
+        seen = [".", *said, "", "", "", "", ""]     # room for "get me back logged in to"
         for i, word in enumerate(said, 1):
             if word in ("with", "using"):
                 at = i + 1 + (seen[i + 1] in ACCOUNT_OWNERS)
                 if seen[at] == "account" and seen[at + 1] not in ACCOUNT_THINGS:
                     return True
-            inside = seen[i + 1] in ("me", "back")      # "log me in", "log back in"
+            at = i + 1
+            if seen[at] in ("me", "us"):
+                at += 1
+            if seen[at] in ("back", "straight"):
+                at += 1
+            if word == "get" and seen[at] in ("logged", "signed"):
+                word = "log" if seen[at] == "logged" else "sign"
+                at += 1
             size = (1 if word in SIGNED_IN
-                    else 2 + inside if (word, seen[i + 1 + inside]) in SIGN_INS else 0)
+                    else at - i + 1 if (word, seen[at]) in SIGN_INS else 0)
             if not size:
                 continue
             before, after = seen[i - 1], seen[i + size]
@@ -1984,8 +2023,31 @@ def _sign_in(text, words, note):
     return found(spans) and found([*spans, *[span for span in [note()] if span]])
 
 
-def _secret(text, words):
-    """Whether the request names a password, a PIN, a passcode or credentials.
+def _bare_pass(text):
+    """A separate "pass" with its value, outside names, quotations and possible path tails."""
+    words = _words(text)
+    path = False
+    for i, word in enumerate(words[:-1]):
+        if word.kind != "word":
+            path = word.kind == "path" and not word.quoted
+            continue
+        before = words[i - 1] if i else None
+        if path and (word.low in AFTER_PATH or word.low in PASS_OWNERS or word.low == "and"
+                     or not text[before.end:word.start].isspace()):
+            path = False
+        if path or word.low.translate(LETTERS_FOR) != "pass" or before and before.low in TICKETS:
+            continue
+        value = words[i + 1]
+        if value.kind == "path" or re.search(r"\w\.\w+$", value.low) or value.low.startswith("="):
+            continue
+        if len(value.low) >= 4 and re.search(r"\d", value.low):
+            return True
+    return False
+
+
+def _secret(text, words, bare=None):
+    """Whether the request names a password, a PIN, a passcode or credentials. bare: the text
+    in which to look for a separate "pass" with its value, if not text (see _readings).
 
     Anywhere, in a path too ("D:\\Backups\\passwords.txt"): a word of SECRET, also inside
     another word ("wifipassword"), one slip of a finger from SECRETS ("pasword"), and a PIN or
@@ -1997,10 +2059,15 @@ def _secret(text, words):
     for w in words:
         if w.kind == "path":        # by its own place in the text, never by its letters
             outside[w.start:w.end] = " " * (w.end - w.start)
-    every, outside = _clean(text), _clean("".join(outside))
+    every = DIGIT_GROUPS.sub(_join_digits, _clean(text))
+    outside = DIGIT_GROUPS.sub(_join_digits, _clean("".join(outside)))
     seen = _as_read(every)
+    distinct = {word for word, _ in seen}
+    if "pass" in distinct and _bare_pass(
+            every if bare is None else DIGIT_GROUPS.sub(_join_digits, _clean(bare))):
+        return True
     if any(SECRET.search(word) or any(_slip(word, secret) for secret in SECRETS)
-           for word in {word for word, _ in seen}):
+           for word in distinct):
         return True
     for i, (word, typed) in enumerate(seen):
         before = seen[i - 1][0] if i else ""
@@ -2009,7 +2076,8 @@ def _secret(text, words):
         after = i + 1
         while after < len(seen) and seen[after][0] in links:
             after += 1
-        value = seen[after][1] if links and after > i + 1 and after < len(seen) else ""
+        linked = after > i + 1
+        value = seen[after][1] if linked and after < len(seen) else ""
         glued = re.fullmatch(r"([a-z]+)(\d+)", typed)
         if (glued and (glued[1] == "pin" and 4 <= len(glued[2]) <= 12
                        or glued[1] in GLUED_CODES and 3 <= len(glued[2]) <= 12)
@@ -2061,21 +2129,29 @@ def _secret(text, words):
 
 
 def route(text, look):
-    """What REX should do with this request. look: the look-ups, see Look in rex/front.py.
+    """What REX should do with this request. look: the look-ups, see Look in rex/front.py."""
+    answer = _readings(text, look)
+    if isinstance(answer, Job) and answer.why in REFUSALS:
+        return Nothing("I started nothing. Please rephrase your request.", why=answer.why)
+    return answer
 
-    The rules compare words with hidden characters taken out, so "blue\u00adtooth" (a soft
+
+def _readings(text, look):
+    """The rules compare words with hidden characters taken out, so "blue\u00adtooth" (a soft
     hyphen) is "bluetooth". But a hidden character can also stand between two words, as in
     "dont\u200bturn on bluetooth" (a zero-width space), and so can a sign (see GLUE). So such
     a request is read a second time, with each of these made a space, but a note's own text
     and words in quotes as typed: "file_not_found" there is no "not". A refusal in that
-    reading holds too, and nothing may read the request again. REX shows it if it has no
-    buttons, unless the first reading is a refusal with no buttons too. A password counts
-    with every one made a space, also in a note's own text."""
+    reading holds too, with its own buttons, unless the first already refused with Nothing.
+    A password counts with every one made a space, also in a note's own text."""
     answer = _route(text, look)
     spaced = _spaced(text)
     if spaced == text:
         return answer
-    if _secret(spaced, _words(spaced)):     # so that the secret is never shown again
+    # A sign joins a name ("pass_2024"), but a hidden character stands for a space.
+    hidden = "".join(" " if unicodedata.category(c) == "Cf" and c != "\u00ad" else c
+                     for c in text)
+    if _secret(spaced, _words(spaced), hidden):     # so that the secret is never shown again
         return _because(Nothing(PASSWORD), "password")
     words = _words(text)
     note = _note(_Rest(words), look, text, {})[1]
@@ -2083,12 +2159,10 @@ def route(text, look):
     spaced = _spaced(text, [*quotes, *[note][:bool(note)]])
     if spaced == text:
         return answer
-    other = _route(spaced, look)        # also after a refusal, so each refusal is recorded
-    if other.why not in REFUSALS:
+    other = _route(spaced, look, hidden)    # also after a refusal, so each one is recorded
+    if other.why not in REFUSALS or isinstance(answer, Nothing) and answer.why in REFUSALS:
         return answer
-    if isinstance(other, Nothing) and not (isinstance(answer, Nothing) and answer.why in REFUSALS):
-        return other
-    return answer if answer.why in REFUSALS else _because(answer, other.why)
+    return other
 
 
 def _spaced(text, kept=()):
@@ -2109,9 +2183,9 @@ def _spaced(text, kept=()):
     return "".join(out)
 
 
-def _route(text, look):
+def _route(text, look, bare=None):
     typed, words = _clean(text), _words(text)
-    if _secret(text, words):    # first: before a "dont", and before any answer that repeats words
+    if _secret(text, words, bare):  # first: before a "dont" and any answer that repeats words
         return _because(Nothing(PASSWORD), "password")
     if re.search("log|sign|account", typed) and _sign_in(
             text, words, lambda: _note(_Rest(words), look, text, {})[1]):
@@ -2127,7 +2201,7 @@ def _route(text, look):
     answer = _match(words, look, text, memo=memo)
     shown = answer if isinstance(answer, Job) else _fixed(answer, words, look, text, memo, span)
     found = list(memo.get("refused") or ())     # what the rules found, in any reading
-    for why in _unseen(typed, words, span):     # after what the rules found, which comes first
+    for why in _unseen(typed, words, span, shown):    # after what the rules found
         _refuse(memo, why)
     both = _both_ways(text, words, span, look)
     if both:

@@ -116,6 +116,27 @@ class Periods(unittest.TestCase):
         self.check("March 1 to March 7", "2026-03-01", "2026-03-07")
         self.check("2026-12-01 to 2026-12-05", "2026-12-01", "2026-12-05")
 
+    def test_a_day_as_a_limit_is_not_the_day_to_show(self):
+        for when in ("before 18 March", "until yesterday", "after 2026-12-01", "till Monday"):
+            with self.subTest(when=when):
+                answer = route("files opened " + when, Look())
+                self.assertEqual(answer, Guess(router.WHICH_DAYS))
+                self.assertFalse(answer.may_match)
+        self.check("since 18 March", "2026-03-18", "2026-12-26")
+        for when, first, last in (("day before yesterday", "24", "24"),
+                                  ("Monday until Wednesday", "21", "23")):
+            job = route("files opened " + when, Look())
+            self.assertEqual(job.input, {"first_day": "2026-12-" + first,
+                                         "last_day": "2026-12-" + last})
+
+    def test_a_period_as_a_limit_needs_dates(self):
+        for when in ("before last week", "after last month", "until last weekend",
+                     "till last three days"):
+            with self.subTest(when=when):
+                answer = route("files opened " + when, Look())
+                self.assertEqual(answer, Guess(router.WHICH_DAYS))
+                self.assertFalse(answer.may_match)
+
     def test_no_days(self):
         for when in ("recently", "tonight", "this morning", "10/04", "10.04", "May", "march",
                      "31 April", "29 February 2026", "2026-12-27", "18 March 2027",

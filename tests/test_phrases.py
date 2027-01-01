@@ -100,6 +100,20 @@ class Phrases(unittest.TestCase):
             self.check("recent_files", {"when": when}, f"files opened {when}",
                        {"first_day": "2026-12-21", "last_day": "2026-12-23"})
 
+    def test_unread_digits_in_the_span(self):
+        # The rules read the date but not the hour, so the span holds more than the job.
+        for when in ("18 March 5pm", "yesterday 3"):
+            with self.subTest(when=when):
+                self.refused("recent_files", {"when": when}, f"files opened {when}",
+                             "unread_target")
+
+    def test_day_limit_inside_or_beside_the_span(self):
+        for when in ("monday", "after monday"):
+            with self.subTest(when=when), patch.object(router, "route") as route:
+                self.refused("recent_files", {"when": when}, "files opened after monday",
+                             "unread_target")
+                route.assert_not_called()
+
     def test_day_limits(self):
         for when in ("before last three days", "until 18 March", "after last weekend",
                      "past fortnight or today", "previous two weeks except Monday",

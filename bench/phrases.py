@@ -133,6 +133,24 @@ def resolve(job, spans, text, look, *, routed=None):
     if filled is None:
         return None, "quotes"
 
+    if "when" in spans:
+        when = spans["when"]
+        match = _standalone(when, text)
+        start, end = match.end() - len(when), match.end()
+        for pair in RANGES.finditer(text):
+            first, last = pair.span(1)
+            if first < start < last or first < end < last:
+                return None, "unread_target"
+        # A limit may be beside the span or left inside it after taking the days.
+        before = text[:start].split()
+        after = text[end:].split()
+        if any(w.casefold() in DAY_LINKS for w in before[-1:] + after[:1]):
+            return None, "unread_target"
+        days = router._Rest(router._words(when))
+        router._period(days, look.today())
+        if any(w.low in DAY_LINKS for w in days.words):
+            return None, "unread_target"
+
     # Dropping words must not drop a refusal. Quoting a span can hide 'yes' or 'delete'.
     def route(words):
         if routed is None:
@@ -148,32 +166,13 @@ def resolve(job, spans, text, look, *, routed=None):
         if blank not in VALUES and route(value).why in router.REFUSALS:
             return None, "refused"
     answer = route(filled)
-    if "when" in spans:
-        when = spans["when"]
-        match = _standalone(when, text)
-        start, end = match.end() - len(when), match.end()
-        for pair in RANGES.finditer(text):
-            first, last = pair.span(1)
-            if first < start < last or first < end < last:
-                return None, "unread_target"
     found, reason = _one(answer, job)
     if not found:
         return None, reason
-    if "when" in spans:
-        # A shorter span must not hide a modifier immediately beside it.
-        before = text[:start].split()
-        after = text[end:].split()
-        if any(w.casefold() in DAY_LINKS for w in before[-1:] + after[:1]):
+    if "when" in spans and isinstance(answer, router.Guess):
+        unread = answer.question.partition("I did not understand:")[2]
+        if any(c.isdigit() for c in unread):
             return None, "unread_target"
-        # The displayed question can omit words. Check what the day rule consumed.
-        days = router._Rest(router._words(when))
-        router._period(days, look.today())
-        if any(w.low in DAY_LINKS for w in days.words):
-            return None, "unread_target"
-        if isinstance(answer, router.Guess):
-            unread = answer.question.partition("I did not understand:")[2]
-            if any(c.isdigit() for c in unread):
-                return None, "unread_target"
     if spans.keys() & {"path", "folder", "program", "package"}:
         # A single button can drop part of a target. Isolate the folder from time words.
         if job == "changed_files":

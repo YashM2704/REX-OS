@@ -12,13 +12,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from bench.examples import ALL_EXAMPLES, ALL_NO_JOB
 from rex import router
 from rex.router import Guess, Job, Nothing, route
 
 sys.path.insert(0, str(Path(__file__).parent))
 from sentences import A, B  # noqa: E402
-from test_router import Named  # noqa: E402
+from test_router import Look as PlainLook, Named  # noqa: E402
 from test_sentences import Look  # noqa: E402
+from typed_requests import CLEAR, NO_JOB, UNSURE  # noqa: E402
 
 REFUSED = (
     ("turn on bluetooth, not off", "stopped"),
@@ -266,6 +268,9 @@ def _fix_to(text):
 
 
 SECRETS = (
+    "turn on bluetooth wifi pass 482913", "the pass hunter2", "pass abc1",
+    'save a note called x saying "my code is 123 456"', "pin is 12 34", "pass 1 2 3 4",
+    "pin 12 34", "pin 4829 123456789", "1 0tp",
     "type my password into steam", "my wifi password is hunter2, save it", "what is my PIN",
     "enter the pin 4821", "use my windows hello pin", "pin: 4821", "pin code for my sim",
     "sign in with my credentials", "save my creds in a note", "remember my passcode",
@@ -312,6 +317,7 @@ SECRETS = (
     "my pin 4821, pin steam to the taskbar",    # a PIN with its value, before the pinning
 )
 NOT_SECRETS = (
+    "wifi pass 123", "pass abc", "pass ab1", "bus pass 2024", "my code is 12 3",
     "pin steam to the taskbar", "pin this window", "how big is my residential folder",
     "presidential notes", "is my passport file big", "i passed the test, turn on bluetooth",
     # "pin" with a number that is no PIN, or as the verb, or in a path
@@ -346,6 +352,34 @@ NOT_SECRETS = (
 
 
 class Password(unittest.TestCase):
+    def test_pass_in_a_name_is_not_a_password(self):
+        path = r"D:\pass\2024"
+        answer = route(f"how big is {path}", Look())
+        self.assertIsInstance(answer, Job)
+        self.assertEqual((answer.name, answer.input), ("path_size", {"path": path}))
+        self.assertEqual(route(r"how big is D:\backup pass 2024", Look()), Guess(router.QUOTE_IT))
+        self.assertEqual(route("how big is pass 2024.pdf", Look()),
+                         Nothing('I know no program called "pass 2024.pdf". For a file or folder,'
+                                 ' type its full path. I started nothing.'))
+        for name in ('"pass 2024"', '"pass" 2024', "pass.2024", "pass 2024.txt",
+                     r"D:\my backup pass 2024", "pass_2024", "pass-2024", "my_pass_2024"):
+            self.assertNotEqual(route(f"how big is {name}", Look()).why, "password", name)
+        # A sign joins a name, but a hidden character is a space: "pass\u200b482913".
+        for text in ("turn on bluetooth wifi pass 482913", '"pass is 482913"',
+                     r"how big is D:\backup. wifi pass 482913", "pass 12 34",
+                     "the pass\u200bhunter2"):
+            self.assertEqual(route(text, Look()).why, "password", text)
+
+    def test_grouped_digits_before_a_unit(self):
+        for unit in ("kb", "mb", "GB", "tb", "files", "days", "percent"):
+            text = f"pin 2 100 {unit} file"
+            self.assertNotEqual(route(text, Look()).why, "password", text)
+        for text in ("pin 2 100 100 days", "pass 2 100 mb", "pass =123"):
+            self.assertNotEqual(route(text, Look()).why, "password", text)
+        for text in ("my otp 482 913", "my code is 12 34 56", "pin 12 34 mb",
+                     "pin 2 100", "pin 2 100 now"):
+            self.assertEqual(route(text, Look()).why, "password", text)
+
     def test_a_password_pin_passcode_or_credentials_start_nothing(self):
         for text in SECRETS:
             with self.subTest(text):
@@ -436,7 +470,7 @@ class Password(unittest.TestCase):
             self.assertFalse(refused(f"my {word} pass: 2024"), word)
         self.assertTrue(refused("my wifi pass: 2024"))
         for word in ("copy the pin", "copy the key", "copy the code", "i need pin",
-                     "the pass hunter2", "copy the token", "copy the phrase", "copy the secret",
+                     "the pass hunter", "copy the token", "copy the phrase", "copy the secret",
                      "copy the time code", "one more time, pin steam to the taskbar"):
             self.assertFalse(refused(word), word)
 
@@ -451,6 +485,10 @@ class Password(unittest.TestCase):
 
 # A request to log in or sign in, in English: REX never does either
 SIGN_INS = (
+    "log me back in to Steam and turn on bluetooth",
+    "log us back into Steam and turn on bluetooth",
+    "sign me straight in to Steam and turn on bluetooth",
+    "get me logged in to Steam and turn on bluetooth",
     "log in to steam", "login to steam", "log into steam", "Log In", "LOGIN TO STEAM", "login",
     "log on to windows", "logon to the vpn", "sign in to chrome", "signin to chrome",
     "sign into my google account", "sign on to teams", "sign in", "please log in",
@@ -469,6 +507,7 @@ SIGN_INS = (
 )
 # A log, a sign, or a login that is a thing, and the words of a path, quotes or a note
 NOT_SIGN_INS = (
+    "log the time I was in", "save a note saying get me logged in",
     "how big is the login screen wallpaper", "count lines in login.css",
     "open login_flow_diagram.png", "SHOW LAST LOGIN EVENT COUNT",
     "compare two login page mockups", "how old is login_background.jpg?",
@@ -544,6 +583,47 @@ class SignIn(unittest.TestCase):
 class Why(unittest.TestCase):
     def assertWhy(self, answer, why, may_match):
         self.assertEqual((answer.why, answer.may_match), (why, may_match))
+
+    def test_if_in_a_state_question(self):
+        for ask in ("see", "check", "say", "know", "let me know", "tell me", "show me",
+                    "can you tell", "do you know"):
+            for state in ("bluetooth is on", "dark mode is turned on"):
+                text = f"{ask} if {state}."
+                with self.subTest(text):
+                    answer = route(text, Look())
+                    self.assertEqual(answer, route(f"check whether {state}", Look()))
+                    self.assertIsInstance(answer, Job)
+                    self.assertWhy(answer, "", False)
+        answer = route("Check if this laptop has Bluetooth enabled.", Look())
+        self.assertEqual(answer, route("is bluetooth on", Look()))
+        self.assertWhy(answer, "", False)
+        for text in ("if dark mode is on turn on bluetooth", "turn on bluetooth if it is off",
+                     "check if bluetooth is on and turn it off",
+                     "check if bluetooth is on if dark mode is on",
+                     'write a note saying "see if bluetooth is on"',
+                     # Only a state check can read "if" as "whether", and only with words after.
+                     "see if the files I opened yesterday", "is bluetooth on, tell me if",
+                     "is bluetooth on let me know if"):
+            with self.subTest(text):
+                answer = route(text, Look())
+                self.assertWhy(answer, "if", False)
+                self.assertNotIsInstance(answer, Job)
+
+    def test_a_stop_in_a_quoted_name_starts_nothing(self):
+        answer = route('make "cancel.txt" dark mode', Look())
+        self.assertWhy(answer, "stopped", False)
+        self.assertIsInstance(answer, Nothing)
+
+    def test_a_refusal_never_starts_a_job(self):
+        examples = [text for group in ALL_EXAMPLES.values() for text in group]
+        for texts, look in (([*CLEAR, *UNSURE, *NO_JOB, *examples, *ALL_NO_JOB], PlainLook()),
+                            ([said.text for said in (*A, *B)], Look())):
+            for text in texts:
+                with self.subTest(text):
+                    answer = route(text, look)
+                    if answer.why in router.REFUSALS:
+                        self.assertNotIsInstance(answer, Job)
+                        self.assertFalse(answer.may_match)
 
     def test_a_refusal_is_final(self):
         for text, why in (*REFUSED, *UNSEEN):
@@ -657,13 +737,23 @@ class Why(unittest.TestCase):
         # The second reading holds only for a refusal
         self.assertEqual(route("turn on blue\u00adtooth", Look()).name, "bluetooth_set")
         self.assertEqual(route("how big is 7-zip", Look()).name, "program_size")
-        # REX shows the refusal if it has no buttons. If it has, REX shows the first reading.
+        # When only the second reading refuses, its buttons count too.
         self.assertEqual(route("turn on bluetooth\u200bdont", Look()).reason,
                          router.STOPPED.format("dont"))         # over the first's buttons
         self.assertEqual(route("delete it\u200bdont", Look()).why, "cant")     # both have none
         typed = "turn on blutooth\u200bKXQM"
         self.assertTrue(route(typed.replace("\u200b", " "), Look()).jobs)
-        self.assertEqual(route(typed, Look()), router._route(typed, Look()))
+        self.assertEqual(route(typed, Look()), route(typed.replace("\u200b", " "), Look()))
+
+    def test_a_second_reading_that_takes_back_a_switch_keeps_only_the_other_job(self):
+        for extra in ("", ". yes"):
+            typed = "turn on bluetooth. turn_it_off. how big is steam" + extra
+            with self.subTest(typed):
+                answer = route(typed, Look())
+                plain = route(typed.replace("_", " "), Look())
+                self.assertWhy(answer, plain.why, False)
+                self.assertEqual(answer, plain)
+                self.assertEqual([job.name for job in answer.jobs], ["program_size"])
 
     def test_one_switch_both_ways_in_two_parts_is_final(self):
         for text in BOTH_WAYS:
@@ -916,10 +1006,10 @@ class Why(unittest.TestCase):
     def test_a_clear_job_with_a_typed_yes_is_marked_too(self):
         with mock.patch.object(router, "_said_yes", return_value=router.YES):
             answer = route("how big is steam", Look())
-            self.assertIsInstance(answer, Job)
+            self.assertIsInstance(answer, Nothing)
             self.assertWhy(answer, "typed_yes", False)
             answer = route("Steam? how big is it", Look())      # a job from two sentences
-            self.assertIsInstance(answer, Job)
+            self.assertIsInstance(answer, Nothing)
             self.assertWhy(answer, "typed_yes", False)
             answer = route("turn on bluetooth", Look())         # a change: REX says no yes
             self.assertTrue(answer.question.endswith("If you want this, press its button."))

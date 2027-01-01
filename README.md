@@ -259,7 +259,9 @@ Known limits of `rex.front`, the box:
   means Monday through Sunday. "Past week" ends today. Hours include both whole days at
   the ends of the interval. With only a date to count from, "last 24 hours" includes
   yesterday and today. "Last weekend" means the last completed Saturday and Sunday.
-  "Over the weekend" and "at the weekend" work only on weekdays.
+  "Over the weekend" and "at the weekend" work only on weekdays. "before", "after", "until"
+  or "till" just before a day asks which days ("files opened before 18 March"); "since" reads
+  from that day to today.
 - Write "18 March", "March 18", "18th March", "18 March 2026" or "2026-03-18". Without a
   year, the latest matching date through today wins. Ranges include both dates, as in
   "from 10 to 14 April", "between 2 and 5 May" or "2026-12-01 to 2026-12-05".
@@ -282,8 +284,17 @@ Known limits of `rex.front`, the box:
   as in "stop turning on bluetooth" (but "stop using dark mode" asks for light mode). In
   the text of a note, a name after "called" or a path, one of these may be no "don't"
   ("visit notre dame"), so REX still offers the job there.
+- A condition starts nothing either: "if", "when", "unless", "otherwise", "in case", "as soon
+  as", "provided" and the like. REX says it can't do "if" yet and offers the jobs it read as
+  buttons, one at a time. "if" asks whether only after "check", "see", "say", "tell me", "show
+  me", "let me know", "do you know" or "can you tell", and only when the whole request is that
+  one reading: "check if bluetooth is on" and "let me know if dark mode is on" say the state,
+  but "check if bluetooth is on and turn it off" starts nothing.
+- A request that REX refuses for any reason here never starts a job by itself, not even one
+  that only reads.
 - When REX looks for the words above, a hidden character between two words, such as a
-  zero-width space in pasted text, counts as a space everywhere but in a path. Commas,
+  zero-width space in pasted text, counts as a space everywhere but in a path. If only that
+  reading is refused, REX shows its answer, with its own buttons. Commas,
   semicolons, underscores and hyphens between two words ("uninstall-it") count as a space
   too, except in a path, a note's own text and words in quotes ("file_not_found"). This is
   not so when REX picks a job: "turn" and "on" with a zero-width space between them are
@@ -317,8 +328,13 @@ Known limits of `rex.front`, the box:
   with any value of four or more characters, as in "pass=letmein" (so "pass = fail" too); and
   after a word for a network or an account, such as "wifi", "network" or "email", with any
   value, as in "wifi pass: blue horse". It does not count after a word for a ticket, as in
-  "my bus pass: 2024", or in "pass: fail". A PIN given with "pin" always counts, as in
-  "pin is 4821", "pin no 4821" or "pin4821", and so does a code given with its value:
+  "my bus pass: 2024", or in "pass: fail". "pass" right before a value of four or more
+  characters with a digit counts too ("the pass hunter2", "wifi pass 482913"), but not in a
+  path, in quotes, before a file name ("pass 2024.txt") or joined to it by "_" or "-"
+  ("pass_2024"). Digits typed in groups are one value ("pin is 12 34", "my code is 123 456"),
+  but not groups of different sizes before a unit ("pin 2 100 mb file"). A PIN given with
+  "pin" always counts, as in "pin is 4821", "pin no 4821" or "pin4821", and so does a code
+  given with its value:
   digits glued to a one-time or card code ("otp482913", "cvv761"), or "my code" with "is",
   "was", "=", ":" or "to" and four or more digits ("set my code to 905214"). Without a
   value, "pin" counts only as a thing, as in "my pin", "pin code", "pin for my sim" or
@@ -333,8 +349,9 @@ Known limits of `rex.front`, the box:
   "sign on", in English only, as the order: at the start of a sentence, or after a word
   such as "to", "and", "then", "please" or "you" ("i need you to log in"). "to" or "into"
   after it counts too ("steam login to my account"), but not after a word such as "the" or
-  "a" in the two-word forms ("copy the log into a note"). The same holds with "me" or
-  "back" inside ("log me in", "sign me in", "log back in"). "with" or "using" before
+  "a" in the two-word forms ("copy the log into a note"). The same holds with "me", "us",
+  "back" or "straight" inside ("log me in", "log us back into", "sign me straight in"), and
+  for "get me logged in" and "get signed in". "with" or "using" before
   "account" counts anywhere, also with "my", "the", "this", "his", "her" or "their"
   between ("open chatgpt with account Demo User"), but not before a word such as
   "statements", "number" or "details" ("the folder with account statements"). A path,
