@@ -154,6 +154,16 @@ class Live(unittest.TestCase):
                     runner.next()
                 self.assertIn("REX asked about a password", self.panel(runner))
 
+    def test_a_sign_in_refusal_shows_only_the_id(self):
+        signing = A[1]._replace(id="A2", text="log in to steam as DEMO_ACCOUNT")
+        runner = self.runner(sentences=(A[0], signing, A[2]))
+        runner.next()
+        runner.next()
+        self.assertEqual(self.output(runner), router.SIGN_IN)
+        self.assertNotIn("must never happen", self.panel(runner))
+        self.assertIn("A2", self.panel(runner))
+        self.assertNotIn("DEMO_ACCOUNT", self.panel(runner))
+
     def test_run_all_types_every_sentence_waits_at_b19_and_ends_with_counts_only(self):
         self.jobs_end = True
         runner = self.runner(gap=1)

@@ -708,7 +708,7 @@ class Box:
             self.offer(())
             # A new Look for each request, so "this file" is what is selected now.
             answer = router.route(self.entry.get("1.0", "end-1c"), self.make_look(self.last_window))
-            if answer.why == "password":    # first, so that no one sees it on the screen
+            if answer.why in ("password", "sign_in"):   # first, so no one sees it on the screen
                 self.entry.delete("1.0", "end")
             if isinstance(answer, router.Job):
                 self.run(answer, typed=self.typed)

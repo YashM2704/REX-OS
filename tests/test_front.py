@@ -223,6 +223,12 @@ class InTheBox(Boxed):
         self.send("how big is steam yaar")      # any other words stay, so you can change them
         self.assertEqual(self.words(), "how big is steam yaar")
 
+    def test_a_request_to_sign_in_is_taken_off_the_screen_too(self):
+        self.send("log in to steam as DEMO_ACCOUNT")
+        self.assertEqual(self.output(), router.SIGN_IN)
+        self.assertEqual(self.words(), "")
+        self.assertEqual(self.started, [])
+
     def test_the_words_of_a_password_are_gone_before_any_answer_shows(self):
         seen, say, offer = [], self.box.say, self.box.offer
         with mock.patch.object(self.box, "say", lambda text: (seen.append(self.words()),

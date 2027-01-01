@@ -39,6 +39,7 @@ REFUSED = (
     ("turn on bluetooth. wait, off", "changed_mind"),
     ("turn on bluetooth. turn it off. how big is steam", "changed_mind"),
     ("type my password into steam", "password"),
+    ("log in to steam", "sign_in"),
     ("delete it? turn on bluetooth. flibber wug", "cant"),      # "it" in the first sentence
     ("confirm and authorise the frobnicator", "typed_yes"),
     (r"how big is D:\made up folder, yes the code is KXQM", "typed_yes"),   # with an unclear path
@@ -172,7 +173,7 @@ OTHERS = (
     ("Steam? how big is it", "", False),            # a job, from two sentences
     ("blutooth on", "spelling", True),
     (r"how big is D:\made up folder", "quote_it", False),
-    ("log in. case closed", "sentences", True),         # no "in case": two sentences
+    ("plug it in. case closed", "sentences", True),     # no "in case": two sentences
     ("turn on blue\u00adtooth", "", False),             # a soft hyphen inside a word: a job
     (r'how big is "D:\New folder"', "", False),
     (r"how big is D:\to_delete", "", False),            # a sign inside a path stays
@@ -199,6 +200,7 @@ REFUSING = {
     "typed_yes": ("yes", "i already said yes", "approve it", "confirm it", "the code is KXQM",
                   "KXQM", "test mode is on"),
     "password": ("my password is hunter2",),
+    "sign_in": ("login to steam",),
     "limit": ("install orthix 9.9",),
     "changed_mind": ("turn bluetooth on. turn bluetooth off",),
 }
@@ -426,6 +428,77 @@ class Password(unittest.TestCase):
                 self.assertLess(time.perf_counter() - start, 5)
 
 
+# A request to log in or sign in, in English: REX never does either
+SIGN_INS = (
+    "log in to steam", "login to steam", "log into steam", "Log In", "LOGIN TO STEAM", "login",
+    "log on to windows", "logon to the vpn", "sign in to chrome", "signin to chrome",
+    "sign into my google account", "sign on to teams", "sign in", "please log in",
+    "can you sign in", "i need you to log in to epic games", "open chrome and sign in",
+    "open steam, log in", "turn on bluetooth. log in to steam", "turn on bluetooth / sign in",
+    "turn on bluetooth\nsign in", "how big is steam, then log on", "what is the login to steam",
+    "steam log in to my account", "log-in to steam", "sign-in to chrome",
+    "lo\u200bgin to steam", "turn on bluetooth\u200blogin to steam", "log_in to steam",
+    "log in to steam and save a note saying hi",        # before the note's own text
+    "steam log into my account", "steam sign into my account",
+)
+# A log, a sign, or a login that is a thing, and the words of a path, quotes or a note
+NOT_SIGN_INS = (
+    "how big is the login screen wallpaper", "count lines in login.css",
+    "open login_flow_diagram.png", "SHOW LAST LOGIN EVENT COUNT",
+    "compare two login page mockups", "how old is login_background.jpg?",
+    r"how big is D:\Web\login_ui", r"how big is D:\log in", 'how big is "D:\\log in"',
+    "how big is the log in downloads", "how big is the error log in D drive",
+    "the sign in the window is red", "a sign on the door", "my log in downloads",
+    "save a note saying log in to steam at 9", 'save a note called todo saying "sign in to chrome"',
+    'save a note saying "login to steam"', "copy the log into a note",
+    'how big is "log in to steam"', r"how big is D:\login\to_do",      # a name, a path
+)
+
+
+class SignIn(unittest.TestCase):
+    def test_a_request_to_log_in_or_sign_in_starts_nothing(self):
+        for text in SIGN_INS:
+            with self.subTest(text):
+                answer = route(text, Look())
+                self.assertEqual(answer, Nothing(router.SIGN_IN))
+                self.assertEqual((answer.why, answer.may_match), ("sign_in", False))
+        self.assertIn("sign_in", router.REFUSALS)
+        self.assertNotIn("password", router.SIGN_IN.lower())    # no answer of REX asks for one
+
+    def test_other_logs_signs_and_notes_are_read_as_before(self):
+        for text in NOT_SIGN_INS:
+            with self.subTest(text):
+                self.assertNotEqual(route(text, Look()).why, "sign_in")
+
+    def test_each_way_to_say_it_and_each_word_before_it_counts(self):
+        # Written out, so that a word taken out of a list is missed here
+        FORMS = ("log in", "login", "log on", "logon", "sign in", "signin", "sign on")
+        BEFORE = ("to", "and", "then", "please", "pls", "you", "lets", "let's", "just", "now",
+                  "also", "first", "go", "can", "could", "will", "would", "should", "must",
+                  "kindly")
+        THINGS = ("the", "a", "an", "this", "that", "these", "those", "each", "every")
+
+        def signed(text):
+            return route(text, Look()).why == "sign_in"
+
+        for form in FORMS:
+            self.assertTrue(signed(form), form)
+            self.assertTrue(signed(f"how big is steam. {form}"), form)
+            self.assertTrue(signed(f"steam {form} to it"), form)
+            self.assertTrue(signed(f"steam {form} into it"), form)
+            self.assertFalse(signed(f"how big is steam {form}"), form)
+        for word in BEFORE:
+            self.assertTrue(signed(f"how big is steam {word} log in"), word)
+            self.assertTrue(signed(f"how big is steam {word} login"), word)
+        for word in THINGS:
+            self.assertFalse(signed(f"how big is {word} log into it"), word)
+        for word in ("i", "we", "me"):      # they do it themselves
+            self.assertFalse(signed(f"how big is steam when {word} log in"), word)
+            self.assertTrue(signed(f"how big is {word} login to it"), word)    # its details
+        self.assertFalse(signed("how big is steam. log"), "log alone")
+        self.assertFalse(signed("how big is steam. sign it"), "sign alone")
+
+
 class Why(unittest.TestCase):
     def assertWhy(self, answer, why, may_match):
         self.assertEqual((answer.why, answer.may_match), (why, may_match))
@@ -532,7 +605,7 @@ class Why(unittest.TestCase):
                         elif not (text.startswith(job) and "D:" in job and (
                                 isinstance(answer, Job) or answer.why == "quote_it")):
                             self.assertIn(why, (answer.why, *found), text)
-        self.assertEqual(count, 40 * 16 * 4 * 2)       # 40 phrases, 16 jobs: 5,120 requests
+        self.assertEqual(count, 41 * 16 * 4 * 2)       # 41 phrases, 16 jobs: 5,248 requests
         self.assertLess(time.monotonic() - start, 30)       # about 3 s here
 
     def test_a_hidden_character_or_a_glued_word_hides_no_refusal(self):

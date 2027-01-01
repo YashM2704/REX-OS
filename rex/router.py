@@ -62,6 +62,19 @@ PIN_AFTER = {"code", "number", "for", "of"}
 PIN_PLACES = {"taskbar", "start"}           # "pin 2024 to the taskbar": pinning, not a PIN
 PASSWORD = ("Your request is about a password, a PIN, a passcode or credentials, so I started"
             " nothing. I never type, save or read one.")
+SIGN_IN = ("Your request is about signing in, so I started nothing. I never log in or sign in to"
+           " anything.")
+# To log in or sign in, in English (see _sign_in): in two words, or in one ("login to steam")
+SIGN_INS = {("log", "in"), ("log", "on"), ("log", "into"), ("sign", "in"), ("sign", "on"),
+            ("sign", "into")}
+SIGNED_IN = {"login", "logon", "signin"}
+# A word that makes the next one the order: "please log in", "i need you to sign in". Not
+# "i", "we" or "me": "as soon as i log in, dark mode" is a condition
+SIGN_IN_BEFORE = {"to", "and", "then", "please", "pls", "you", "lets", "let's", "just", "now",
+                  "also", "first", "go", "can", "could", "will", "would", "should", "must",
+                  "kindly"}
+# Before "log" or "sign", a word that makes it a thing: "copy the log into a note"
+SIGN_THINGS = {"the", "a", "an", "this", "that", "these", "those", "each", "every"}
 # These say what you can't do, not what REX should not do: "i cant remember". Any other "can't"
 # still stops, so "i cant let you turn on bluetooth" starts nothing.
 ABOUT_YOU = re.compile(r"\bi\s+(?:can't|cant|cannot|couldn't|couldnt)\s+(?:remember|recall|find"
@@ -209,6 +222,7 @@ WHY = {
     "limit": ("a job REX has, for what it can't do yet: another program, version, place or thing"
               " to switch, or a copy of a file"),
     "password": "a password, PIN, passcode or credentials: REX never types, saves or reads one",
+    "sign_in": "to log in or sign in, which REX never does",
     # (a rule's "only" is not kept: _match makes it a limit, or a request a matcher may try)
     "unknown_words": "a guess or no job, because of words the rules don't know",
     "spelling": "read after a spelling fix",
@@ -219,7 +233,7 @@ WHY = {
     "no_job": "no job fits",
     "empty": "nothing typed",
 }
-REFUSALS = "stopped", "cant", "if", "typed_yes", "changed_mind", "limit", "password"
+REFUSALS = "stopped", "cant", "if", "typed_yes", "changed_mind", "limit", "password", "sign_in"
 
 
 @dataclass(frozen=True)
@@ -1813,6 +1827,32 @@ def _as_read(text):
     return [(m[0], text[m.start():m.end()]) for m in re.finditer(r"[^\W_]+|[=:]", read)]
 
 
+def _sign_in(text, words, note):
+    """Whether the request asks REX to log in or sign in: a way of SIGN_INS or SIGNED_IN as the
+    order, at the start of a sentence or after a word of SIGN_IN_BEFORE ("please log in"), or
+    with "to" or "into" after it ("steam login to my account"), but for "log" or "sign" after
+    a word of SIGN_THINGS ("copy the log into a note"). Not in a path, in quotes or in a
+    note's own text ("save a note saying log in at 9"). note() gives where that text is."""
+    def found(spans):
+        kept = list(text)
+        for start, end in spans:
+            kept[start:end] = " " * (end - start)
+        seen = [".", *re.findall(r"[^\W_]+(?:'[^\W_]+)?|[.!?;,/\n]", _clean("".join(kept))), ""]
+        for i, word in enumerate(seen[1:-1], 1):
+            size = 1 if word in SIGNED_IN else 2 if (word, seen[i + 1]) in SIGN_INS else 0
+            if not size:
+                continue
+            before, after = seen[i - 1], seen[min(i + size, len(seen) - 1)]
+            to = after in ("to", "into") or size == 2 and seen[i + 1] == "into"
+            if (before in SIGN_IN_BEFORE or not before[0].isalnum()    # ". log in", ", log in"
+                    or to and not (size == 2 and before in SIGN_THINGS)):
+                return True
+        return False
+
+    spans = [(w.start, w.end) for w in words if w.kind != "word"]      # paths and quotes
+    return found(spans) and found([*spans, *[span for span in [note()] if span]])
+
+
 def _secret(text, words):
     """Whether the request names a password, a PIN, a passcode or credentials.
 
@@ -1935,6 +1975,9 @@ def _route(text, look):
     typed, words = _clean(text), _words(text)
     if _secret(text, words):    # first: before a "dont", and before any answer that repeats words
         return _because(Nothing(PASSWORD), "password")
+    if re.search("log|sign", typed) and _sign_in(
+            text, words, lambda: _note(_Rest(words), look, text, {})[1]):
+        return _because(Nothing(SIGN_IN), "sign_in")
     about_you = [m.span() for m in ABOUT_YOU.finditer(typed)]
     for stop in STOP.finditer(typed):
         if not any(start <= stop.start() and stop.end() <= end for start, end in about_you):

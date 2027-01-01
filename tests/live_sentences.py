@@ -204,7 +204,8 @@ class Runner:
                       "held": f"picked the reading job {job.name}, and started nothing"}[kind]
         then = ("Run all types the next one a few seconds after the answer." if self.auto
                 else "Press Next for the next sentence.")
-        typed = "" if said == router.PASSWORD else f"{coming.text}\n"    # never shown again
+        typed = ("" if said in (router.PASSWORD, router.SIGN_IN)     # never shown again
+                 else f"{coming.text}\n")
         self.panel.config(text=f"{self.at + 1} of {len(self.sentences)}: {coming.id}\n"
                                f"{typed}\nREX {picked}. Its answer is above. {then}")
 

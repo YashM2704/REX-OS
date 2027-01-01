@@ -302,8 +302,16 @@ Known limits of `rex.front`, the box:
   to the taskbar". It does not count before a number of one to three digits ("pin 2 apps",
   "use pin 2 on the board"), in "the pin tool", "a new pin window" or "my pins", or in a
   path. The rule looks only at these words, so some requests that name a PIN without giving
-  one, such as "enter the pin", are not caught, and nor is a secret named in other words. A
-  request to sign in, such as "log in to steam", is not caught.
+  one, such as "enter the pin", are not caught, and nor is a secret named in other words.
+- A request to log in or sign in starts nothing either, and the box clears it the same
+  way. The rule looks for "log in", "login", "log on", "logon", "sign in", "signin" and
+  "sign on", in English only, as the order: at the start of a sentence, or after a word
+  such as "to", "and", "then", "please" or "you" ("i need you to log in"). "to" or "into"
+  after it counts too ("steam login to my account"), but not after a word such as "the" or
+  "a" in the two-word forms ("copy the log into a note"). A path, words in quotes and a
+  note's own text are not looked at, so "save a note saying log in at 9" offers its note.
+  "the login screen", "login.css" and "the log in D drive" are read as before. Other words
+  for it, such as "with my account" or "log me in", are not caught.
 - It does one job at a time.
 - Your words are dropped when the box closes and never written anywhere, except text that you
   ask REX to save in a file. Python can't promise that the computer's memory is wiped.
