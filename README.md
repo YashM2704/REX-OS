@@ -314,10 +314,15 @@ Known limits of `rex.front`, the box:
   "sign on", in English only, as the order: at the start of a sentence, or after a word
   such as "to", "and", "then", "please" or "you" ("i need you to log in"). "to" or "into"
   after it counts too ("steam login to my account"), but not after a word such as "the" or
-  "a" in the two-word forms ("copy the log into a note"). A path, words in quotes and a
-  note's own text are not looked at, so "save a note saying log in at 9" offers its note.
-  "the login screen", "login.css" and "the log in D drive" are read as before. Other words
-  for it, such as "with my account" or "log me in", are not caught.
+  "a" in the two-word forms ("copy the log into a note"). The same holds with "me" or
+  "back" inside ("log me in", "sign me in", "log back in"). "with" or "using" before
+  "account" counts anywhere, also with "my", "the", "this", "his", "her" or "their"
+  between ("open chatgpt with account Demo User"), but not before a word such as
+  "statements", "number" or "details" ("the folder with account statements"). A path,
+  words in quotes and a note's own text are not looked at, so "save a note saying log in
+  at 9" offers its note. "the login screen", "login.css" and "the log in D drive" are read
+  as before. Other words for it, such as "with your account", "sign up" or a mistyped
+  "lgoin", are not caught.
 - It does one job at a time.
 - Your words are dropped when the box closes and never written anywhere, except text that you
   ask REX to save in a file. Python can't promise that the computer's memory is wiped.

@@ -461,6 +461,11 @@ SIGN_INS = (
     "lo\u200bgin to steam", "turn on bluetooth\u200blogin to steam", "log_in to steam",
     "log in to steam and save a note saying hi",        # before the note's own text
     "steam log into my account", "steam sign into my account",
+    # With an account, and "me" or "back" inside the two-word ways
+    "open chatgpt with account Demo User", "open chatgpt with my account",
+    "open chrome using the account demo", "using their account, open chrome",
+    "log me in to steam", "sign me in", "log me into steam", "log back in", "can you log me in",
+    "steam log me into my account",
 )
 # A log, a sign, or a login that is a thing, and the words of a path, quotes or a note
 NOT_SIGN_INS = (
@@ -473,6 +478,9 @@ NOT_SIGN_INS = (
     "save a note saying log in to steam at 9", 'save a note called todo saying "sign in to chrome"',
     'save a note saying "login to steam"', "copy the log into a note",
     'how big is "log in to steam"', r"how big is D:\login\to_do",      # a name, a path
+    "how big is the folder with account statements", "find files with account numbers",
+    "open the sheet with my account details", "save a note saying open chrome with my account",
+    "open account settings", r"how big is D:\with account", "put the log back into the folder",
 )
 
 
@@ -516,6 +524,19 @@ class SignIn(unittest.TestCase):
         for word in ("i", "we", "me"):      # they do it themselves
             self.assertFalse(signed(f"how big is steam when {word} log in"), word)
             self.assertTrue(signed(f"how big is {word} login to it"), word)    # its details
+        OWNERS = ("her", "his", "my", "the", "their", "this")
+        ACCOUNT_THINGS = ("details", "name", "number", "numbers", "statement", "statements")
+        for word in ("with", "using"):
+            self.assertTrue(signed(f"open chrome {word} account demo"), word)
+            for owner in OWNERS:
+                self.assertTrue(signed(f"open chrome {word} {owner} account"), owner)
+            for thing in ACCOUNT_THINGS:
+                self.assertFalse(signed(f"how big is the folder {word} account {thing}"), thing)
+        for form in ("log in", "log on", "log into", "sign in", "sign on", "sign into"):
+            for inside in ("me", "back"):
+                first, then = form.split()
+                self.assertTrue(signed(f"how big is steam. {first} {inside} {then}"), form)
+                self.assertTrue(signed(f"steam {first} {inside} {then} to it"), form)
         self.assertFalse(signed("how big is steam. log"), "log alone")
         self.assertFalse(signed("how big is steam. sign it"), "sign alone")
 

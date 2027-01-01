@@ -80,6 +80,9 @@ SIGN_IN_BEFORE = {"to", "and", "then", "please", "pls", "you", "lets", "let's", 
                   "kindly"}
 # Before "log" or "sign", a word that makes it a thing: "copy the log into a note"
 SIGN_THINGS = {"the", "a", "an", "this", "that", "these", "those", "each", "every"}
+# "with" or "using" an account: "open chatgpt with my account". Not "with account statements"
+ACCOUNT_OWNERS = {"my", "the", "this", "his", "her", "their"}
+ACCOUNT_THINGS = {"statement", "statements", "number", "numbers", "details", "name"}
 # These say what you can't do, not what REX should not do: "i cant remember". Any other "can't"
 # still stops, so "i cant let you turn on bluetooth" starts nothing.
 ABOUT_YOU = re.compile(r"\bi\s+(?:can't|cant|cannot|couldn't|couldnt)\s+(?:remember|recall|find"
@@ -1833,24 +1836,33 @@ def _as_read(text):
 
 
 def _sign_in(text, words, note):
-    """Whether the request asks REX to log in or sign in: a way of SIGN_INS or SIGNED_IN as the
-    order, at the start of a sentence or after a word of SIGN_IN_BEFORE ("please log in"), or
-    with "to" or "into" after it ("steam login to my account"), but for "log" or "sign" after
-    a word of SIGN_THINGS ("copy the log into a note"). Not in a path, in quotes or in a
-    note's own text ("save a note saying log in at 9"). note() gives where that text is."""
+    """Whether the request asks REX to log in or sign in: a way of SIGN_INS, also with "me" or
+    "back" inside ("log me in"), or of SIGNED_IN, as the order, at the start of a sentence or
+    after a word of SIGN_IN_BEFORE ("please log in"), or with "to" or "into" after it ("steam
+    login to my account"), but for "log" or "sign" after a word of SIGN_THINGS ("copy the log
+    into a note"); or "with" or "using" an account (see ACCOUNT_OWNERS). Not in a path, in
+    quotes or in a note's own text ("save a note saying log in at 9"). note() gives where that
+    text is."""
     def found(spans):
         kept = list(text)
         for start, end in spans:
             kept[start:end] = " " * (end - start)
-        seen = [".", *re.findall(r"[^\W_]+(?:'[^\W_]+)?|[.!?;,/\n]", _clean("".join(kept))), ""]
-        for i, word in enumerate(seen[1:-1], 1):
-            size = 1 if word in SIGNED_IN else 2 if (word, seen[i + 1]) in SIGN_INS else 0
+        said = re.findall(r"[^\W_]+(?:'[^\W_]+)?|[.!?;,/\n]", _clean("".join(kept)))
+        seen = [".", *said, "", "", ""]     # room to look three words on
+        for i, word in enumerate(said, 1):
+            if word in ("with", "using"):
+                at = i + 1 + (seen[i + 1] in ACCOUNT_OWNERS)
+                if seen[at] == "account" and seen[at + 1] not in ACCOUNT_THINGS:
+                    return True
+            inside = seen[i + 1] in ("me", "back")      # "log me in", "log back in"
+            size = (1 if word in SIGNED_IN
+                    else 2 + inside if (word, seen[i + 1 + inside]) in SIGN_INS else 0)
             if not size:
                 continue
-            before, after = seen[i - 1], seen[min(i + size, len(seen) - 1)]
-            to = after in ("to", "into") or size == 2 and seen[i + 1] == "into"
+            before, after = seen[i - 1], seen[i + size]
+            to = after in ("to", "into") or size > 1 and seen[i + size - 1] == "into"
             if (before in SIGN_IN_BEFORE or not before[0].isalnum()    # ". log in", ", log in"
-                    or to and not (size == 2 and before in SIGN_THINGS)):
+                    or to and not (size > 1 and before in SIGN_THINGS)):
                 return True
         return False
 
@@ -1987,7 +1999,7 @@ def _route(text, look):
     typed, words = _clean(text), _words(text)
     if _secret(text, words):    # first: before a "dont", and before any answer that repeats words
         return _because(Nothing(PASSWORD), "password")
-    if re.search("log|sign", typed) and _sign_in(
+    if re.search("log|sign|account", typed) and _sign_in(
             text, words, lambda: _note(_Rest(words), look, text, {})[1]):
         return _because(Nothing(SIGN_IN), "sign_in")
     about_you = [m.span() for m in ABOUT_YOU.finditer(typed)]
