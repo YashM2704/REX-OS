@@ -26,29 +26,39 @@ STOP = re.compile(r"\b(?:not|never|without|cannot|donot|dnt|\w+n't|\w+'nt|(?:do|
 STOP_WORDS = "not", "dont", "don't", "never", "cannot", "without"
 STOPPED = 'Your request has "{}" in it, so I started nothing. Say only what I should do.'
 # REX never types, saves or reads a password, a PIN, a passcode or credentials. A request that
-# names one starts nothing, and nothing may read it again: in a note's own text and in a path
-# too. Also inside a word ("wifipassword", "1password", "passwordless"), after "pass" as its
-# own word ("pass word"), with spaces or dots between the letters ("p a s s w o r d"), with
-# digits or signs for letters ("passw0rd", "p@ssword"), and one slip of a finger away, as
-# _slip reads it ("pasword", "credentails"). The answer never repeats what was typed.
-SECRET = re.compile(r"pass(?:word|wd|code|phrase)|credential")
-SECRET_WORDS = {"creds", "pwd", "pw", "pswd"}
-SECRETS = ("password", "passwords", "passcode", "passcodes", "passphrase", "passphrases",
-           "credential", "credentials")
+# names one starts nothing, and nothing may read it again. See _secret for what counts.
+SECRET = re.compile(r"pass(?:word|wd|code|phrase|key)|credential")
+SECRETS = ("password", "passwords", "passwrd", "passcode", "passcodes", "passphrase",
+           "passphrases", "credential", "credentials")       # and one slip of a finger from each
+SECRET_WORDS = {"creds", "pwd", "pw", "pswd", "pswrd", "pwrd", "otp", "otps", "totp", "mpin",
+                "cvv", "cvv2", "cvc", "cvc2", "onetimecode", "onetimepin"}
 LETTERS_FOR = str.maketrans("013457@$", "oieastas")     # "passw0rd", "pa$$word"
-SPACED = re.compile(r"\b(?:[^\W\d_][\W_]+){2,}[^\W\d_]\b")   # "p a s s w o r d", "p.a.s.s"
-# "pin" only as a thing, and never in a path. A PIN given next to it always counts: "pin4821",
-# "pin is 4821", "pin: 4821", "pin no 4821". Then, unless "taskbar" or "start" comes later in
-# the sentence ("pin 2024 photos to the taskbar"), these count: "my pin", "forgot pin", "pin
-# code", "pin for my sim", "pin 4821". Not "pin 2 apps", "pin: steam", "the pin tool", "a new
-# pin window" or "my pins". And "pass" before "is" or ":" with a value such as "hunter2", as
-# in "my pass is hunter2", and not "my bus pass is expired".
+# A key or a code that lets you in: "my api key", "the wifi key", "verification code 482913"
+KEYS = {"api", "secret", "private", "access", "wifi", "fi", "wpa", "network", "security",
+        "recovery", "encryption", "product", "license", "licence", "ssh"}
+# A token, a phrase or a secret of these kinds: "my access token", "the recovery phrase",
+# "api secret=...". Not a token alone: "the blue token in the board game"
+TOKENS = {"access", "bearer", "refresh", "auth", "api", "session", "id", "oauth", "jwt",
+          "github", "security", "secret", "login", "csrf"}
+PHRASES = {"recovery", "seed", "secret", "mnemonic", "backup"}
+SECRET_OF = {"api", "client", "app", "shared", "webhook"}
+GLUED_KEYS = ({key + end for key in KEYS for end in ("key", "keys")}      # "apikey", "authtoken"
+              | {kind + end for kind in TOKENS for end in ("token", "tokens")})
+CODES = {"verification", "security", "lock", "unlock", "auth", "authentication",
+         "authenticator", "otp", "2fa", "mfa", "sms", "backup", "recovery", "access", "login",
+         "confirmation"}
+# A PIN or a pass given with its value: "pin is: 4821", "pin no 4821", "pass is hunter2"
+PIN_LINKS = {"is", "was", "=", ":", "no"}
+PASS_LINKS = {"is", "was", "=", ":"}
+TICKETS = {"bus", "boarding", "hall", "day", "season", "train", "metro", "rail", "gate",
+           "guest", "visitor", "backstage", "press", "ski", "park", "parking", "festival",
+           "event", "transit", "travel", "annual", "monthly", "weekly", "free"}  # "bus pass: 2024"
+# "pin" as a thing, with no value given: "my pin", "forgot pin", "pin code", "pin for my sim"
 PIN_OWNERS = {"my", "your", "our", "his", "her", "their", "windows", "hello", "sim", "atm",
-              "card", "bank", "phone", "login", "digit"}
+              "card", "bank", "phone", "login", "digit", "upi", "screen", "lock", "debit",
+              "credit"}
 PIN_VERBS = {"enter", "type", "use", "change", "reset", "forgot", "forget", "remember", "with"}
 PIN_AFTER = {"code", "number", "for", "of"}
-PIN_IS = {"is", "was", "=", ":", "no"}      # then digits, as in "pin is 4821"
-PASS_IS = {"is", "was", "=", ":"}
 PIN_PLACES = {"taskbar", "start"}           # "pin 2024 to the taskbar": pinning, not a PIN
 PASSWORD = ("Your request is about a password, a PIN, a passcode or credentials, so I started"
             " nothing. I never type, save or read one.")
@@ -362,6 +372,8 @@ class _Rest:
             if parts[0] not in self.any:
                 continue
             for i in range(len(self.words) - len(parts) + 1):
+                if self.words[i].low != parts[0]:   # most places: quick, and nothing to copy
+                    continue
                 here = self.words[i:i + len(parts)]
                 if all(w.kind == "word" and w.low == p for w, p in zip(here, parts)):
                     self.words[i:i + len(parts)] = [None]   # keeps the gap, so words on both
@@ -1680,12 +1692,14 @@ WHEN_ASKS = {"did", "do", "does", "was", "were", "will", "has", "have", "had", "
 # and nor is "since when".
 GLUED_STOP = re.compile(r"(?:dont|donot|never|cannot|without)[^\W\d_]{2,}")    # "dontturnon"
 # Ways to say no without "not", anywhere but in a name and a path ("skip" and "nothing" can be
-# names): "no need to update epic", "turn on bluetooth, cancel". Not "no"
-# before a number ("pin no 2") or after "or" ("yes or no"). "stop" only before a word in -ing
-# ("stop turning on bluetooth"): "stop bluetooth" is a switch.
+# names): "no need to update epic", "turn on bluetooth, cancel". Not "no" before a number
+# ("pin no 2"), after "or" ("yes or no") or before a word of NO_FINE ("no hurry"). "stop" only
+# before a word in -ing ("stop turning on bluetooth"): "stop bluetooth" is a switch, and "stop
+# using dark mode" asks for light mode.
 NO_WORDS = {"no", "nope", "nah", "nobody", "cancel", "avoid", "skip", "refuse"}
 NO_RUNS = {("nothing", "should"), ("forget", "it"), ("forget", "that"), ("scratch", "that"),
            ("just", "kidding"), ("hold", "off")}
+NO_FINE = {"hurry", "rush", "problem", "problems", "worries"}    # "update epic, no hurry"
 # A sign between two letters or digits, as in "yes,turn on bluetooth" or "uninstall-it": the
 # rules see one word there
 GLUE = re.compile(r"(?<=[^\W_])[,;_-]+(?=[^\W_])")
@@ -1699,6 +1713,7 @@ SWITCH_NAMES = {*BLUETOOTH_WORDS, *THEME, "windows", "apps", "app", "system", "c
 # last switch named before it: "turn bluetooth on and then turn it off again".
 POINTING = {"it", "that", "this", "on", "off", *SWITCH, "again", "back", "now", "actually",
             "i", "mean"}        # "turn bluetooth on, actually off", "i mean off", "make that off"
+FILLER_WORDS = {*FILLER, "you"}     # "actually off thanks", "actually turn it off thank you"
 PARTS = re.compile(r"[.,;:!?\n/&+-]|\b(?:and|then|also|pls|please|plz)\b"
                    r"|(?=\b(?:turn|switch)\b)")       # also before each "turn" and "switch"
 CANT_FORM = re.compile("|".join(f"(?:{form})" for form in CANT.values()))
@@ -1750,14 +1765,15 @@ def _both_ways(text, words, span, look):
     See SWITCHES. Not in a note's own text (span) or a name after "called", which hold no
     order."""
     told = list(text)
-    for start, end in [*[span][:bool(span)], *((w.start, w.end) for w in _names(words))]:
-        told[start:end] = " " * (end - start)
+    for start, end in [*[span][:bool(span)], *((w.start, w.end) for w in _names(words)),
+                       *((w.start, w.end) for w in words if w.kind == "path")]:
+        told[start:end] = " " * (end - start)       # a path is no order: "D:\\bluetooth-off"
     asked, last = {}, ""        # for each switch, the first job that asks for it
     for part in PARTS.split(_clean("".join(told))):
         found = re.findall(r"[^\W\d_]+", part)      # in small letters, see _clean
         if SWITCHES & set(found):       # each name once, so that a long part stays short
             last = " ".join(dict.fromkeys(word for word in found if word in SWITCH_NAMES))
-        elif last and found and set(found) <= POINTING:
+        elif last and {*found} - FILLER_WORDS and {*found} - FILLER_WORDS <= POINTING:
             part = f"{part} {last}"
         else:
             continue
@@ -1790,31 +1806,78 @@ def _spell(words, skip):
             [f'"{w.text}" as "{right}"' for w, right in fixes.items()])
 
 
-def _secret(typed, words):
-    """Whether the request names a password, a PIN, a passcode or credentials. See SECRET."""
-    read = typed.translate(LETTERS_FOR)
-    tokens = re.findall(r"[^\W_]+", read)
-    joined = {"pass" + after for pass_, after in zip(tokens, tokens[1:]) if pass_ == "pass"}
-    spaced = {re.sub(r"[\W_]", "", letters) for letters in SPACED.findall(read)}
-    if any(SECRET.search(one) or one in SECRET_WORDS for one in {*tokens, *joined, *spaced}):
+def _as_read(text):
+    """Each word, "=" and ":" of text, as (read, typed). Read has digits and signs for letters,
+    so "p1n" reads as "pin". Typed keeps the digits of a value."""
+    read = text.translate(LETTERS_FOR)
+    return [(m[0], text[m.start():m.end()]) for m in re.finditer(r"[^\W_]+|[=:]", read)]
+
+
+def _secret(text, words):
+    """Whether the request names a password, a PIN, a passcode or credentials.
+
+    Anywhere, in a path too ("D:\\Backups\\passwords.txt"): a word of SECRET, also inside
+    another word ("wifipassword"), one slip of a finger from SECRETS ("pasword"), and a PIN or
+    a pass given with its value ("pin is: 4821", "pin4821", "pass: hunter2"). Outside a path:
+    SECRET_WORDS, "pass" and the rest of a SECRET word ("pass word"), one word split in two
+    ("passw ord"), single letters ("p a s s w o r d"), a key or code of KEYS or CODES, and
+    "pin" as a thing (see PIN_OWNERS). Each different word is looked at once."""
+    outside = list(text)
+    for w in words:
+        if w.kind == "path":        # by its own place in the text, never by its letters
+            outside[w.start:w.end] = " " * (w.end - w.start)
+    every, outside = _clean(text), _clean("".join(outside))
+    seen = _as_read(every)
+    if any(SECRET.search(word) or any(_slip(word, secret) for secret in SECRETS)
+           for word in {word for word, _ in seen}):
         return True
-    if any(_slip(word, secret) for word in {*tokens, *spaced} for secret in SECRETS):
+    for i, (word, typed) in enumerate(seen):
+        links = PIN_LINKS if word == "pin" else PASS_LINKS if word == "pass" else ()
+        after = i + 1
+        while after < len(seen) and seen[after][0] in links:
+            after += 1
+        value = seen[after][1] if links and after > i + 1 and after < len(seen) else ""
+        if re.fullmatch(r"pin\d{4,12}", typed) or word == "pin" and (
+                len(re.findall(r"\d", value)) >= 4) or word == "pass" and (
+                len(value) >= 4 and re.search(r"\d", value)
+                and not (i and seen[i - 1][0] in TICKETS)):
+            return True
+    words_out = [word for word, _ in _as_read(outside)]
+    pairs = set(zip(words_out, words_out[1:]))
+    letters, run = [], []
+    for word in (*words_out, ""):
+        if len(word) == 1 and word.isalpha():
+            run.append(word)
+        else:
+            letters += ["".join(run)] if len(run) >= 3 else []
+            run = []
+    joined = {first + then for first, then in pairs if 6 <= len(first + then) <= 12}
+    if (SECRET_WORDS | GLUED_KEYS) & {*words_out, *letters} or "pin" in letters or any(
+            SECRET.search("pass" + then) for first, then in pairs if first == "pass") or any(
+            SECRET.search(one) or any(_slip(one, secret) for secret in SECRETS)
+            for one in letters) or any(     # a whole join only: not "compass code"
+            one in SECRETS or any(_slip(one, secret) for secret in SECRETS) for one in joined):
         return True
-    for path in (w.low for w in words if w.kind == "path"):
-        typed = typed.replace(path, " ")
-    for sentence in re.split(r"[.!?;\n]", typed):
-        low = re.findall(r"[^\W_]+|[=:]", sentence)
-        for i, word in enumerate(low):
-            before, after, then = (low[i + at] if 0 <= i + at < len(low) else ""
-                                   for at in (-1, 1, 2))
-            if word == "pass" and after in PASS_IS and (after in "=:" or len(then) >= 4
-                                                        and re.search(r"\d", then)):
+    for sentence in re.split(r"[.!?;\n]", outside):
+        seen = _as_read(sentence)
+        last_place = max((at for at, (word, _) in enumerate(seen) if word in PIN_PLACES),
+                         default=-1)
+        for i, (word, typed) in enumerate(seen):
+            before = seen[i - 1][0] if i else ""
+            after, after_typed = seen[i + 1] if i + 1 < len(seen) else ("", "")
+            if (word in ("key", "keys") and before in KEYS
+                    or word in ("code", "codes") and before in CODES
+                    or word in ("token", "tokens") and before in TOKENS
+                    or word in ("phrase", "phrases") and before in PHRASES
+                    or word in ("secret", "secrets") and before in SECRET_OF
+                    or word in ("code", "pin", "password") and before == "time"
+                    and i > 1 and seen[i - 2][0] == "one"):     # "one time code"
                 return True
-            if re.fullmatch(r"pin\d{4,12}", word) or word == "pin" and (
-                    after in PIN_IS and re.search(r"\d", then)
-                    or not PIN_PLACES & set(low[i + 1:]) and (
-                        before in PIN_OWNERS | PIN_VERBS or after in PIN_AFTER
-                        or re.fullmatch(r"\d{4,12}", after))):
+            if word != "pin" or re.fullmatch(r"\d{1,3}", after_typed):    # "pin 2": a numbered pin
+                continue
+            cue = before in PIN_OWNERS | PIN_VERBS or after in PIN_AFTER
+            digits = re.fullmatch(r"\d{4,12}", after_typed)
+            if cue and digits or last_place < i and (cue or digits):
                 return True
     return False
 
@@ -1834,7 +1897,7 @@ def route(text, look):
     spaced = _spaced(text)
     if spaced == text:
         return answer
-    if _secret(_clean(spaced), _words(spaced)):     # so that the secret is never shown again
+    if _secret(spaced, _words(spaced)):     # so that the secret is never shown again
         return _because(Nothing(PASSWORD), "password")
     words = _words(text)
     note = _note(_Rest(words), look, text, {})[1]
@@ -1853,21 +1916,24 @@ def route(text, look):
 def _spaced(text, kept=()):
     """text with each hidden character but a soft hyphen, and each run of signs of GLUE, made a
     space. A soft hyphen only marks where a word may break, so it is taken out: "not\u00adable"
-    is "notable". A path stays as it is ("D:\\to_delete" is a name), and so does each span
-    (start, end) of kept."""
-    kept = sorted([*kept, *((w.start, w.end) for w in _words(text) if w.kind == "path")])
+    is "notable". A path stays as it is ("D:\\to_delete" is a name). In each span (start, end)
+    of kept, only the signs stay ("file_not_found" in a note's own text)."""
+    def shown(part):
+        return "".join(" " if unicodedata.category(c) == "Cf" and c != "\u00ad" else c
+                       for c in part)
+    paths = [(w.start, w.end, False) for w in _words(text) if w.kind == "path"]
     out, at = [], 0
-    for start, end in [*kept, (len(text), len(text))]:
-        between = text[at:max(at, start)]
-        out += [GLUE.sub(" ", "".join(" " if unicodedata.category(c) == "Cf" and c != "\u00ad"
-                                      else c for c in between)), text[max(at, start):end]]
+    for start, end, signs in sorted([*((*span, True) for span in kept), *paths,
+                                     (len(text), len(text), False)]):
+        inside = text[max(at, start):end]
+        out += [GLUE.sub(" ", shown(text[at:max(at, start)])), shown(inside) if signs else inside]
         at = max(at, end)
     return "".join(out)
 
 
 def _route(text, look):
     typed, words = _clean(text), _words(text)
-    if _secret(typed, words):   # first: before a "dont", and before any answer that repeats words
+    if _secret(text, words):    # first: before a "dont", and before any answer that repeats words
         return _because(Nothing(PASSWORD), "password")
     about_you = [m.span() for m in ABOUT_YOU.finditer(typed)]
     for stop in STOP.finditer(typed):
@@ -1890,26 +1956,32 @@ def _route(text, look):
     refused = memo.get("refused")
     # Only the gate found a "dont": REX starts nothing, as for a typed one. But not for one in
     # a note's own text, a name or a path, which may be no "dont" ("visit notre dame").
-    stop = refused and refused[0] == "stopped" and _gate_stop(_told(words, span))
+    # Also after another refusal, but not where the rules read "no" as taking a switch back
+    # and offer nothing ("turn off bluetooth. no, on")
+    stop = (refused and "stopped" in refused and not (isinstance(shown, Nothing)
+                                                      and "changed_mind" in found)
+            and _gate_stop(_told(words, span)))
     if stop:
         return _because(Nothing(STOPPED.format(stop)), "stopped")
     # Only the gate found a "cant" or a switch asked both ways: REX shows what it shows for
-    # the word typed whole ("de-lete it" as "delete it"), or for the two jobs. For the switch,
+    # the word typed whole ("de-lete it" as "delete it"), or for the two jobs, also after
+    # another refusal ("yes turn on bluetooth, un-install it"), as for a typed one. For the switch,
     # not where the rules read one clear job, or read one sentence and ask which one with no
     # button ("turn bluetooth on and off") or offer the side asked last ("dark mode, can you
     # turn that off")
-    if refused and refused[0] == "cant":
+    if refused and "cant" in refused:
         whole = _whole_cant(text, _told(words, span))
         plain = whole and route(whole, look)    # no word there is split now, so this ends
         if plain and plain.why in REFUSALS:
             return plain
     offered = [(job.name, job.input) for job in getattr(shown, "jobs", ())]     # a Job has none
-    if (refused and refused[0] == "changed_mind" and "changed_mind" not in found and both
+    if (refused and "changed_mind" in refused and "changed_mind" not in found and both
             and (isinstance(shown, Nothing) or shown.why == "sentences"
                  or offered and (both[1].name, both[1].input) not in offered)):
         said = CHANGED_MIND.format(*(job.says for job in both))
-        # The clear jobs of other sentences keep their buttons, as in _each_sentence
-        jobs = getattr(shown, "jobs", ()) if shown.why == "sentences" else ()
+        # The clear jobs of other sentences keep their buttons, as in _each_sentence, also
+        # after a spelling fix ("how big is steam. trun bluetooth on, actually off")
+        jobs = getattr(shown, "jobs", ()) if shown.why in ("sentences", "spelling") else ()
         jobs = tuple(job for job in jobs if job.name != both[0].name)
         return _because(Guess(f"{said}\n{CLEAR_PART}", jobs) if jobs
                         else Nothing(f"{said}\nI started nothing. {I_CAN}"), "changed_mind")
@@ -1957,9 +2029,11 @@ def _says_no(told):
     """The first way to say no in told, see NO_WORDS, or None."""
     tokens = _tokens(told)
     for before, word, after in zip(["", *tokens], tokens, [*tokens[1:], ""]):
-        if word in NO_WORDS and not (word == "no" and (after.isdigit() or before == "or")):
+        if word in NO_WORDS and not (word == "no" and (after.isdigit() or before == "or"
+                                                       or after in NO_FINE)):
             return word
-        if (word, after) in NO_RUNS or word == "stop" and after.endswith("ing"):
+        if (word, after) in NO_RUNS or word == "stop" and after.endswith("ing") and (
+                after != "using"):      # "stop using dark mode" asks for light mode
             return f"{word} {after}"
     return None
 

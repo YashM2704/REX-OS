@@ -257,43 +257,53 @@ Known limits of `rex.front`, the box:
   only at that word, not at what the sentence means. "i cant let you" still starts nothing.
 - These start nothing too: a mistyped "don't", such as "dotn" or "nto"; one glued to the next
   word, such as "dontturnon" or "nevermind"; and other ways to say no: "no" (but not before
-  a number or after "or"), nope, nah, nobody, cancel, avoid, skip, refuse, "nothing should",
-  "forget it", "forget that", "scratch that", "just kidding", "hold off", and "stop" before
-  a word that ends in -ing, as in "stop turning on bluetooth". In the text of a note, a name
-  after "called" or a path, one of these may be no "don't" ("visit notre dame"), so REX
-  still offers the job there.
+  a number, after "or", or in "no hurry", "no rush", "no problem" and "no worries"), nope,
+  nah, nobody, cancel, avoid, skip, refuse, "nothing should", "forget it", "forget that",
+  "scratch that", "just kidding", "hold off", and "stop" before a word that ends in -ing,
+  as in "stop turning on bluetooth" (but "stop using dark mode" asks for light mode). In
+  the text of a note, a name after "called" or a path, one of these may be no "don't"
+  ("visit notre dame"), so REX still offers the job there.
 - When REX looks for the words above, a hidden character between two words, such as a
-  zero-width space in pasted text, counts as a space, and so do commas, semicolons,
-  underscores and hyphens between two words ("uninstall-it"), except in a path, a note's
-  own text and words in quotes. This is not so when REX picks a job: "turn" and "on" with a
-  zero-width space between them are not read as "turn on". A soft hyphen is never a space:
-  it only marks where a word may break, so "notable" with one after "not" is still
-  "notable".
-- A word REX can't do yet, split in parts ("de-lete it", "un install chrome"), gets the same
-  answer as the word typed whole. One switch asked both ways in one sentence ("turn
-  bluetooth on, actually off", "switch to dark mode then turn it off") gets the answer for
-  two sentences that say so: REX names both jobs and offers neither. It still asks which
-  one for "turn bluetooth on and off", and offers light mode for "dark mode, can you turn
-  that off", where it reads "that" as dark mode.
+  zero-width space in pasted text, counts as a space everywhere but in a path. Commas,
+  semicolons, underscores and hyphens between two words ("uninstall-it") count as a space
+  too, except in a path, a note's own text and words in quotes ("file_not_found"). This is
+  not so when REX picks a job: "turn" and "on" with a zero-width space between them are
+  not read as "turn on". A soft hyphen is never a space: it only marks where a word may
+  break, so "notable" with one after "not" is still "notable".
+- A word REX can't do yet, split in two or three parts ("de-lete it", "un install chrome"),
+  gets the same answer as the word typed whole. One switch asked both ways in one sentence
+  ("turn bluetooth on, actually off", "switch to dark mode then turn it off", also with
+  "thanks" or "for now" after it) gets the answer for two sentences that say so: REX names
+  both jobs and offers neither. Where the rules read both ways in the sentence themselves,
+  REX still asks which one, as for "turn bluetooth on and off" and "turn bluetooth on then
+  turn bluetooth off". It offers light mode for "dark mode, can you turn that off", where it
+  reads "that" as dark mode. A path is never read as a switch ("D:\bluetooth-off").
 - The rules read English only. A "don't" or an "if" in Hindi or Marathi, such as "mat karo"
   or "agar", is not caught: REX may offer a button for the job, and a button still needs a
   press. Reading other languages is left to a model, which is not built yet.
 - A request that names a password, a PIN, a passcode or credentials starts nothing, even in
   the text of a note or in a path, and the answer doesn't repeat what you typed. The box
-  then clears what you typed, so it is no longer on the screen. These count too: the word
-  inside another word ("wifipassword", "passwordless"), after "pass" ("pass word"), with
-  spaces or dots between the letters ("p a s s w o r d"), with digits or signs for letters
-  ("passw0rd", "p@ssword"), one slip of a finger away ("pasword"), and "pw", "pwd" and
-  "creds". So "pass code to it" is refused too. "pass" counts before ":", and before "is"
-  with a value such as "hunter2", as in "my pass is hunter2", but not in "my bus pass is
-  expired".
-  A PIN given next to "pin" always counts, as in "pin is 4821" or "pin4821". Without one,
-  "pin" counts only as a thing, as in "my pin", "pin code", "pin for my sim" or "pin 4821",
-  and not when "taskbar" or "start" comes later in the sentence, as in "pin 2024 to the
-  taskbar". It does not count in "pin 2 apps", "the pin tool", "a new pin window" or "my
-  pins", or in a path. The rule looks only at these words, so some requests that name a PIN
-  without giving one, such as "enter the pin", are not caught. A request to sign in, such
-  as "log in to steam", is not caught, and nor is a secret named in other words.
+  clears what you typed before it shows the answer, so it is no longer on the screen. These
+  count too: the word inside another word ("wifipassword", "passwordless"), after "pass"
+  ("pass word"), with spaces or dots between the letters ("p a s s w o r d"), with digits or
+  signs for letters ("passw0rd", "p@ssword"), and one slip of a finger away ("pasword").
+  Outside a path, so do "pw", "pwd", "creds", a one-time or card code ("otp", "o.t.p.",
+  "totp", "one time code", "cvv", "cvc2", "mpin"), "p.i.n." spelled out, a key such as "api
+  key", "api_key", "apikey", "ssh key" or "wifi key", a code such as "verification code" or
+  "otp code", a token such as "access token", "bearer token" or "authToken", a recovery or
+  seed phrase, and an "api secret" or a "client secret". A token alone is no secret, as in
+  "the blue token in the board game". So "pass code to it" is refused too. "pass" counts
+  before "is", "was", "=" or ":" with a value of four or more letters that has a digit, as
+  in "my pass is hunter2", but not after a word for a ticket, as in "my bus pass: 2024", and
+  not in "pass: fail".
+  A PIN given with "pin" always counts, as in "pin is 4821", "pin no 4821" or "pin4821".
+  Without one, "pin" counts only as a thing, as in "my pin", "pin code", "pin for my sim" or
+  "pin 4821", and not when "taskbar" or "start" comes later in the sentence, as in "pin 2024
+  to the taskbar". It does not count before a number of one to three digits ("pin 2 apps",
+  "use pin 2 on the board"), in "the pin tool", "a new pin window" or "my pins", or in a
+  path. The rule looks only at these words, so some requests that name a PIN without giving
+  one, such as "enter the pin", are not caught, and nor is a secret named in other words. A
+  request to sign in, such as "log in to steam", is not caught.
 - It does one job at a time.
 - Your words are dropped when the box closes and never written anywhere, except text that you
   ask REX to save in a file. Python can't promise that the computer's memory is wiped.

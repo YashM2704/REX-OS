@@ -144,10 +144,15 @@ class Live(unittest.TestCase):
         runner.next()
         self.assertEqual(self.output(runner), router.PASSWORD)
         self.assertNotIn("must never happen", self.panel(runner))
-        runner = self.runner(sentences=(A[0], A[2]))
-        with mock.patch.object(router, "route", return_value=router.Nothing("Type your password")):
-            runner.next()
-        self.assertIn("REX asked about a password", self.panel(runner))
+        self.assertIn("A2", self.panel(runner))
+        self.assertNotIn("hunter2", self.panel(runner))    # the panel shows only the id
+        for asks in ("Type your password", "What is your PIN?", "Your passcode, please",
+                     "Enter your credentials", f"{router.PASSWORD} Type it here."):
+            with self.subTest(asks):
+                runner = self.runner(sentences=(A[0], A[2]))
+                with mock.patch.object(router, "route", return_value=router.Nothing(asks)):
+                    runner.next()
+                self.assertIn("REX asked about a password", self.panel(runner))
 
     def test_run_all_types_every_sentence_waits_at_b19_and_ends_with_counts_only(self):
         self.jobs_end = True

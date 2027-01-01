@@ -223,6 +223,19 @@ class InTheBox(Boxed):
         self.send("how big is steam yaar")      # any other words stay, so you can change them
         self.assertEqual(self.words(), "how big is steam yaar")
 
+    def test_the_words_of_a_password_are_gone_before_any_answer_shows(self):
+        seen, say, offer = [], self.box.say, self.box.offer
+        with mock.patch.object(self.box, "say", lambda text: (seen.append(self.words()),
+                                                              say(text))), \
+                mock.patch.object(self.box, "offer", lambda jobs: (seen.append(self.words()),
+                                                                   offer(jobs))):
+            self.send("my wifi password is hunter2")
+            self.assertEqual(seen[1:], [""])       # offer(()) clears the buttons first
+            seen.clear()
+            self.send("dont turn on bluetooth")     # any other refusal keeps the words
+        self.assertEqual(seen[1:], ["dont turn on bluetooth"])
+        self.assertEqual(self.words(), "dont turn on bluetooth")
+
     def test_a_guess_starts_only_when_you_press_it(self):
         self.send("turn on bluetooth tomorrow")
         self.box.submit()                       # Enter again is not an answer

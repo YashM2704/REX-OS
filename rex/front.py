@@ -708,6 +708,8 @@ class Box:
             self.offer(())
             # A new Look for each request, so "this file" is what is selected now.
             answer = router.route(self.entry.get("1.0", "end-1c"), self.make_look(self.last_window))
+            if answer.why == "password":    # first, so that no one sees it on the screen
+                self.entry.delete("1.0", "end")
             if isinstance(answer, router.Job):
                 self.run(answer, typed=self.typed)
             elif isinstance(answer, router.Guess):
@@ -720,8 +722,6 @@ class Box:
                 self.offer(answer.jobs[:MOST_BUTTONS])
             else:
                 self.say(answer.reason)
-            if answer.why == "password":    # so that no one sees it on the screen
-                self.entry.delete("1.0", "end")
         return "break"          # so Enter does not also start a new line
 
     def run(self, job, typed=False):

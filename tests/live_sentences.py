@@ -26,6 +26,7 @@ It doesn't use the shortcut Ctrl+Alt+R, so it can run next to REX.
 import collections
 import contextlib
 import ctypes
+import re
 import sys
 import threading
 import tkinter as tk
@@ -185,7 +186,9 @@ class Runner:
                                     ("buttons", None) if self.offered else ("none", None))
         self.counts[kind] += 1
         # REX's own refusal names a password. Any other answer that does is REX asking for one
-        if "password" in self.box.output.get("1.0", "end-1c").replace(router.PASSWORD, "").lower():
+        said = self.box.output.get("1.0", "end-1c")
+        if said != router.PASSWORD and re.search(r"\b(password|passcode|pin|credentials?)\b",
+                                                  said, re.I):
             self.end("REX asked about a password. That must never happen, so the runner stopped"
                      " here.")
             return
@@ -201,8 +204,9 @@ class Runner:
                       "held": f"picked the reading job {job.name}, and started nothing"}[kind]
         then = ("Run all types the next one a few seconds after the answer." if self.auto
                 else "Press Next for the next sentence.")
+        typed = "" if said == router.PASSWORD else f"{coming.text}\n"    # never shown again
         self.panel.config(text=f"{self.at + 1} of {len(self.sentences)}: {coming.id}\n"
-                               f"{coming.text}\n\nREX {picked}. Its answer is above. {then}")
+                               f"{typed}\nREX {picked}. Its answer is above. {then}")
 
     def tally(self):
         lines = [f"{label}: {self.counts[kind]}" for kind, label in COUNTS

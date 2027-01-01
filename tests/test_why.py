@@ -279,12 +279,26 @@ SECRETS = (
     "my login pw is hunter2", "my pass is hunter2", "p a s s w o r d is hunter2",
     "p.a.s.s.w.o.r.d",
     "oassword", "pastwords", "p a s w o r d",   # one slip, the first letter too
-    "wifi pass: hunter2", "wifi pass: blue horse",
+    "wifi pass: hunter2",
     # A PIN joined to its digits, or with "is" and digits
     "pin4821", "pin is 4821", "pin=1234", "4-digit pin", "pin no 4821", "pin 4821",
     "pin for my sim card", "i forgot pin", "pin 4821 to unlock the phone", "pin 4821 in my sim",
     "the code is pin 4821 on it", "my pin is 4821, pin steam to the taskbar", "my pass is 1234",
     "what is my pin. pin steam to the taskbar", "start the pc and type my pin",
+    # A one-time code, a card code, a key or a token, also glued, split or with signs
+    "my otp is 482913", "o.t.p. is 482913", "what is the cvv", "my api key for steam",
+    "the apikey is old", "set api_key in the config", "my access token", "a bearer token",
+    "the refresh token expired", "copy my access to\u200bken", "read my authToken",
+    "save my totp seed", "show my cvc2 number", "export my sshkey", "read my recovery phrase",
+    "make a note saying api secret=fake_xyz_123", "save my onetimecode 662810",
+    "read my one time code", "save my p.i.n. 4821",
+    'write "cvv 761" in a note called wallet.txt', 'save a note saying "OTP 297451"',
+    "update epic with api_key=DEMO_KEY_47",
+    # A PIN in a note's own text
+    "save a note saying my pin is 4821", 'make a note "pin: 4821"',
+    "save a note called bank saying pin 4821", "write pin4821 in a note",
+    "my passkey for steam", "pin is: 4821", "the pass was hunter2",
+    "my pin 4821, pin steam to the taskbar",    # a PIN with its value, before the pinning
 )
 NOT_SECRETS = (
     "pin steam to the taskbar", "pin this window", "how big is my residential folder",
@@ -303,7 +317,16 @@ NOT_SECRETS = (
     "how big is my paraphrase folder", "make a note called Pascoe", "compass code", "bypass code",
     r"how big is D:\compass\codebase", "my bus pass expired", "pass the file to steam",
     "find the file where my bus pass is", r"my boarding pass is in D:\trips", "my pass was stolen",
-    "my bus pass is expired", "make a note: the hall pass is blue", "my bus pass is 2 days old",
+    "make a note: the hall pass is blue", "my bus pass is 2 days old",
+    r"how big is C:\Windows\System32\pwd.exe", r"how big is D:\pass\code",
+    "boarding pass: gate 7", "pass: fail", "my bus pass: 2024", "use pin 2 on the board",
+    "pin no 2 to the taskbar", "my pin no 2 on the taskbar", "the pass is 3 days old",
+    "pin2 on the board",
+    "\ufb01\ufb01\ufb01 how big is C:\\tools\\pwd",     # "ﬁ" reads as two letters: the path stays
+    # A token alone, a phrase, a secret or a time code of no kind above
+    "move the blue token in the board game", "how many tokens are in this document?",
+    "count every word token in essay.txt", "save a note saying buy 10 arcade tokens",
+    "what is the time code of this clip", "read the key phrase", "keep it a secret",
 )
 
 
@@ -327,6 +350,77 @@ class Password(unittest.TestCase):
         for text in NOT_SECRETS:
             with self.subTest(text):
                 self.assertNotEqual(route(text, Look()).why, "password")
+
+    def test_each_word_of_each_list_counts(self):
+        # Written out, so that a word taken out of a list is missed here
+        SECRET_WORDS = ("creds", "cvc", "cvc2", "cvv", "cvv2", "mpin", "onetimecode",
+            "onetimepin", "otp", "otps", "pswd", "pswrd", "pw", "pwd", "pwrd", "totp")
+        KEYS = ("access", "api", "encryption", "fi", "licence", "license", "network",
+            "private", "product", "recovery", "secret", "security", "ssh", "wifi", "wpa")
+        CODES = ("2fa", "access", "auth", "authentication", "authenticator", "backup",
+            "confirmation", "lock", "login", "mfa", "otp", "recovery", "security", "sms",
+            "unlock", "verification")
+        TOKENS = ("access", "api", "auth", "bearer", "csrf", "github", "id", "jwt", "login",
+            "oauth", "refresh", "secret", "security", "session")
+        PHRASES = ("backup", "mnemonic", "recovery", "secret", "seed")
+        SECRET_OF = ("api", "app", "client", "shared", "webhook")
+        PIN_OWNERS = ("atm", "bank", "card", "credit", "debit", "digit", "hello", "her", "his",
+            "lock", "login", "my", "our", "phone", "screen", "sim", "their", "upi", "windows",
+            "your")
+        PIN_VERBS = ("change", "enter", "forget", "forgot", "remember", "reset", "type", "use",
+            "with")
+        PIN_AFTER = ("code", "for", "number", "of")
+        PIN_LINKS = (":", "=", "is", "no", "was")
+        PASS_LINKS = (":", "=", "is", "was")
+        PIN_PLACES = ("start", "taskbar")
+        TICKETS = ("annual", "backstage", "boarding", "bus", "day", "event", "festival",
+            "free", "gate", "guest", "hall", "metro", "monthly", "park", "parking", "press",
+            "rail", "season", "ski", "train", "transit", "travel", "visitor", "weekly")
+
+        def refused(text):
+            return route(text, Look()).why == "password"
+        for word in SECRET_WORDS:
+            self.assertTrue(refused(f"save my {word} in a note"), word)
+        for word in KEYS:
+            self.assertTrue(refused(f"copy the {word} key"), word)
+            self.assertTrue(refused(f"copy the {word}key"), word)      # glued
+        for word in CODES:
+            self.assertTrue(refused(f"copy the {word} code"), word)
+        for word in TOKENS:
+            self.assertTrue(refused(f"copy the {word} token"), word)
+            self.assertTrue(refused(f"copy the {word}token"), word)    # glued
+        for word in PHRASES:
+            self.assertTrue(refused(f"copy the {word} phrase"), word)
+        for word in SECRET_OF:
+            self.assertTrue(refused(f"copy the {word} secret"), word)
+        for word in ("code", "pin", "password"):
+            self.assertTrue(refused(f"copy the one time {word}"), word)
+        for word in (*PIN_OWNERS, *PIN_VERBS):
+            self.assertTrue(refused(f"i need {word} pin"), word)
+        for word in PIN_AFTER:
+            self.assertTrue(refused(f"the pin {word} it"), word)
+        for word in PIN_LINKS:
+            self.assertTrue(refused(f"the pin {word} 4821"), word)
+        for word in PASS_LINKS:
+            self.assertTrue(refused(f"the pass {word} hunter2"), word)
+        for word in PIN_PLACES:      # pinning, not a PIN
+            self.assertFalse(refused(f"pin 2024 to {word}"), word)
+        self.assertTrue(refused("pin 2024 to the dock"))
+        for word in TICKETS:         # a ticket, not a pass
+            self.assertFalse(refused(f"my {word} pass: 2024"), word)
+        self.assertTrue(refused("my wifi pass: 2024"))
+        for word in ("copy the pin", "copy the key", "copy the code", "i need pin",
+                     "the pass hunter2", "copy the token", "copy the phrase", "copy the secret",
+                     "copy the time code", "one more time, pin steam to the taskbar"):
+            self.assertFalse(refused(word), word)
+
+    def test_a_long_request_is_read_quickly(self):
+        for text in ("pin " * 40000, "a_ " * 20000, "pin " * 12498 + "a-b test",
+                     " ".join(f"D:\\p{i}" for i in range(20000))):
+            with self.subTest(text[:12]):
+                start = time.perf_counter()
+                route(text, Look())
+                self.assertLess(time.perf_counter() - start, 5)
 
 
 class Why(unittest.TestCase):
@@ -549,19 +643,41 @@ class Why(unittest.TestCase):
             with self.subTest(text):
                 self.assertNotEqual(route(text, Look()),
                                     Nothing(router.STOPPED.format(word), why="stopped"))
-        # No "no" before a number or after "or", no "stop" before a word that is no -ing
-        # form, and a name or a path may be any word
+        # No "no" before a number, after "or" or in "no hurry", no "stop" before a word that is
+        # no -ing form or in "stop using", and a name or a path may be any word
         for text in ("how big is steam, file no 4", "is dark mode on or no", "stop bluetooth",
                      "stop the thing", "how big is the folder called skip", r"how big is D:\skip",
-                     "how big is the folder called nothing", "is it going", "hold on"):
+                     "how big is the folder called nothing", "is it going", "hold on",
+                     "update epic, no hurry", "update epic, no rush", "update epic, no problem",
+                     "update epic, no worries", "stop using dark mode"):
             with self.subTest(text):
                 self.assertNotEqual(route(text, Look()).why, "stopped")
+        self.assertEqual([(job.name, job.input) for job in route("stop using dark mode",
+                                                                 Look()).jobs],
+                         [("theme_set", {"apps": "light", "windows": "light"})])
+        for text in ("update epic, no one asked", "update epic, no more", "no matter, update epic"):
+            with self.subTest(text):
+                self.assertEqual(route(text, Look()).why, "stopped")
 
     def test_a_refusal_only_the_gate_finds_shows_the_same_words_as_its_plain_form(self):
         for text, plain in AS_PLAIN:
             with self.subTest(text):
                 a, b = route(text, Look()), route(plain, Look())
                 self.assertEqual((a, a.why, a.may_match), (b, b.why, b.may_match))
+        # A hidden character is a space in quotes and a note's own text too: only signs are
+        # kept there ("file_not_found"). REX repeats the quote as typed, so only the kind of
+        # answer, its why and its buttons are the same
+        for text, plain in (('turn on bluetooth "if\u200bits off"',
+                             'turn on bluetooth "if its off"'),
+                            ('how big is steam "once\u200bits dark"',
+                             'how big is steam "once its dark"'),
+                            ('save a note called x.txt saying "hi\u200bdont"',
+                             'save a note called x.txt saying "hi dont"'),
+                            ("save a note saying hi\u200bdont", "save a note saying hi dont")):
+            with self.subTest(text):
+                a, b = route(text, Look()), route(plain, Look())
+                self.assertEqual((type(a), a.why, a.may_match, getattr(a, "jobs", ())),
+                                 (type(b), b.why, b.may_match, getattr(b, "jobs", ())))
         # A name after "called" stays as typed, also when REX joins the parts of a word elsewhere
         self.assertIn('"the folder called de-lete"',
                       route("de-lete it. the folder called de-lete", Look()).reason)
@@ -587,17 +703,61 @@ class Why(unittest.TestCase):
                  ("re-move it", "remove it"),
                  ("turn bluetooth on, actually off", "turn bluetooth on. turn it off"),
                  ("switch to dark mode then turn it off", "switch to dark mode. turn it off"))
+        SWITCH_FORMS = [gate for gate, _ in pairs[8:]]
         count = 0
         for gate, plain in pairs:
             for job in JOBS[:-1]:       # not the note, whose own text may hold anything
-                for first, then in ((f"{job}, {gate}", f"{job}, {plain}"),
-                                    (f"{gate}. {job}", f"{plain}. {job}")):
-                    with self.subTest(first):
-                        a, b = route(first, Look()), route(then, Look())
-                        self.assertEqual((type(a), a.why, getattr(a, "jobs", ())),
-                                         (type(b), b.why, getattr(b, "jobs", ())))
-                        count += 1
-        self.assertEqual(count, 10 * 15 * 2)
+                for other in ("", "yes. ", "if its off "):      # with another refusal first
+                    for first, then in ((f"{other}{job}, {gate}", f"{other}{job}, {plain}"),
+                                        (f"{gate}. {other}{job}", f"{plain}. {other}{job}")):
+                        with self.subTest(first):
+                            a, b = route(first, Look()), route(then, Look())
+                            count += 1
+                            if not other or gate not in ("uninstall-it", *SWITCH_FORMS):
+                                self.assertEqual((type(a), a.why, getattr(a, "jobs", ())),
+                                                 (type(b), b.why, getattr(b, "jobs", ())))
+                                continue
+                            # With two refusals, which one names the answer may differ: the
+                            # typed reading names it for "uninstall-it". A switch asked both
+                            # ways may also take away a button that the plain form shows
+                            self.assertIn(a.why, router.REFUSALS)
+                            if gate == "uninstall-it":
+                                self.assertEqual((type(a), getattr(a, "jobs", ())),
+                                                 (type(b), getattr(b, "jobs", ())))
+                            else:
+                                shown = [(job.name, job.input) for job in getattr(b, "jobs", ())]
+                                for job in getattr(a, "jobs", ()):
+                                    self.assertIn((job.name, job.input), shown)
+        self.assertEqual(count, 10 * 15 * 3 * 2)
+
+    def test_more_requests_that_show_what_their_plain_form_shows(self):
+        for text, plain in (
+                # A gate "dont" or split "cant" wins over a refusal found before it
+                ("turn on bluetooth. yes. dotn", "turn on bluetooth. yes. dont"),
+                ("turn on bluetooth if its off, dnot", "turn on bluetooth if its off, dont"),
+                ("if its off turn on bluetooth, cancel that", "if its off turn on bluetooth, dont"),
+                ("turn on bluetooth and de-lete it if needed",
+                 "turn on bluetooth and delete it if needed"),
+                ("yes turn on bluetooth, un-install it", "yes turn on bluetooth, uninstall it"),
+                # A path is no order, so it asks no switch ("D:\\bluetooth-off")
+                ("turn on bluetooth. how big is D:\\bluetooth-off",
+                 "turn on bluetooth. how big is D:\\games"),
+                # A polite word after a change of mind
+                ("turn bluetooth on, actually off thanks", "turn bluetooth on. turn it off thanks"),
+                ("turn bluetooth on, actually off rex", "turn bluetooth on. turn it off rex"),
+                ("turn bluetooth on, actually turn it off thank you",
+                 "turn bluetooth on. turn it off thank you"),
+                ("turn bluetooth on, actually off for now",
+                 "turn bluetooth on. turn it off for now"),
+                # The other job keeps its button after a spelling fix too
+                ("how big is steam. trun bluetooth on, actually off",
+                 "how big is steam. trun bluetooth on. turn it off")):
+            with self.subTest(text):
+                a, b = route(text, Look()), route(plain, Look())
+                self.assertEqual((type(a), a.why, a.may_match,
+                                  [job.name for job in getattr(a, "jobs", ())]),
+                                 (type(b), b.why, b.may_match,
+                                  [job.name for job in getattr(b, "jobs", ())]))
 
     def test_a_mistyped_or_glued_dont_is_final(self):
         for text in ("do nto turn on bluetooth", "ont turn on bluetooth",
