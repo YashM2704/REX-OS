@@ -677,7 +677,9 @@ class Work(unittest.TestCase):
         server.canary.return_value = result
         server.ask.return_value = reply()
         server.graphics.return_value = 731
+        server.check_again.return_value = "not found"
         self.register = self.enterContext(mock.patch.object(matchers.atexit, "register"))
+        self.exit = self.enterContext(mock.patch.object(matchers.os, "_exit"))
         return server
 
     def test_canary_stops_before_loading(self):
@@ -718,7 +720,28 @@ class Work(unittest.TestCase):
             self.assertFalse(server.unload.called or server.__exit__.called)
             self.register.call_args.args[0]()
             server.unload.assert_called_once_with("local")
-            self.assertTrue(server.__exit__.called)
+            self.assertEqual([name for name, _, _ in server.mock_calls[-3:]],
+                             ["unload", "check_again", "__exit__"])
+            self.exit.assert_not_called()
+
+    def test_the_words_once_more_before_the_server_stops(self):
+        for result in ("found", RuntimeError("PrivateWords731"), None):
+            with self.subTest(result=result):
+                server = self.server("not found")
+                if isinstance(result, Exception):
+                    server.check_again.side_effect = result
+                else:
+                    server.check_again.return_value = result
+                load, _, answers, _, _ = WORK["ollama"](self.data)
+                answers[0](load())
+                self.register.call_args.args[0]()
+                # The worker ends with an error, so its reply is refused.
+                self.exit.assert_called_once_with(3)
+                self.assertTrue(server.unload.called and server.__exit__.called)
+        server = self.server("found")
+        with self.assertRaises(matchers.CanaryFound):
+            WORK["ollama"](self.data)
+        server.check_again.assert_not_called()
 
     def test_failed_unload_still_closes(self):
         server = self.server("not found")

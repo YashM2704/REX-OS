@@ -477,8 +477,13 @@ Built so far for it, with no model downloaded, run or built in:
   tested only with stand-ins: no model has been loaded.
 - `bench/ollama.py` starts a server of its own for the bench, with Ollama's cloud features off.
   It first sends a made-up request and checks that it shows up neither in the server's output
-  nor in Ollama's folders. It is tested only with a stand-in: the real Ollama has not been
-  started.
+  nor in Ollama's folders, and once more before the server stops. It is tested only with a
+  stand-in: the real Ollama has not been started.
+- `bench/run.py` runs only the matchers named on its command line. Each one is scored, timed
+  and measured in fresh processes of its own. The report holds counts, fixed words and the
+  sentences' ids, never their text, with the runtime beside each number. A matcher whose
+  package or model is not on this PC is skipped, and nothing is downloaded. It has been run
+  only with stand-ins.
 
 The last part of Phase 2, a summary of what a file does, is the first part that needs a
 language model. None is chosen yet.

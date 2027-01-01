@@ -516,6 +516,17 @@ class CanaryFound(RuntimeError):
     pass
 
 
+def _last_check(server):
+    """The canary's words once more, in both pipes and both folders, before the server stops.
+    If they show up, or the check fails, end with an error: measure then refuses the reply."""
+    try:
+        clean = server.check_again() == "not found"
+    except Exception:
+        clean = False
+    if not clean:
+        os._exit(3)
+
+
 def _ollama(data):
     from bench.ollama import Server
     name = data["model"]
@@ -539,6 +550,8 @@ def _ollama(data):
         work = _work(data, load, reading=lambda loaded: server.graphics(name))
         # measure keeps the model for the final reading. Its Windows job covers a hard exit.
         cleanup = stack.pop_all()
+        # After the unload that load adds, before the server stops.
+        cleanup.callback(_last_check, server)
         atexit.register(cleanup.close)
         return work
 

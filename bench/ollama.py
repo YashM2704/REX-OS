@@ -160,6 +160,37 @@ class _Output:
             self.server.failed.set()
 
 
+class _Entry(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_ulong), ("usage", ctypes.c_ulong), ("pid", ctypes.c_ulong),
+                ("heap", ctypes.c_size_t), ("module", ctypes.c_ulong), ("threads", ctypes.c_ulong),
+                ("parent", ctypes.c_ulong), ("priority", ctypes.c_long), ("flags", ctypes.c_ulong),
+                ("name", ctypes.c_wchar * 260)]
+
+
+def processes(prefix="ollama"):
+    """The ids of the running processes whose program name starts with prefix. Only the
+    snapshot's names are read: no process is opened."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    snapshot = kernel.CreateToolhelp32Snapshot(2, 0)      # TH32CS_SNAPPROCESS
+    if snapshot in (None, ctypes.c_void_p(-1).value):
+        raise OSError
+    try:
+        entry = _Entry()
+        entry.size = ctypes.sizeof(entry)
+        found = set()
+        more = kernel.Process32FirstW(ctypes.c_void_p(snapshot), ctypes.byref(entry))
+        while more:
+            if entry.name.casefold().startswith(prefix.casefold()):
+                found.add(entry.pid)
+            more = kernel.Process32NextW(ctypes.c_void_p(snapshot), ctypes.byref(entry))
+        if ctypes.get_last_error() != 18:                  # ERROR_NO_MORE_FILES
+            raise OSError
+        return found
+    finally:
+        kernel.CloseHandle(ctypes.c_void_p(snapshot))
+
+
 def _files(folder, skip):
     # A walk that silently drops an unreadable directory could give a false pass.
     if folder.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
@@ -187,7 +218,7 @@ def _operation(method):
             self.close()
             if not isinstance(error, Exception):
                 raise
-            if method.__name__ == "canary" and self.found.is_set():
+            if method.__name__ in ("canary", "check_again") and self.found.is_set():
                 return "found"
             kind = "unknown" if isinstance(error, Unknown) else type(error).__name__
         raise RuntimeError(kind)
@@ -225,6 +256,8 @@ class Server:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             sock.bind((HOST, 0))
             self.port = sock.getsockname()[1]
+        if processes():         # the app or a server of yours: never share its folders
+            raise PermissionError
         self.logs = Path(os.environ["LOCALAPPDATA"]) / "Ollama"
         self.home = Path(os.environ["USERPROFILE"]) / ".ollama"
         pipes = _start(self.job, _command(self.program), self.port, self.stack)
@@ -240,6 +273,10 @@ class Server:
             time.sleep(.02)
         if not self._request("/api/version")["version"]:
             raise ValueError
+        # "ollama serve" must start nothing outside the job, such as the Ollama app.
+        if not processes() <= set(win32job.QueryInformationJobObject(
+                self.job, win32job.JobObjectBasicProcessIdList)):
+            raise PermissionError
         return self
 
     def close(self):
@@ -344,6 +381,20 @@ class Server:
             output.drain()
         self._remaining()
         self.checked = model
+        return "not found"
+
+    @_operation
+    def check_again(self):
+        """At the end, before the server stops: the canary's words once more, in both pipes and
+        both folders, since a clean canary shows only what was written by then."""
+        if not self.checked:
+            raise PermissionError
+        for output in self.outputs:
+            output.drain()
+        if self._on_disk():
+            self.close()
+            return "found"
+        self._remaining()
         return "not found"
 
     def _on_disk(self):

@@ -110,8 +110,11 @@ def stand_in(mode):
                     (home / "models/manifest").write_bytes(word.encode("utf-16-be"))
                 if mode == "blobs":
                     (home / "models/blobs/data").write_bytes(text.encode())
-                if mode == "late":
+                if mode in ("late", "later"):
                     self.server.word = word
+                if mode == "lingers":       # still listed at the next look after the reply
+                    self.server.loaded = self.server.unloading = True
+                    self.server.size = 0
             else:
                 if data["messages"] != MESSAGES:
                     self.send_error(400)
@@ -148,6 +151,8 @@ def stand_in(mode):
                     time.sleep(.2)
                 if mode == "removed":
                     (root / "removed").touch()
+                if mode == "later":
+                    (logs / "later.log").write_text(self.server.word)
                 self.server.loaded = bool(data["keep_alive"])
                 self.server.size = data.get("options", {}).get("size")
                 if data.get("format") == {"type": "string"}:
@@ -355,6 +360,77 @@ class LocalServer(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 server.ask("tiny", MESSAGES)
         self.ended()
+
+    def test_the_canary_waits_for_the_unload(self):
+        # So the readings before loading are taken with the model unloaded.
+        with self.server("lingers") as server:
+            self.assertEqual(server.canary("tiny"), "not found")
+            self.assertIsNone(server.graphics("tiny"))
+
+    def test_the_words_once_more_at_the_end(self):
+        with self.server() as server:
+            with self.assertRaises(RuntimeError):
+                server.check_again()
+        with self.server() as server:
+            server.canary("tiny")
+            server.ask("tiny", MESSAGES)
+            # Both pipes are read to the end, for bytes the watchers haven't read yet.
+            drain = ollama._Output.drain
+            with mock.patch.object(ollama._Output, "drain", autospec=True,
+                                   side_effect=drain) as drained:
+                self.assertEqual(server.check_again(), "not found")
+            self.assertEqual([call.args[0] for call in drained.call_args_list], server.outputs)
+            server.ask("tiny", MESSAGES)
+        with self.server() as server:
+            self.capture(server.job)
+            server.canary("tiny")
+            server.ask("tiny", MESSAGES)
+            server.found.set()          # as a pipe watcher does when it sees the words
+            self.assertEqual(server.check_again(), "found")
+            self.ended()
+        with self.server("later") as server:
+            self.handles.clear()
+            self.capture(server.job)
+            self.assertEqual(server.canary("tiny"), "not found")
+            server.ask("tiny", MESSAGES)        # only now is the word written to a log
+            self.assertEqual(server.check_again(), "found")
+            self.ended()
+            with self.assertRaises(RuntimeError):
+                server.ask("tiny", MESSAGES)
+
+    def test_an_ollama_outside_the_job(self):
+        with mock.patch.object(ollama, "processes", return_value={4}):
+            with self.assertRaisesRegex(RuntimeError, "PermissionError"):
+                with self.server():
+                    self.fail()
+        self.assertEqual(self.events(), [])         # nothing was started
+        inside = ollama.processes
+
+        def started(prefix="ollama"):       # as if "ollama serve" had started the app too
+            return inside(prefix) | ({4} if self.handles else set())
+
+        query = win32job.QueryInformationJobObject
+
+        def observe(job, kind):
+            found = query(job, kind)
+            if kind == win32job.JobObjectBasicProcessIdList and not self.handles:
+                for pid in found:
+                    handle = win32api.OpenProcess(win32con.SYNCHRONIZE, False, pid)
+                    self.addCleanup(handle.Close)
+                    self.handles.append(handle)
+            return found
+
+        with mock.patch.object(ollama, "processes", started), \
+                mock.patch.object(win32job, "QueryInformationJobObject", observe):
+            with self.assertRaisesRegex(RuntimeError, "PermissionError"):
+                with self.server():
+                    self.fail()
+        self.ended()
+
+    def test_processes_by_name(self):
+        self.assertIn(os.getpid(), ollama.processes("python"))
+        self.assertIn(os.getpid(), ollama.processes("PYTHON"))
+        self.assertEqual(ollama.processes("no such program"), set())
 
     def test_load_and_think(self):
         with self.server() as server:

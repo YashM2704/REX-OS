@@ -45,11 +45,14 @@ def run(name, data, *, mode, timeout, repeats=3):
         return {"error": type(error).__name__}
 
 
-def _start(request, timeout):
+def _start(request, timeout, module="measure"):
+    """Run bench.<module>.main() in a fresh isolated process, held in a Windows job."""
+    if module not in ("measure", "run"):
+        raise ValueError
     # The worker waits for stdin. Put it in the job before it can start any work.
     command = [sys.executable, "-I", "-B", "-c",
-               "import sys; sys.path.insert(0, sys.argv[1]); from bench import measure;"
-               " measure.main()", str(ROOT)]
+               f"import sys; sys.path.insert(0, sys.argv[1]); from bench import {module};"
+               f" {module}.main()", str(ROOT)]
     # DETACHED_PROCESS avoids charging a new console host to the worker.
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, cwd=ROOT,
