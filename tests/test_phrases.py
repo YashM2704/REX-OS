@@ -100,14 +100,46 @@ class Phrases(unittest.TestCase):
             self.check("recent_files", {"when": when}, f"files opened {when}",
                        {"first_day": "2026-12-21", "last_day": "2026-12-23"})
 
+    def test_day_limits(self):
+        for when in ("before last three days", "until 18 March", "after last weekend",
+                     "past fortnight or today", "previous two weeks except Monday",
+                     "last 48 hours or yesterday", "before March 1 to March 7"):
+            with self.subTest(when=when):
+                self.refused("recent_files", {"when": when}, f"files opened {when}",
+                             "unread_target")
+
+    def test_partial_range(self):
+        for when, first, last in (("2026-12-01 to 2026-12-05", "2026-12-01", "2026-12-05"),
+                                  ("from 10 April to 14 April", "10 April", "14 April"),
+                                  ("between 2 and 5 May", "2", "5 May"),
+                                  ("between Monday and Wednesday", "Monday", "Wednesday"),
+                                  ("Monday to Wednesday", "Monday", "Wednesday")):
+            text = f"files opened {when} xyzzy"
+            for end in (first, last):
+                with self.subTest(when=when, end=end):
+                    self.refused("recent_files", {"when": end}, text, "unread_target")
+            self.assertEqual(resolve("recent_files", {"when": when}, text, Look())[1], "")
+
+    def test_chained_dates(self):
+        # A span must not end at a date that one more link carries on from, or start at one.
+        text = "files opened 10 April to 14 April to 16 April xyzzy"
+        for when in ("10 April to 14 April", "14 April to 16 April", "14 April", "16 April"):
+            with self.subTest(when=when):
+                self.refused("recent_files", {"when": when}, text, "unread_target")
+        self.check("recent_files", {"when": "from 10 to 14 April"},
+                   "files opened from 10 to 14 April to me",
+                   {"first_day": "2026-04-10", "last_day": "2026-04-14"})
+
     def test_unread_second_date(self):
         for job, prefix, spans in (
                 ("recent_files", "files opened", {}),
                 ("changed_files", "files changed in D drive", {"folder": "D drive"})):
             with self.subTest(job=job):
                 when = "2026-12-01 to 2026-12-05"
-                self.refused(job, {**spans, "when": when}, f"{prefix} {when} xyzzy",
-                             "unread_target")
+                days = {"first_day": "2026-12-01", "last_day": "2026-12-05"}
+                if spans:
+                    days["folder"] = "D:\\"
+                self.check(job, {**spans, "when": when}, f"{prefix} {when} xyzzy", days)
                 when = "monday to wednesday"
                 days = {"first_day": "2026-12-21", "last_day": "2026-12-23"}
                 if spans:

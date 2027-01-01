@@ -253,6 +253,22 @@ Known limits of `rex.front`, the box:
 
 - The rules know the sentences that REX's author thought of. A sentence said in another way
   becomes a question or "no job fits".
+- For files opened or changed, the rules read today, yesterday, weekdays, weeks and months.
+  Use "last", "past" or "previous" with a count in digits or words from one to thirty.
+  "Last two weeks" and "past fortnight" include today and the preceding 13 days. "Last week"
+  means Monday through Sunday. "Past week" ends today. Hours include both whole days at
+  the ends of the interval. With only a date to count from, "last 24 hours" includes
+  yesterday and today. "Last weekend" means the last completed Saturday and Sunday.
+  "Over the weekend" and "at the weekend" work only on weekdays.
+- Write "18 March", "March 18", "18th March", "18 March 2026" or "2026-03-18". Without a
+  year, the latest matching date through today wins. Ranges include both dates, as in
+  "from 10 to 14 April", "between 2 and 5 May" or "2026-12-01 to 2026-12-05".
+  A year on the second date applies to both. "28 December to 2 January 2026" starts in 2025.
+- A date right after a path without quotation marks ends the path only in a request about
+  files opened or changed, as in `files changed in D:\notes 18 March`. Otherwise REX asks for
+  the quotation marks, since a folder's name can have a date in it.
+- For size questions, a name like "Paint.NET" must match an installed program in full.
+  If several share that name, choose one from the buttons.
 - A request with a word such as "don't", "do not", "not", "never", "cannot" or "without" in
   it starts nothing, even if the word is only in the text of a note. "I can't", "I cannot"
   and "I couldn't" are let through only when one of these words follows: remember, recall,

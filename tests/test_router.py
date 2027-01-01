@@ -5,7 +5,7 @@ Nothing here reads the real windows, the real programs or any file. The look-ups
 import sys
 import time
 import unittest
-from datetime import date
+from datetime import date, datetime
 from unittest import mock
 from pathlib import Path
 
@@ -57,6 +57,148 @@ class Network(Look):
 class Unclear(Look):
     def this(self, folder, only_folders=False):
         raise Unsure("Which one?", (r"C:\a", r"C:\b"))
+
+
+class Periods(unittest.TestCase):
+    def check(self, when, first, last, today=None):
+        look = Look()
+        if today:
+            look.today = lambda: today
+        for prefix, job in (("files opened ", "recent_files"),
+                            ("files changed in Downloads ", "changed_files"),
+                            ("files changed in D:\\notes ", "changed_files")):
+            with self.subTest(when=when, job=job):
+                answer = route(prefix + when, look)
+                self.assertIsInstance(answer, Job)
+                self.assertEqual(answer.name, job)
+                self.assertEqual((answer.input["first_day"], answer.input["last_day"]),
+                                 (first, last))
+
+    def test_counts(self):
+        for when, first in (("last three days", "24"), ("previous 5 days", "22"),
+                            ("past two weeks", "13"), ("past fortnight", "13"),
+                            ("last week", "14"), ("past week", "20"),
+                            ("last 24 hours", "25"), ("past 48 hours", "24")):
+            last = "2026-12-20" if when == "last week" else "2026-12-26"
+            self.check(when, "2026-12-" + first, last)
+        self.check("previous twenty one days", "2026-12-13", "2027-01-02", date(2027, 1, 2))
+        self.check("last twenty-nine days", "2026-11-28", "2026-12-26")
+        self.check("last thirty hours", "2026-12-25", "2026-12-26", datetime(2026, 12, 26, 6))
+        self.check("last thirty hours", "2026-12-24", "2026-12-26", datetime(2026, 12, 26, 5, 59))
+
+    def test_weekends(self):
+        self.check("last weekend", "2026-12-19", "2026-12-20")
+        # On a Saturday, "the weekend" is not a recent week either.
+        self.assertEqual(Look().today().weekday(), 5)
+        for when in ("over the weekend", "at the weekend"):
+            answer = route("recent files " + when, Look())
+            self.assertNotIsInstance(answer, Job)
+            self.assertFalse(getattr(answer, "jobs", ()))
+        for when in ("over the weekend", "at the weekend"):
+            self.check(when, "2026-12-26", "2026-12-27", date(2026, 12, 28))
+            for day in (26, 27):
+                look = Look()
+                look.today = lambda: date(2026, 12, day)
+                answer = route("files opened " + when, look)
+                self.assertFalse(getattr(answer, "jobs", ()))
+                self.assertNotIsInstance(answer, Job)
+
+    def test_dates(self):
+        for when in ("18 March", "March 18", "18th March", "on 18 March 2026"):
+            self.check(when, "2026-03-18", "2026-03-18")
+        self.check("29 February", "2024-02-29", "2024-02-29")
+        self.check("31 December", "2026-12-31", "2026-12-31", date(2027, 1, 2))
+        self.check("from 31 December to 2 January", "2026-12-31", "2027-01-02", date(2027, 1, 2))
+        for when in ("from 10 to 14 April", "from 10 April to 14 April"):
+            self.check(when, "2026-04-10", "2026-04-14")
+        self.check("from 1 May to 1 May", "2026-05-01", "2026-05-01")
+        self.check("between 2 and 5 May", "2026-05-02", "2026-05-05")
+        self.check("March 1 to March 7", "2026-03-01", "2026-03-07")
+        self.check("2026-12-01 to 2026-12-05", "2026-12-01", "2026-12-05")
+
+    def test_no_days(self):
+        for when in ("recently", "tonight", "this morning", "10/04", "10.04", "May", "march",
+                     "31 April", "29 February 2026", "2026-12-27", "18 March 2027",
+                     "10 April to 31 April", "2026-12-01 to 2026-12-32", "14 April to 10 April"):
+            answer = route("files opened " + when, Look())
+            self.assertNotIsInstance(answer, Job, when)
+            self.assertFalse(getattr(answer, "jobs", ()), when)
+
+    def test_shared_year(self):
+        self.check("from 10 April to 14 April 2025", "2025-04-10", "2025-04-14")
+        self.check("28 December to 2 January 2026", "2025-12-28", "2026-01-02")
+        self.check("28 December to 2 January 2025", "2024-12-28", "2025-01-02")
+        self.check("29 February to 1 March 2024", "2024-02-29", "2024-03-01")
+
+    def test_path_with_date(self):
+        self.assertEqual(route(r"how big is D:\my 18 March", Look()).question, router.QUOTE_IT)
+        # Only a word for opening or changing lets a date end a path: "file" alone does not.
+        for text in (r"is D:\my 18 March my file", r"open my file D:\my 18 March",
+                     r"my documents D:\my 18 March",
+                     # A size or the largest items would be read from a path that may go on.
+                     r"how big are files changed in D:\my 18 March",
+                     r"largest files changed in D:\my 18 March"):
+            with self.subTest(text=text):
+                answer = route(text, Look())
+                self.assertEqual(getattr(answer, "question", None), router.QUOTE_IT)
+                self.assertFalse(getattr(answer, "jobs", ()))
+        self.assertEqual(route(r"files changed in D:\my 18 March", Look()).input,
+                         {"folder": "D:\\my", "first_day": "2026-03-18", "last_day": "2026-03-18"})
+
+    def test_to_me(self):
+        self.check("from 10 to 14 April to me", "2026-04-10", "2026-04-14")
+        answer = route("files opened from 10 to 14 April to 16 April", Look())
+        self.assertEqual(answer.question, router.WHICH_DAYS)
+
+    def test_clock(self):
+        from rex import front
+        with mock.patch.object(front, "datetime") as clock:
+            for hour, first in ((2, "2026-12-26"), (1, "2026-12-25")):
+                clock.now.return_value = datetime(2026, 12, 26, hour)
+                answer = route("files opened last two hours", front.Look(None))
+                self.assertEqual(answer.input, {"first_day": first, "last_day": "2026-12-26"})
+
+    def test_dates_that_ask(self):
+        # "to" with no first day, "and" without "between", "between" without "and", and a day
+        # number before a full date: each asks which days.
+        for text in ("files opened to 18 March", "files opened 2 and 5 May",
+                     "files opened between 18 March", "files opened between 2 to 5 May",
+                     "files opened 10 to 2026-04-14"):
+            with self.subTest(text=text):
+                self.assertEqual(route(text, Look()).question, router.WHICH_DAYS)
+
+    def test_or_is_not_dropped(self):
+        # "or" is left for the question, so that one of two times is never picked silently.
+        for text in ("files or documents opened yesterday", "files opened today or yesterday"):
+            with self.subTest(text=text):
+                answer = route(text, Look())
+                self.assertNotIsInstance(answer, Job)
+                self.assertIn("or", answer.question.rsplit(":", 1)[1].replace(",", " ").split())
+
+    def test_unclear_days(self):
+        for text in ("files opened", "files opened 31 April"):
+            self.assertEqual(route(text, Look()).question,
+                             "Which days? For example: yesterday, from 10 to 14 April, "
+                             "or between Monday and Wednesday last week.")
+        self.assertTrue({"day", "week", "hour"} <= router.SPELLED)
+
+    def test_dotted_name(self):
+        programs = {8: "Paint.NET", 9: "Paint.NET Pro", 10: "notes.txt Editor"}
+        with mock.patch.dict(PROGRAMS, programs):
+            self.assertEqual(route("how big is paint.net", Look()).input, {"program_id": 8})
+            self.assertEqual(route("how big is notes.txt", Look()).question, router.WHICH_FILE)
+            PROGRAMS[11] = "Paint.NET"
+            jobs = route("how big is Paint.NET", Look()).jobs
+            self.assertEqual([job.input for job in jobs], [{"program_id": 8}, {"program_id": 11}])
+
+        class Unscanned(Look):
+            def programs(self, name):
+                raise Unsure("I have not scanned this computer yet.")
+
+        # Not scanned yet: a file's name is still a file, but a program's name waits for the scan.
+        self.assertEqual(route("how big is notes.txt", Unscanned()).question, router.WHICH_FILE)
+        self.assertEqual(route("how big is paint", Unscanned()).question,
+                         "I have not scanned this computer yet.")
 
 
 class Router(unittest.TestCase):

@@ -13,7 +13,7 @@ import difflib
 import re
 import unicodedata
 from dataclasses import dataclass, field, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from rex.capabilities import CAPABILITIES
 from rex.codes import CODE_LENGTH, CODE_LETTERS
@@ -189,13 +189,24 @@ QUOTE_IT = "Is that the whole path? If it has a space in it, put the path in quo
 DAYS = "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"
 WEEKDAY = tuple(phrase for day in DAYS for week in ("last week", "this week") for phrase in (
     f"{day} {week}", f"{day} of {week}", f"{week} {day}", f"{week} on {day}"))
+MONTHS = ("january february march april may june july august september october november "
+          "december").split()
+NUMBERS = ("one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+           "fifteen sixteen seventeen eighteen nineteen twenty").split()
+COUNTS = {word: n for n, word in enumerate(NUMBERS, 1)}
+COUNTS.update({"twenty-" + word: 20 + COUNTS[word] for word in NUMBERS[:9]})
+COUNTS["thirty"] = 30
 ASK = "ask"
+WHICH_DAYS = ("Which days? For example: yesterday, from 10 to 14 April, "
+              "or between Monday and Wednesday last week.")
 PERIODS = ("day before yesterday", "today", "yesterday", "this week", "last week", "past week",
            "this month", "last month")
 SPELLED = {word for phrases in (
     FILLER, BLUETOOTH, SWITCH, ON, OFF, ASKS, MODES, SYSTEM, EPIC, ORTHIX, UPDATE, NEWEST, INSTALL,
     PACKAGE, VERSION, SIZE, SIZE_WORDS, FREE, HERE, LANGUAGE, WRITTEN, STRUCTURE, INSIDE, FILES, USED,
-    RECENT, MOST, THINGS, WRITE, NOTE, NOTE_WORDS, CAPITALS, THIS, PLACES, DAYS, PERIODS,
+    RECENT, MOST, THINGS, WRITE, NOTE, NOTE_WORDS, CAPITALS, THIS, PLACES, DAYS, PERIODS, MONTHS,
+    COUNTS,
+    ("previous", "day", "week", "weeks", "hour", "hours", "weekend", "fortnight"),
     ("light", "dark", "last", "past", "days", "between", "until", "till"), COMPARE, BETWEEN, CANT,
     YES, MAYBE_YES,
     # Known, so that they are never "corrected" into a job. REX can't do any of these.
@@ -353,9 +364,18 @@ def _cut_path(words):
     """Is there a path without quotation marks that may go on after a space? Not if the words
     after it join it to another path: "D:\\photos or D:\\notes", "D:\\a bigger than D:\\b"."""
     for i, (a, b) in enumerate(zip(words, words[1:])):
-        if not (a.kind == "path" and not a.quoted and len(a.text) > 3 and b.kind == "word") or (
-                b.low in AFTER_PATH or re.fullmatch(r"\d{4}-\d\d-\d\d", b.low)):
+        if not (a.kind == "path" and not a.quoted and len(a.text) > 3
+                and b.kind == "word" and b.low not in AFTER_PATH):
             continue
+        # A date can follow a folder directly, but only in a request about files opened or
+        # changed: "file" alone is not enough. Keep "May" alone as part of a possible path.
+        tail = words[i + 1:i + 9]
+        text = " ".join(w.low if w.kind == "word" else "_" for w in tail)
+        if _DATES.match(text) or _count(tail) or " ".join(text.split()[:3]) in (
+                "over the weekend", "at the weekend"):
+            rest = _Rest(words)
+            if rest.take(*USED) and not rest.take(*SIZE, *MOST, *STRUCTURE, *LANGUAGE):
+                continue
         then = next((w for w in words[i + 1:i + 4] if w.kind != "word" or w.low not in JOIN_PATHS),
                     None)
         if not (then and then.kind == "path" and b.low in JOIN_PATHS):
@@ -785,15 +805,22 @@ def _size(rest, look):
             rest.drop(*SIZE_WORDS)
             return _Found(found.job, rest.left())
         return found
-    if not name or len(words) == 1 and re.search(r"\w\.\w{1,5}$", name):
+    if not name:
         return Guess(WHICH_FILE)
     if name.lower() in (*FREE, *MOST):
         return None
+    dotted = len(words) == 1 and re.search(r"\w\.\w{1,5}$", name)
     try:
         programs = look.programs(name)
     except Unsure as unsure:
+        if dotted:
+            return Guess(WHICH_FILE)
         rest.named += words
         return Guess(unsure.question)
+    if dotted:
+        programs = [(i, full) for i, full in programs if full.casefold() == name.casefold()]
+        if not programs:
+            return Guess(WHICH_FILE)
     if programs:
         rest.named += words
     jobs = tuple(Job("program_size", {"program_id": number}, f"Measure how big {full} is")
@@ -869,21 +896,109 @@ def _structure(rest, look):
     return found or _ask_which(rest)
 
 
+_MONTH = "(?:" + "|".join(MONTHS) + ")"
+_NUMBER = r"\d{1,2}(?:st|nd|rd|th)?"
+_DATE = rf"(?:\d{{4}}-\d\d-\d\d|(?:{_NUMBER} {_MONTH}|{_MONTH} {_NUMBER})(?: \d{{4}})?)"
+_DATES = re.compile(rf"(?<!\S)(between )?(?:({_DATE}|{_NUMBER}) (to|and) )?({_DATE})(?!\S)")
+
+
+def _calendar_day(text, today, end=None):
+    if "-" in text:
+        return date.fromisoformat(text)
+    a, b, *year = text.split()
+    if a in MONTHS:
+        a, b = b, a
+    day, month = int(re.match(r"\d+", a)[0]), MONTHS.index(b) + 1
+    if year:
+        return date(int(year[0]), month, day)
+    if end:
+        return date(end.year - (month > end.month), month, day)
+    # A leap day can be eight years back across a century.
+    for y in range(today.year, today.year - 9, -1):
+        try:
+            found = date(y, month, day)
+        except ValueError:
+            continue
+        if found <= today:
+            return found
+    raise ValueError
+
+
+def _dates(rest, today):
+    # One token per word, so a path, a quotation or a gap cannot join two dates.
+    text = " ".join(w.low if w.kind == "word" else "_" for w in rest.words)
+    match = _DATES.search(text)
+    if not match:
+        return None
+    between, first, link, last = match.groups()
+    start = text.count(" ", 0, match.start())
+    end = start + len(match[0].split())
+    before = rest.words[start - 1].low if start else None
+    if _DATES.search(text, match.end()) or before == "to":
+        return ASK
+    if bool(between) != (link == "and"):
+        return ASK
+    if first and re.fullmatch(_NUMBER, first):
+        # "10 to 14 April" shares the month and any year.
+        if not re.fullmatch(_NUMBER, last.split()[0]):
+            return ASK
+        first += " " + last.split(" ", 1)[1]
+    try:
+        b = _calendar_day(last, today)
+        shared = b if "-" in last or len(last.split()) == 3 else None
+        a = _calendar_day(first, today, shared) if first else b
+    except ValueError:
+        return ASK
+    if a > b or b > today:
+        return ASK
+    if link and before == "from":
+        start -= 1
+    rest.words[start:end] = [_GAP]
+    return a, b
+
+
+def _count(words):
+    """A count at the start of these words, its unit and how many words it took."""
+    if len(words) < 3 or words[0].low not in ("last", "past", "previous"):
+        return None
+    number, unit = words[1].low, words[2].low
+    length = 3
+    if number == "twenty" and unit in NUMBERS[:9] and len(words) >= 4:
+        number, unit, length = "twenty-" + unit, words[3].low, 4
+    amount = int(number) if re.fullmatch(r"[1-9]\d{0,2}", number) else COUNTS.get(number)
+    if amount and unit in ("day", "days", "week", "weeks", "hour", "hours") and all(
+            w.kind == "word" for w in words[:length]):
+        return amount, unit, length
+    return None
+
+
 def _period(rest, today):
     """(first day, last day) that the words name, or None. Both days count."""
+    now = today if isinstance(today, datetime) else None
+    if now:
+        today = now.date()
+    if dates := _dates(rest, today):
+        return dates
+    weekend = rest.take("last weekend", "over the weekend", "at the weekend")
+    if weekend:
+        if weekend != "last weekend" and today.weekday() >= 5:
+            return None
+        sunday = today - timedelta(days=today.weekday() + 1)
+        return sunday - timedelta(days=1), sunday
+    if rest.take("past fortnight", "last fortnight"):
+        return today - timedelta(days=13), today
     for i in range(len(rest.words) - 2):
-        a, n, b = rest.words[i:i + 3]
-        if a.low in ("last", "past") and re.fullmatch(r"[1-9]\d{0,2}", n.low) and b.low == "days":
-            rest.words[i:i + 3] = [_GAP]
-            return today - timedelta(days=int(n.low) - 1), today
-    for i, word in enumerate(rest.words):
-        if re.fullmatch(r"\d{4}-\d\d-\d\d", word.low):
-            try:
-                day = date.fromisoformat(word.low)
-            except ValueError:
-                return None
-            rest.words[i] = _GAP
-            return day, day
+        count = _count(rest.words[i:i + 4])
+        if not count:
+            continue
+        amount, unit, length = count
+        rest.words[i:i + length] = [_GAP]
+        if unit.startswith("hour"):
+            # With only a date, count back from midnight: 24 hours includes yesterday and today.
+            start = (now or datetime.combine(today, datetime.min.time())) - timedelta(hours=amount)
+            return start.date(), today
+        days = amount * 7 if unit.startswith("week") else amount
+        return today - timedelta(days=days - 1), today
     if days := _weekdays(rest, today):
         return days
     name = rest.take(*PERIODS)
@@ -942,25 +1057,24 @@ def _weekdays(rest, today):
 
 
 def _recent(rest, look):
-    today = look.today()
+    now = look.today()
+    today = now.date() if isinstance(now, datetime) else now
     used, recent = rest.take(*USED), rest.take(*RECENT)
+    period = _period(rest, now)
     start = rest.take("since", "from")
-    period = _period(rest, today)
     if period == ASK:
-        return Guess("Which days? Name the first one first, for example: between Monday and"
-                     " Wednesday last week.") if used or _Rest(rest.words).take(*FILES) else None
+        return Guess(WHICH_DAYS) if used or _Rest(rest.words).take(*FILES) else None
     # "My recent files and files I opened on Monday": two times, so ask which. But "recent files
     # since Monday" is one time.
     two = period and recent and not start and any(w.low == "and" for w in rest.words)
     more = [(today - timedelta(days=6), today)] if two else []
-    if not period and recent:
+    if not period and recent == "recent" and "weekend" not in rest.any:
         period = today - timedelta(days=6), today
     if not period:
         noun = rest.take(*FILES)
         rest.drop(*ASKS, *USED, "last")
         ask = noun and used and not rest.has_path() and not rest.left()
-        return Guess("From when? For example: today, last week, last 7 days, or 2026-12-14."
-                     ) if ask else None
+        return Guess(WHICH_DAYS) if ask else None
     folders, question = (None,), None
     copy = _Rest(rest.words)
     if copy.path() or copy.take(*FILES) or used:    # so it is about files
@@ -970,7 +1084,7 @@ def _recent(rest, look):
             folders, question = unsure.options, unsure.question
     if not (rest.take(*FILES) or used):
         return None
-    rest.drop(*ASKS, *USED, *FILES, "folder", "during", "and")
+    rest.drop(*(ask for ask in ASKS if ask != "or"), *USED, *FILES, "folder", "during", "and")
     periods = list(dict.fromkeys([period, *more]))
     if len(periods) > 1:
         question = question or "You named more than one time. Which one?"

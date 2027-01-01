@@ -36,7 +36,7 @@ import time
 import tkinter as tk
 from contextlib import closing
 from ctypes import wintypes
-from datetime import date
+from datetime import datetime
 
 import win32con
 import win32gui
@@ -240,7 +240,7 @@ class Look:
         self.hwnd, self.found = hwnd, None
 
     def today(self):
-        return date.today()
+        return datetime.now()
 
     def folder(self, name):
         return files.known_folder(name)

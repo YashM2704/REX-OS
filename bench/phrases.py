@@ -26,6 +26,11 @@ PHRASES = {
 }
 VALUES = {"state": ("on", "off"), "mode": ("light", "dark")}
 DAY_LINKS = {"before", "until", "till", "after", "or", "except"}
+DAY = rf"(?:{router._DATE}|{'|'.join(router.DAYS)})"
+# Every two days with a link between them, overlapping ones too: in "10 April to 14 April to
+# 16 April", both "10 April to 14 April" and "14 April to 16 April".
+RANGES = re.compile(rf"(?=(\b(?:{DAY}|{router._NUMBER}) (?:to|and|until|till|-) {DAY}\b))".replace(
+    " ", r"\s+"), re.I)
 SWITCH_WORDS = {"on": router.ON, "off": router.OFF, "light": ("light",), "dark": ("dark",)}
 # Read only when the text has neither "light" nor "dark": "this white screen, make it dark".
 COLOUR_WORDS = {"light": ("white",), "dark": ("black",)}
@@ -143,15 +148,21 @@ def resolve(job, spans, text, look, *, routed=None):
         if blank not in VALUES and route(value).why in router.REFUSALS:
             return None, "refused"
     answer = route(filled)
+    if "when" in spans:
+        when = spans["when"]
+        match = _standalone(when, text)
+        start, end = match.end() - len(when), match.end()
+        for pair in RANGES.finditer(text):
+            first, last = pair.span(1)
+            if first < start < last or first < end < last:
+                return None, "unread_target"
     found, reason = _one(answer, job)
     if not found:
         return None, reason
     if "when" in spans:
         # A shorter span must not hide a modifier immediately beside it.
-        when = spans["when"]
-        match = _standalone(when, text)
-        before = text[:match.end() - len(when)].split()
-        after = text[match.end():].split()
+        before = text[:start].split()
+        after = text[end:].split()
         if any(w.casefold() in DAY_LINKS for w in before[-1:] + after[:1]):
             return None, "unread_target"
         # The displayed question can omit words. Check what the day rule consumed.
