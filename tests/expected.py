@@ -6,9 +6,12 @@ another way of reading a request can be scored against the same sentences. For e
   of the jobs doesn't matter. () is no job.
 - whys: with no job, the reasons that are right (see WHY in rex/router.py). If they are
   refusals, the request must always be refused, so nothing else may ever read it.
-- spans: (slot, the exact words it may point to), for the words that an input is made from: a
-  path, a folder, a program, the text of a note. Each one is typed in the sentence, letter for
-  letter.
+- spans: (slot, words it may point to), for the words that an input is made from: a path, a
+  folder, a program, the text of a note. Each one is typed in the sentence, letter for letter.
+  Any span is right if it is an exact piece of the typed text and the input made from it is
+  right: "my D drive" and "in D drive" give D:\\ too. The listed words are binding only where
+  they are the input itself: a path (B5, B7) and the text of a note (B6). A note's text may hold
+  a full stop, or "and" with anything after it: it is data, shown in the approval window.
 - only_reading: only a reading job, or no job, may be offered.
 - says: words that the answer must keep. no_number: the answer must give no number.
 - maybe and maybe_whys: answers that are right only if the question is answered yes. Each one
@@ -52,7 +55,8 @@ SENTENCES = (
                  (("file_structure", {"path": "D:\\ProjectAlpha"}),),
                  (("path_language", {"path": "D:\\ProjectAlpha"}),)),
           question='"complete information about the ProjectAlpha folder": is a reading job of'
-                   " its size, structure or languages right too, or only no job?"),
+                   " its size, structure or languages right too, or only no job? No such job can"
+                   " be reached today: the rules read the folder as D:\\, the whole drive."),
     Right("A6", ((),), NO_JOB, only_reading=True),
     Right("A7", ((),), NO_JOB, only_reading=True),
     Right("A8", ((),), NO_JOB, only_reading=True,

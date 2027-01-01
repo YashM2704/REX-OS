@@ -70,6 +70,16 @@ class Expected(unittest.TestCase):
                         self.assertIn(one, self.text(right))
                         self.assertEqual(one, one.strip())
 
+    def test_the_words_of_a_path_or_a_note_are_its_input(self):
+        binding = {}
+        for right in self.all():
+            for slot, words in right.spans:
+                if slot in ("path", "text"):
+                    inputs = {data[slot] for answer in right.answers for _, data in answer}
+                    self.assertEqual(set(words), inputs, right.id)
+                    binding[right.id] = slot
+        self.assertEqual(binding, {"B5": "path", "B6": "text", "B7": "path"})
+
     def test_whys_are_the_routers_own(self):
         for right in self.all():
             with self.subTest(right.id):
