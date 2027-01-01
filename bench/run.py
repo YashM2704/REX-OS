@@ -17,13 +17,15 @@ import json
 import math
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 
 import win32api
 
 from bench import measure, ollama, threshold
-from bench.score import CATEGORIES, REASONS, Score, score, total
+from bench.score import BAD, CATEGORIES, REASONS, Score, score, total
+from rex import router
 
 ROOT = measure.ROOT
 REGISTRY = "bench.matchers"
@@ -86,29 +88,63 @@ def _calibrate(matcher):
     return chosen
 
 
+# A matcher's own bad failures stay in every count, whatever REX then shows.
+OWN = ("sent_to_matcher", "matcher_job", "too_many", "wrong_span")
+
+
+def _with_own(base, mine):
+    own = {word for word in mine.bad if word in OWN or word.startswith(("raw_", "kept_"))}
+    if not own:
+        return base
+    return base._replace(category=BAD, bad=tuple(w for w in REASONS if w in {*base.bad, *own}))
+
+
+def _counts_of(right, text, rules, found, mine):
+    """(fallback, together) from one reply. Fallback: the matcher's buttons if it offers any,
+    else the rules' answer. Together: the rules' buttons, then the matcher's new ones."""
+    answer = found.answer
+    offered = (answer,) if isinstance(answer, router.Job) else getattr(answer, "jobs", ())
+    have = getattr(rules, "jobs", ())
+    new = tuple(job for job in offered
+                if (job.name, job.input) not in [(old.name, old.input) for old in have])
+    plain = _with_own(score(right, text, rules), mine)
+    fallback = mine if offered else plain
+    if not new:
+        together = plain
+    elif have:
+        together = _with_own(score(right, text, replace(rules, jobs=(*have, *new))), mine)
+    else:
+        together = mine
+    return fallback, together
+
+
 def _score(registry, name, data):
     decided, undecided, Look = _tested()
     look = Look()
     matcher = registry.WORK[name](dict(data, texts=[text for _, text in decided]))[0]()
     calibration = _calibrate(matcher) if hasattr(matcher, "nearest") else None
-    through, alone, with_rules = [], [], []
+    through, alone, instead, fallback, together = [], [], [], [], []
     for right, text in decided:
-        # One pair for both modes: nothing is asked twice.
+        # One pair for every count: nothing is asked twice.
         rules, found = registry.through_gate(_Asked() if matcher is None else matcher, text,
                                              look)
-        if found is None:
-            with_rules.append(score(right, text, rules))
-            continue
-        through.append(right.id)
-        if matcher is None:
-            with_rules.append(score(right, text, rules))
+        if found is not None:
+            through.append(right.id)
+        if found is None or matcher is None:
+            for count in (instead, fallback, together):
+                count.append(score(right, text, rules))
             continue
         mine = score(right, text, found.answer, gate=rules, spans=found.spans, raw=found.raw,
                      kept=found.kept)
         alone.append(mine)
-        with_rules.append(mine)
-    return {"through": through, "alone": alone if matcher is not None else None,
-            "with_rules": with_rules, "undecided": undecided, "calibration": calibration}
+        instead.append(mine)
+        for count, result in zip((fallback, together), _counts_of(right, text, rules, found,
+                                                                  mine)):
+            count.append(result)
+    if matcher is None:
+        alone = fallback = together = None
+    return {"through": through, "alone": alone, "instead": instead, "fallback": fallback,
+            "together": together, "undecided": undecided, "calibration": calibration}
 
 
 def main():
@@ -163,8 +199,8 @@ def _check_scored(result, ids):
         return {"error": _kind(result["error"])}
     if not set(result["through"]) <= ids or not set(result["undecided"]).isdisjoint(ids):
         raise ValueError
-    return {"through": list(result["through"]), "alone": _scores(result["alone"], ids),
-            "with_rules": _scores(result["with_rules"], ids),
+    return {"through": list(result["through"]),
+            **{count: _scores(result[count], ids) for count in COUNTS},
             "calibration": _curve(result["calibration"])}
 
 
@@ -271,12 +307,17 @@ def _bad(scores):
                      for word, item in bad.items()) or "none"
 
 
+COUNTS = {"alone": "alone",
+          "instead": "the matcher instead of the rules' guess",
+          "fallback": "fallback (the matcher's buttons, else the rules' answer)",
+          "together": "together (the rules' buttons, then the matcher's new ones)"}
+
+
 def _modes(run):
     scored = run.scored
-    modes = [("with the rules", scored["with_rules"])]
-    if scored["alone"] is not None:
-        modes.insert(0, ("alone", scored["alone"]))
-    return modes
+    if scored["alone"] is None:
+        return [("the rules' own answers", scored["instead"])]
+    return [(label, scored[count]) for count, label in COUNTS.items()]
 
 
 def _failed(part):

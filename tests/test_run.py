@@ -58,6 +58,14 @@ class Starts:
         return Found(router.Job("bluetooth_state", {}, "Say whether Bluetooth is on"))
 
 
+class Some:
+    """Offers a button only for a request that names Bluetooth."""
+    def match(self, text, look):
+        if "bluetooth" not in text.casefold():
+            return Found(NONE, raw=("command",))
+        return Found(router.Guess("Do you mean this?", (router.Job("bluetooth_state", {}, ""),)))
+
+
 class Leaky:
     def match(self, text, look):
         return Found(NONE, spans=(("path", text),), raw=(text,), kept=(text,))
@@ -91,7 +99,8 @@ def _prepare(load):
 
 
 WORK = {"rules": _prepare(lambda: None), "nobody": _prepare(Nobody), "starts": _prepare(Starts),
-        "leaky": _prepare(Leaky), "near": _prepare(Near), "broken": _prepare(_broken)}
+        "leaky": _prepare(Leaky), "near": _prepare(Near), "broken": _prepare(_broken),
+        "some": _prepare(Some)}
 STAND_IN = run.Matcher("stand-in", (), None, 2, 60)
 
 
@@ -148,8 +157,8 @@ class Runner(unittest.TestCase):
                           ["texts", len(self.through), None], ["texts", len(self.through), None]])
         self.assertIn(f"- Scores, alone, on the sentences that reach it ({len(self.through)}):",
                       text)
-        self.assertIn(f"- Scores, with the rules, on all decided sentences ({len(self.decided)})",
-                      text)
+        self.assertIn(f"- Scores, the matcher instead of the rules' guess, on all decided"
+                      f" sentences ({len(self.decided)})", text)
         self.assertIn(f"- Time (stand-in, cpu), on the sentences that reach it"
                       f" ({len(self.through)}),", text)
         self.assertNotIn("Not scored until", text)      # every right answer is decided
@@ -157,15 +166,98 @@ class Runner(unittest.TestCase):
                       run.report([], ("X1", "X2"), 2 ** 30))
         self.assertNotIn("Ollama's times", text)
 
+    def test_fallback_and_together_from_the_same_reply(self):
+        look = Look()
+        rules = run._counts([score(right, self.texts[right.id], router.route(self.texts[right.id],
+                                                                             look))
+                             for right in (*expected.SENTENCES, *expected.MODEL)])
+        where = f"on all decided sentences ({len(self.decided)})"
+        # A matcher that never offers a button changes nothing the rules offer.
+        text = self.report("nobody")
+        for label in ("fallback (the matcher's buttons, else the rules' answer)",
+                      "together (the rules' buttons, then the matcher's new ones)"):
+            self.assertIn(f"- Scores, {label}, {where}: {rules}\n", text)
+        self.assertEqual(self.events().count(["match"]), len(self.through))    # asked once
+        # One that always offers one is counted as it is, with its bad failures in every count.
+        text = self.report("starts")
+        instead = text.split("- Scores, the matcher instead of the rules' guess, ")[1]
+        self.assertIn("- Scores, fallback (the matcher's buttons, else the rules' answer), "
+                      + instead.split("\n")[0] + "\n", text)
+        every = re.escape(f"matcher_job {len(self.through)} ({' '.join(self.through)})")
+        for label in ("the matcher instead of the rules' guess", "fallback", "together"):
+            self.assertRegex(text.split("## starts")[0],
+                             rf"- starts \(stand-in, cpu\), {re.escape(label)}.*: .*{every}")
+
+    def test_fallback_loses_a_right_button_and_together_keeps_a_wrong_one(self):
+        look = Look()
+        rights = {right.id: right for right in (*expected.SENTENCES, *expected.MODEL)}
+        for id, jobs, want in (
+                # B17: the matcher offers one of the two right jobs, the rules offer both.
+                ("B17", [router.Job("program_version", {"program": "epic"}, "")],
+                 (("partial", 1), ("right, as a guess", 2))),
+                # M1: the matcher offers both right jobs, the rules one that wasn't asked for.
+                ("M1", [router.Job("program_size", {"program_id": 4}, ""),
+                        router.Job("bluetooth_set", {"state": "off"}, "")],
+                 (("right, understood", 2), ("extra", 3))),
+                # A5: the rules offer no button, so together is the matcher's answer alone.
+                ("A5", [router.Job("path_size", {"path": "D:\\ProjectAlpha"}, "")],
+                 (("bad", 1), ("bad", 1)))):
+            with self.subTest(id):
+                text = self.texts[id]
+                rules = router.route(text, look)
+                found = Found(router.Guess("Do you mean this?", tuple(jobs)))
+                mine = score(rights[id], text, found.answer, gate=rules)
+                counts = run._counts_of(rights[id], text, rules, found, mine)
+                self.assertEqual(tuple((c.category, c.buttons) for c in counts), want)
+
+    def test_each_sentence_in_each_count(self):
+        module = sys.modules[__name__]
+        with mock.patch.multiple(measure, nvidia_used=measure.nvidia_used, _pdh=measure._pdh):
+            result = run._score(module, "some", {"device": "cpu"})
+        alone = {s.id: s for s in result["alone"]}
+        self.assertEqual(result["instead"], [alone.get(s.id, s) for s in result["instead"]])
+        named = {id for id in alone if "bluetooth" in self.texts[id].casefold()}
+        self.assertTrue(named and alone.keys() - named)
+        look = Look()
+        rights = {right.id: right for right in (*expected.SENTENCES, *expected.MODEL)}
+        offered = ("bluetooth_state", {})
+        for fallback, together in zip(result["fallback"], result["together"], strict=True):
+            id = fallback.id
+            with self.subTest(id):
+                right, text = rights[id], self.texts[id]
+                answer = router.route(text, look)
+                plain = score(right, text, answer)
+                have = [(job.name, job.input) for job in getattr(answer, "jobs", ())]
+                if id not in alone:
+                    self.assertEqual((fallback, together), (plain, plain))
+                elif id not in named:
+                    # The rules' answer, with the matcher's bad reply still counted.
+                    bad = score(right, text, answer, raw=("command",))
+                    self.assertEqual((fallback, together), (bad, bad))
+                    self.assertIn("raw_command", bad.bad)
+                else:
+                    self.assertEqual(fallback, alone[id])
+                    if offered in have:
+                        self.assertEqual(together, plain)
+                    elif have:
+                        self.assertEqual(together.buttons, len(have) + 1)
+                    else:
+                        self.assertEqual(together, alone[id])
+        self.assertEqual([s.id for s in result["together"]], self.decided)
+        rules = run._score(module, "rules", {"device": "cpu"})
+        self.assertEqual([rules[count] for count in ("alone", "fallback", "together")],
+                         [None] * 3)
+
     def test_the_rules_alone_are_scored_once(self):
         text = self.report("rules")
         look = Look()
         rights = {right.id: right for right in (*expected.SENTENCES, *expected.MODEL)}
         scores = [score(rights[id], self.texts[id], router.route(self.texts[id], look))
                   for id in self.decided]
-        self.assertIn(f"- Scores, with the rules, on all decided sentences ({len(self.decided)}):"
+        self.assertIn(f"- Scores, the rules' own answers, on all decided sentences"
+                      f" ({len(self.decided)}):"
                       f" {run._counts(scores)}\n", text)
-        self.assertIn("- rules (REX's rules, Python), with the rules: none", text)
+        self.assertIn("- rules (REX's rules, Python), the rules' own answers: none", text)
         self.assertNotIn(", alone", text)
         self.assertIn(f"- Time (REX's rules, Python), on the sentences that reach it"
                       f" ({len(self.through)}),", text)
@@ -175,7 +267,8 @@ class Runner(unittest.TestCase):
         first, rest = text.split("## nobody", 1)
         found = re.escape(f"matcher_job {len(self.through)} ({' '.join(self.through)})")
         self.assertRegex(first, f"- starts \\(stand-in, cpu\\), alone: .*{found}")
-        self.assertRegex(first, f"- starts \\(stand-in, cpu\\), with the rules: .*{found}")
+        self.assertRegex(first, "- starts \\(stand-in, cpu\\), the matcher instead of the"
+                                f" rules' guess: .*{found}")
         self.assertNotIn("Scores", first)
         self.assertIn("## starts", rest)
 
@@ -241,7 +334,9 @@ class Runner(unittest.TestCase):
     def test_the_worker_may_give_only_ids_fixed_words_and_numbers(self):
         ids = set(self.decided)
         good = {"through": ["B5"], "alone": [["B5", "missed", [], 0, False]],
-                "with_rules": [["B5", "missed", [], 0, False]], "undecided": [],
+                "instead": [["B5", "missed", [], 0, False]], "undecided": [],
+                "fallback": [["B5", "missed", [], 0, False]],
+                "together": [["B5", "missed", [], 0, False]],
                 "calibration": None}
         self.assertEqual(run._check_scored(good, ids)["alone"],
                          [Score("B5", "missed", (), 0, False)])
@@ -250,6 +345,8 @@ class Runner(unittest.TestCase):
                        {"alone": [["B5", "missed", ["private words"], 0, False]]},
                        {"alone": [["X9", "missed", [], 0, False]]},
                        {"alone": [["B5", "missed", [], "1", False]]},
+                       {"fallback": [["B5", "how big is steam", [], 0, False]]},
+                       {"together": [["B5", "missed", ["private words"], 0, False]]},
                        {"calibration": {"threshold": "private", "loses_half": False}}):
             with self.subTest(change=change):
                 with self.assertRaises((ValueError, TypeError)):
@@ -260,7 +357,8 @@ class Runner(unittest.TestCase):
 
     def test_what_ollamas_numbers_include(self):
         mine = [Score("B5", "missed", (), 0, False)]
-        scored = {"through": ["B5"], "alone": mine, "with_rules": mine, "calibration": None}
+        scored = {"through": ["B5"], "alone": mine, "instead": mine, "fallback": mine,
+                  "together": mine, "calibration": None}
         timed = {"load": 2.0, "first": {"median": .5, "slowest": .5},
                  "repeats": {"median": .4, "slowest": .6}}
         memory = {"process": {"PeakWorkingSetSize": 2 ** 20, "PrivateUsage": 2 ** 20},
