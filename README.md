@@ -490,6 +490,11 @@ Built so far for it, with no model built in:
 - `bench/examples.py` holds example requests for each job and for no job. `bench/leaks.py`
   keeps them apart from the test sentences. `bench/threshold.py` sets the threshold on a
   quarter of them, kept apart, by a rule fixed before any model is run.
+- `bench/spelling.py` checks a set of misspelled requests, `tests/spelling.py`, and turns each
+  one into its right answer for the score. The words of an answer must stand in the request
+  exactly, and an answer that the rules can't read is refused. The leak check keeps the
+  examples apart from the set too. The set is not in the repository yet, so nothing from it is
+  scored.
 - `bench/matchers.py` holds the two other ways of reading a request: the nearest example
   request, and a local language model asked for a fixed JSON shape. Through Ollama the shape
   is also sent as the reply's required format; through transformers it is only described in
