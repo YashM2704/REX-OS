@@ -460,8 +460,10 @@ The last column says what of each part is built today.
 It will be used only for sentences that the fixed rules don't understand. Two or three models
 will be tested on the same sentences first.
 Built so far for it: each answer records why it was given, `tests/expected.py` lists the right
-answers for the 32 test sentences, and `bench/measure.py` times a job and reads its memory in
-a fresh process. No model is downloaded, run or built in.
+answers for the 32 test sentences, `bench/measure.py` times a job and reads its memory in a
+fresh process, and `bench/phrases.py` puts the words that a model points to into one fixed
+sentence for each job, so that the rules, not the model, give the job's input. No model is
+downloaded, run or built in.
 
 The last part of Phase 2, a summary of what a file does, is the first part that needs a
 language model. None is chosen yet.
