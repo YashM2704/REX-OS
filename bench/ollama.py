@@ -24,6 +24,7 @@ import win32pipe
 import win32process
 
 HOST = "127.0.0.1"
+LOOPBACK = int.from_bytes(socket.inet_aton(HOST), "little")
 LIMIT = 1 << 20
 BLOCK = 64 << 10
 OFFLINE = re.compile(rb'Ollama cloud disabled: true"?\r?\n')
@@ -92,11 +93,10 @@ def _owners(port, client=0):
         raise OSError
     count = ctypes.c_ulong.from_buffer(data).value
     rows = ((ctypes.c_ulong * 6) * count).from_buffer(data, 4)
-    local = int.from_bytes(socket.inet_aton(HOST), "little")
     state = 5 if client else 2  # ESTABLISHED or LISTEN
-    return {pid for status, address, number, remote, other, pid in rows
-            if status == state and address in (0, local) and number & 0xffff == socket.htons(port)
-            and (not client or (remote == local and other & 0xffff == socket.htons(client)))}
+    return {(pid, address) for status, address, number, remote, other, pid in rows
+            if status == state and number & 0xffff == socket.htons(port)
+            and (not client or (remote == LOOPBACK and other & 0xffff == socket.htons(client)))}
 
 
 class _Local(urllib.request.HTTPHandler):
@@ -307,7 +307,8 @@ class Server:
         owners = _owners(self.port, client)
         members = win32job.QueryInformationJobObject(
             self.job, win32job.JobObjectBasicProcessIdList)
-        if not self.offline.is_set() or not owners or not owners.issubset(members):
+        allowed = {(pid, LOOPBACK) for pid in members}
+        if not self.offline.is_set() or not owners or not owners.issubset(allowed):
             raise PermissionError
 
     def _request(self, path, body=None):
@@ -369,17 +370,21 @@ class Server:
 
         Return 'found' or 'not found'. An unreadable file raises an error (unknown).
         """
+        from bench.matchers import PROMPT, SCHEMA
         self.checked = None
-        self._local(model)
+        user = {"role": "user", "content": " ".join(self.markers)}
+        system = {"role": "system", "content": PROMPT}
         self._empty()
-        self._chat(model, [{"role": "user", "content": " ".join(self.markers)}], options=options)
-        self._empty()
-        if self._on_disk():
-            self.close()
-            return "found"
-        for output in self.outputs:
-            output.drain()
-        self._remaining()
+        for messages, schema, think in (([user], None, None), ([system, user], SCHEMA, False)):
+            self._local(model)
+            self._chat(model, messages, schema, options, think=think)
+            self._empty()
+            if self._on_disk():
+                self.close()
+                return "found"
+            for output in self.outputs:
+                output.drain()
+            self._remaining()
         self.checked = model
         return "not found"
 

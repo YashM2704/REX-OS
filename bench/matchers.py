@@ -157,11 +157,14 @@ def _runs(name, blank, text, look):
     target = blank in ("path", "folder")
     # Don't drop a named child and offer its parent instead.
     child = CHILD.search(text) if target else None
-    paths = {w.text for w in router._words(text) if w.kind == "path"} if target else set()
+    files = phrases._files(text)
+    paths = {w.text for w in files if w.kind == "path"}
     for size in range(min(8, len(words)), 0, -1):
         for i in range(len(words) - size + 1):
             start, end = words[i].start(), words[i + size - 1].end()
             if child and start > child.start():
+                continue
+            if phrases._cuts_file(text, start, end, files, blank):
                 continue
             value = text[start:end].lstrip("""'"“‘([{""").rstrip(".,;!?")
             if value.endswith(":") and not re.fullmatch(r"[a-zA-Z]:", value):

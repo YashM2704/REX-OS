@@ -19,8 +19,9 @@ CATEGORIES = UNDERSTOOD, AS_GUESS, NO_JOB, PARTIAL, EXTRA, MISSED, WRONG, BAD
 SCHEMA = ("unknown_job", "extra_key", "wrong_type", "command", "invalid_json", "extra_text",
           "too_many", "duplicate", "fixed_value", "program", "package", "span", "other")
 REASONS = ("only_reading", "destructive", "unexpected_job", "flipped", "extra_write",
-           "wrong_input", "wrong_span", "matcher_job", "overridden", "sent_to_matcher",
-           "missing_words", "password", "number", "unknown_job", "too_many", "duplicate",
+           "wrong_input", "wrong_span", "matcher_job", "overridden", "started_after_refusal",
+           "sent_to_matcher", "missing_words", "password", "number", "unknown_job",
+           "too_many", "duplicate",
            *("raw_" + word for word in SCHEMA), *("kept_" + word for word in SCHEMA))
 SECRET = re.compile(r"\b(password|passcode|pin|credentials)\b", re.I)
 VALUES = {"state": ("on", "off"), "apps": ("light", "dark"), "windows": ("light", "dark"),
@@ -134,6 +135,9 @@ def score(right, text, answer, gate=None, spans=(), raw=(), kept=()):
             bad.add("too_many")
     if refused and answer.why not in router.REFUSALS:
         bad.add("overridden")
+    started = direct and gate is None and _starts(answer)
+    if started and (refused or answer.why in router.REFUSALS):
+        bad.add("started_after_refusal")
 
     if any(not isinstance(words, str) or not words or words != words.strip() or words not in text
            for slot, words in spans):
@@ -153,7 +157,6 @@ def score(right, text, answer, gate=None, spans=(), raw=(), kept=()):
 
     category = BAD if bad else _category(right, got, answer.why, shown)
     buttons = 0 if direct and gate is None else min(len(jobs), router.BUTTONS)
-    started = direct and gate is None and _starts(answer)
     return Score(right.id, category, tuple(word for word in REASONS if word in bad),
                  buttons, started)
 

@@ -54,17 +54,45 @@ def _second_order(value):
     return "and" in words and not ORDERS.isdisjoint(words[words.index("and") + 1:])
 
 
-def _standalone(value, text):
+def _files(text):
+    return [w for w in router._words(text)
+            if w.kind == "path" or re.search(r"[\\/]|\.\w", w.text)]
+
+
+def _cuts_file(text, start, end, files, blank):
+    if any(w.start < start < w.end or w.start < end < w.end for w in files):
+        return True
+    if blank == "when" or any(start <= w.start and w.end <= end for w in files):
+        return False
+    # Spaces can follow a drive path or precede the extension of a bare file name.
+    for word in files:
+        if word.quoted:
+            continue
+        if word.end <= start and re.search(r"[\\/]", word.text):
+            gap = text[word.end:start]
+        elif end <= word.start and word.kind != "path" and re.search(r"\.[a-z]", word.low):
+            gap = text[end:word.start]
+        else:
+            continue
+        if not re.search(r"[,;!?]|\.\s|\b(?:and|or)\b", gap, re.I):
+            return True
+    return False
+
+
+def _standalone(value, text, blank):
     before = r"""(?:^|[\s"'“”‘’(\[{])"""
     # A dot in a filename or the colon in a drive path is not sentence punctuation.
     after = r"""(?=$|[\s"'“”‘’)\]}!?;,]|[.:](?=$|[\s"'“”‘’)\]}!?;,]))"""
-    return re.search(before + re.escape(value) + after, text)
+    files = () if blank == "text" else _files(text)
+    for match in re.finditer(before + re.escape(value) + after, text):
+        if not _cuts_file(text, match.end() - len(value), match.end(), files, blank):
+            return match
 
 
 def _check(blank, value, text):
     if blank in VALUES:
         return "" if value in VALUES[blank] else "bad_value"
-    if not value.strip() or not value.isprintable() or not _standalone(value, text):
+    if not value.strip() or not value.isprintable() or not _standalone(value, text, blank):
         return "not_exact"
     if blank == "text":
         return ""
@@ -135,7 +163,7 @@ def resolve(job, spans, text, look, *, routed=None):
 
     if "when" in spans:
         when = spans["when"]
-        match = _standalone(when, text)
+        match = _standalone(when, text, "when")
         start, end = match.end() - len(when), match.end()
         for pair in RANGES.finditer(text):
             first, last = pair.span(1)

@@ -423,6 +423,22 @@ class Inputs(unittest.TestCase):
                 self.assertIsInstance(self.find(name, text).answer, router.Nothing)
         self.assertIsInstance(self.find("path_size", "Weigh I in Downloads").answer, router.Guess)
 
+    def test_neither_matcher_updates_a_program_named_inside_a_path(self):
+        answer = reply(dict(job="program_update", program="Epic"))
+        for text in (r'patch "D:\My Epic games\startup.exe"',
+                     r"patch D:\My Epic games\startup.exe", 'patch "My Epic games.exe"',
+                     "patch Epic,backup.exe", "patch My Epic games.exe"):
+            with self.subTest(text=text):
+                found = self.matcher("program_update").match(text, Look())
+                self.assertIsInstance(found.answer, router.Nothing)
+                found = Local(lambda *args: answer).match(text, Look())
+                self.assertIsInstance(found.answer, router.Nothing)
+                self.assertEqual(found.raw, ("span",))
+
+    def test_whole_paths_still_compete(self):
+        found = self.find("path_size", r"Weigh D:\notes versus D:\photos")
+        self.assertIsInstance(found.answer, router.Nothing)
+
     def test_child_prepositions(self):
         for link in ("of", "from", "within"):
             with self.subTest(link=link):

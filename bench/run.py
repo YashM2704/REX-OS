@@ -276,10 +276,10 @@ def _one(name, model, device, texts, ids):
         data = dict(data, texts=[texts[id] for id in scored["through"]])
         if scored["calibration"] is not None:
             data["threshold"] = scored["calibration"]["threshold"]
-        timed = measure.run(name, data, mode="time", timeout=matcher.timeout,
-                            repeats=matcher.repeats)
-        memory = measure.run(name, data, mode="memory", timeout=matcher.timeout)
-        timed, memory = _measured(timed), _measured(memory)
+        timed = _measured(measure.run(name, data, mode="time", timeout=matcher.timeout,
+                                      repeats=matcher.repeats))
+        if "error" not in timed:
+            memory = _measured(measure.run(name, data, mode="memory", timeout=matcher.timeout))
     return Run(name, label, runtime, scored=scored, timed=timed, memory=memory)
 
 
@@ -393,7 +393,9 @@ def report(runs, undecided, ram):
                          f" {_s(t['first']['median'])}, slowest {_s(t['first']['slowest'])};"
                          f" repeats: median {_s(t['repeats']['median'])}, slowest"
                          f" {_s(t['repeats']['slowest'])}")
-        if _failed(run.memory):
+        if run.memory is None:
+            lines.append(f"- Memory ({run.runtime}): not run")
+        elif _failed(run.memory):
             lines.append(f"- Memory ({run.runtime}): failed, {run.memory['error']}")
         else:
             lines.append(f"- Memory ({run.runtime}): " + "; ".join(_memory(run.memory)))

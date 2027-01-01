@@ -1,6 +1,9 @@
 """Exercise the real pipes, jobs and loopback connections with a stand-in only."""
+import ctypes
 import json
 import os
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -70,11 +73,12 @@ def stand_in(mode):
                 self.send_error(404)
 
         def do_POST(self):
-            record(self.path)
             if self.path != "/api/chat":
                 self.send_error(404)
                 return
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            formatted = "format" in data and data["messages"][-1:] == self.server.marker
+            record("formatted canary" if formatted else self.path)
             if data["stream"] is not False or data["model"] != "tiny":
                 self.send_error(400)
                 return
@@ -86,6 +90,7 @@ def stand_in(mode):
                     self.server.size = data.get("options", {}).get("size")
             elif self.server.first:
                 self.server.first = False
+                self.server.marker = data["messages"]
                 record(f"first {data.get('options')}")
                 text = data["messages"][0]["content"]
                 word, path = text.split()
@@ -116,6 +121,9 @@ def stand_in(mode):
                 if mode == "lingers":       # still listed at the next look after the reply
                     self.server.loaded = self.server.unloading = True
                     self.server.size = 0
+            elif formatted:
+                if mode == "formatted":
+                    (logs / "chat.log").write_text(data["messages"][-1]["content"])
             else:
                 if data["messages"] != MESSAGES:
                     self.send_error(400)
@@ -171,6 +179,7 @@ def stand_in(mode):
 
     with HTTPServer((host, int(port)), Handler) as server:
         server.first = True
+        server.marker = None
         server.loaded = server.unloading = False
         keys = {key for key in os.environ if key.startswith("OLLAMA_")
                 or key.endswith("_PROXY") or key == "PROXY"}
@@ -353,6 +362,24 @@ class LocalServer(unittest.TestCase):
                 self.ended()
                 with self.assertRaises(RuntimeError):
                     server.ask("tiny", MESSAGES)
+                if mode in ("log", "history", "manifest"):     # found before the second
+                    self.assertNotIn("formatted canary", self.events())
+
+    def test_formatted_canary_checks_the_same_markers(self):
+        from bench.matchers import PROMPT, SCHEMA
+        options = {"temperature": 0, "seed": 42, "num_gpu": 0}
+        with self.server("formatted") as server:
+            with mock.patch.object(server, "_request", wraps=server._request) as request:
+                self.assertEqual(server.canary("tiny", options), "found")
+            plain, formatted = [c.args[1] for c in request.call_args_list
+                                if c.args[0] == "/api/chat"]
+            self.assertNotIn("format", plain)
+            self.assertEqual(formatted["messages"], [{"role": "system", "content": PROMPT},
+                                                     *plain["messages"]])
+            self.assertEqual(formatted["format"], SCHEMA)
+            self.assertEqual(formatted["options"], options)
+            self.assertIs(formatted["think"], False)
+            self.assertIsNone(server.checked)
 
     def test_late_output(self):
         with self.server("late") as server:
@@ -517,6 +544,55 @@ class LocalServer(unittest.TestCase):
                     self.fail()
         self.assertEqual(self.events(), ["clean"])
         self.ended()
+
+    def test_wildcard_listener_even_alongside_our_loopback(self):
+        server = ollama.Server()
+        server.port = 12345
+        server.offline.set()
+        server.deadline = time.monotonic() + 5
+        local = int.from_bytes(socket.inet_aton(ollama.HOST), "little")
+
+        def table(data, size, *args):
+            rows = b"".join(struct.pack("<6I", 2, addr, socket.htons(server.port), 0, 0, pid)
+                            for addr, pid in listeners)
+            size._obj.value = len(rows) + 4
+            if len(data) < len(rows) + 4:
+                return 122
+            data.raw = struct.pack("<I", len(listeners)) + rows
+            return 0
+
+        with mock.patch.object(ctypes.windll.iphlpapi, "GetExtendedTcpTable", table), \
+                mock.patch.object(win32job, "QueryInformationJobObject", return_value=[7]):
+            listeners = [(local, 7)]
+            server._check()
+            for listeners in ([(0, 7)], [(local, 7), (0, 7)], [(local, 7), (0, 8)]):
+                with self.subTest(listeners=listeners), self.assertRaises(PermissionError):
+                    server._check()
+
+    def test_our_connection_must_come_from_loopback(self):
+        server = ollama.Server()
+        server.port, client = 12345, 23456
+        server.offline.set()
+        server.deadline = time.monotonic() + 5
+        local = int.from_bytes(socket.inet_aton(ollama.HOST), "little")
+        other = int.from_bytes(socket.inet_aton("10.0.0.5"), "little")
+
+        def table(data, size, *args):
+            rows = b"".join(struct.pack("<6I", 5, local, socket.htons(server.port), remote,
+                                        socket.htons(client), 7) for remote in remotes)
+            size._obj.value = len(rows) + 4
+            if len(data) < len(rows) + 4:
+                return 122
+            data.raw = struct.pack("<I", len(remotes)) + rows
+            return 0
+
+        with mock.patch.object(ctypes.windll.iphlpapi, "GetExtendedTcpTable", table), \
+                mock.patch.object(win32job, "QueryInformationJobObject", return_value=[7]):
+            remotes = [local]
+            server._check(client)
+            remotes = [other]
+            with self.assertRaises(PermissionError):
+                server._check(client)
 
     def test_foreign_listener(self):
         start = ollama._start

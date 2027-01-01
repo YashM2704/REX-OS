@@ -314,6 +314,18 @@ class Runner(unittest.TestCase):
         self.assertIn("- nobody (stand-in, cpu): skipped, stopped", text)
         self.assertNotIn("QZ4417", text)
 
+    def test_failed_timing_stops_before_memory(self):
+        scored = dict.fromkeys(run.COUNTS, [])
+        scored.update(through=["B5"], undecided=[], calibration=None)
+        with mock.patch.object(run, "_skipped", return_value=None), \
+                mock.patch.object(measure, "_start", return_value=scored), \
+                mock.patch.object(measure, "run", return_value={"error": "CanaryFound"}) as work:
+            text = self.report("ollama=tiny", "nobody")
+        self.assertEqual([c.kwargs["mode"] for c in work.call_args_list], ["time"])
+        self.assertIn("Time (Ollama, cpu): failed, CanaryFound", text)
+        self.assertIn("Memory (Ollama, cpu): not run", text)
+        self.assertIn("skipped, stopped", text)
+
     def test_missing_things_are_skipped_without_a_worker(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(mock.patch.object(measure, "_start", side_effect=AssertionError))

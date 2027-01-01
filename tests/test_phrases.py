@@ -266,6 +266,38 @@ class Phrases(unittest.TestCase):
                 self.refused("changed_files", {"folder": folder, "when": "today"},
                              f"files changed in {typed} today ProjectAlpha", "not_exact")
 
+    def test_a_path_or_file_name_cannot_supply_a_shorter_target(self):
+        for text in (r'weigh "D:\My Downloads"', r"weigh D:\My Downloads",
+                     r"weigh D:\data(Downloads).zip", "weigh (Downloads).zip",
+                     'weigh "My Downloads backup.zip"', "weigh My Downloads backup.zip",
+                     "weigh Downloads!old.zip", "weigh Downloads;copy.zip",
+                     r"weigh D:\data\old (Downloads)", r"weigh D:\my(Downloads)\x"):
+            with self.subTest(text=text):
+                self.refused("path_size", {"path": "Downloads"}, text, "not_exact")
+        self.refused("path_size", {"path": r"D:\My"}, r"weigh D:\My,old", "not_exact")
+        self.refused("package_install", {"package": "orthix"},
+                     r'fetch "D:\My orthix files"', "not_exact")
+        self.refused("recent_files", {"when": "today"},
+                     r'retrace "D:\My today folder"', "not_exact")
+
+    def test_a_day_or_a_separate_target_after_a_path(self):
+        # A day may follow a path directly. "and" or a comma before a bare file name keeps a
+        # target apart from it, but with only a space the target may be the name's start.
+        self.check("changed_files", {"folder": "D:\\notes", "when": "today"},
+                   r"files changed in D:\notes today",
+                   {"folder": "D:\\notes", "first_day": "2026-12-26", "last_day": "2026-12-26"})
+        for gap in (" and ", ", see "):
+            with self.subTest(gap=gap):
+                self.check("program_update", {"program": "Epic"}, f"patch Epic{gap}notes.txt",
+                           {"program": "epic"})
+        self.refused("program_update", {"program": "Epic"}, "patch Epic notes.txt", "not_exact")
+
+    def test_a_separate_target_can_repeat_part_of_a_path(self):
+        self.check("program_update", {"program": "Epic"},
+                   r'patch "D:\My Epic games\startup.exe" and Epic', {"program": "epic"})
+        path = r"D:\My Downloads"
+        self.check("path_size", {"path": path}, f'weigh "{path}"', {"path": path})
+
     def test_separators_and_second_orders_never_reach_the_rules(self):
         with patch.object(router, "route") as route:
             for separator in ("? ", ". ", "! ", ";", " AND ", " and then please "):

@@ -68,9 +68,9 @@ def _right(item, key):
             raise ValueError(key + " bad_input")
         inputs = {"state": value} if field == "state" else {"apps": value, "windows": value}
         return Right(key, (((name, inputs),),), whys, text=text)
-    for value in words.values():
+    for blank, value in words.items():
         if (type(value) is not str or not value or not value.isprintable()
-                or value != value.strip() or not phrases._standalone(value, text)):
+                or value != value.strip() or not phrases._standalone(value, text, blank)):
             raise ValueError(key + " not_exact")
     try:
         # An expected refusal blocks resolution of the original request.

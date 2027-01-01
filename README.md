@@ -505,10 +505,13 @@ Built so far for it, with no model built in:
 
 - Each answer records why it was given.
 - `tests/expected.py` lists the right answers for the 32 test sentences, and `bench/score.py`
-  scores an answer against that list without starting a job.
+  scores an answer against that list without starting a job. An answer that would start a job
+  right away although the request was refused counts as bad, even when the job is right.
 - `bench/measure.py` times a job and reads its memory in a fresh process.
 - `bench/phrases.py` puts the words that a model points to into one fixed sentence for each
-  job, so that the rules, not the model, give the job's input.
+  job, so that the rules, not the model, give the job's input. A program, package, folder or
+  day can't be a piece of a path or of a file name, so "weigh My Downloads backup.zip" does
+  not weigh Downloads.
 - `bench/examples.py` holds example requests for each job and for no job. `bench/leaks.py`
   keeps them apart from the test sentences. `bench/threshold.py` sets the threshold on a
   quarter of them, kept apart, by a rule fixed before any model is run.
@@ -525,10 +528,14 @@ Built so far for it, with no model built in:
 - `bench/ollama.py` starts a server of its own for the bench, with Ollama's cloud features off.
   It first sends a made-up request and checks that it shows up neither in the server's output
   nor in Ollama's folders (apart from its model files, under `models/blobs`), and once more
-  before the server stops. It is tested only with a stand-in: the real Ollama has not been
+  before the server stops. The first time it sends it twice: on its own, and then the way a
+  real request goes, with the bench's instructions and the JSON shape as the required format.
+  It talks to the server only while every process listening on its port is one it started,
+  listening on 127.0.0.1 alone. It is tested only with a stand-in: the real Ollama has not been
   started.
 - `bench/run.py` runs only the matchers named on its command line. Each one is scored, timed
-  and measured in fresh processes of its own. The report holds counts, fixed words and the
+  and measured in fresh processes of its own; if the timing fails, its memory is not measured
+  and the report says "not run". The report holds counts, fixed words and the
   sentences' ids, never their text, with the runtime beside each number. A matcher whose
   package or model is not on this PC is skipped, and nothing is downloaded. On this PC it
   has run REX's rules and three local models: all-MiniLM-L6-v2 and multilingual-e5-small, on

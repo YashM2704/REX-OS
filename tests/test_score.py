@@ -147,6 +147,15 @@ class Scoring(unittest.TestCase):
                  gate=replace(refused, may_match=True))
         self.bad("B5", Guess("", (SIZE,)), "sent_to_matcher", gate=SIZE)
 
+    def test_a_refusal_must_not_start_even_a_right_job(self):
+        read = Job("largest_items", {"folder": "D:\\"}, "", why="cant")
+        self.bad("B9", read, "started_after_refusal")
+        self.bad("B13", replace(ON, why="typed_yes", says="approves nothing"),
+                 "started_after_refusal")
+        self.bad("B9", STATE, "overridden", "started_after_refusal")
+        # Also where the right answer holds no refusal: the job's own reason is one.
+        self.bad("B5", replace(SIZE, why="typed_yes"), "started_after_refusal")
+
     def test_spans_are_exact_even_when_the_input_is_right(self):
         for path in (r"D:\other", r"D:\Notes", "D:\\notes ", "D:\\no\u200btes",
                      "D:\\n\u043etes", "", None, 4):
