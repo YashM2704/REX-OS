@@ -290,19 +290,25 @@ Known limits of `rex.front`, the box:
   Outside a path, so do "pw", "pwd", "creds", a one-time or card code ("otp", "o.t.p.",
   "totp", "one time code", "cvv", "cvc2", "mpin"), "p.i.n." or "p.w." spelled out, a key
   such as "api key", "api_key", "apikey", "ssh key" or "wifi key", a code such as
-  "verification code" or "otp code", a token such as "access token", "bearer token" or
-  "authToken", a recovery or seed phrase, and an "api secret" or a "client secret". A
-  token alone is no secret, as in "the blue token in the board game". So "pass code to it"
-  is refused too. "pass" counts before "is", "was", "=" or ":" with a value of four or
-  more letters that has a digit, as in "my pass is hunter2", but not after a word for a
-  ticket, as in "my bus pass: 2024", and not in "pass: fail".
-  A PIN given with "pin" always counts, as in "pin is 4821", "pin no 4821" or "pin4821".
-  Without one, "pin" counts only as a thing, as in "my pin", "pin code", "pin for my sim" or
-  "pin 4821", and not when "taskbar" or "start" comes later in the sentence, as in "pin 2024
-  to the taskbar". It does not count before a number of one to three digits ("pin 2 apps",
-  "use pin 2 on the board"), in "the pin tool", "a new pin window" or "my pins", or in a
-  path. The rule looks only at these words, so some requests that name a PIN without giving
-  one, such as "enter the pin", are not caught, and nor is a secret named in other words.
+  "verification code", "otp code" or "two-factor code", a token such as "access token",
+  "bearer token" or "authToken", a recovery or seed phrase, and an "api secret" or a
+  "client secret". A token alone is no secret, as in "the blue token in the board game".
+  So "pass code to it" is refused too. "pass" counts before "is", "was", "=" or ":" with a
+  value of four or more letters that has a digit, as in "my pass is hunter2"; after "="
+  with any value of four or more letters, as in "pass=letmein" (so "pass = fail" too); and
+  after a word for a network or an account, such as "wifi", "network" or "email", with any
+  value, as in "wifi pass: blue horse". It does not count after a word for a ticket, as in
+  "my bus pass: 2024", or in "pass: fail". A PIN given with "pin" always counts, as in
+  "pin is 4821", "pin no 4821" or "pin4821", and so does a code given with its value:
+  digits glued to a one-time or card code ("otp482913", "cvv761"), or "my code" with "is",
+  "was", "=", ":" or "to" and four or more digits ("set my code to 905214"). Without a
+  value, "pin" counts only as a thing, as in "my pin", "pin code", "pin for my sim" or
+  "pin 4821", and not when "taskbar" or "start" comes later in the sentence, as in "pin
+  2024 to the taskbar". It does not count before a number of one to three digits ("pin 2
+  apps", "use pin 2 on the board"), in "the pin tool", "a new pin window" or "my pins", or
+  in a path. The rule looks only at these words, so some requests that name a PIN without
+  giving one, such as "enter the pin", are not caught, and nor is a secret named in other
+  words.
 - A request to log in or sign in starts nothing either, and the box clears it the same
   way. The rule looks for "log in", "login", "log on", "logon", "sign in", "signin" and
   "sign on", in English only, as the order: at the start of a sentence, or after a word

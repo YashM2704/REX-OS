@@ -294,6 +294,13 @@ SECRETS = (
     "save my totp seed", "show my cvc2 number", "export my sshkey", "read my recovery phrase",
     "make a note saying api secret=fake_xyz_123", "save my onetimecode 662810",
     "read my one time code", "save my p.i.n. 4821",
+    # A code given with its value: glued digits, "my code", "two factor code"
+    "OTP482913", "save a note saying cvv761", "my otp123456 is here", "two factor code",
+    "two-factor code 482913", "set my code to 905214", "save a note saying my code is 905214",
+    "my code: 4821",
+    # A pass with a value and no digit: after "=", or after a word for a network or an account
+    "pass=letmein", "save a note saying wifi pass=letmein", "wifi pass: blue horse",
+    "wi-fi pass: blue horse", "my email pass is letmein",
     # "pw" spelled out in two letters
     "save a note saying my p.w. is hunter2", "save a note saying p w hunter2",
     'write "cvv 761" in a note called wallet.txt', 'save a note saying "OTP 297451"',
@@ -332,6 +339,9 @@ NOT_SECRETS = (
     "count every word token in essay.txt", "save a note saying buy 10 arcade tokens",
     "what is the time code of this clip", "read the key phrase", "keep it a secret",
     "save a note saying plan the a b test", "save a note saying o k, see you",    # two letters
+    "my zip code is 94107", "set the code to 905214", "my code is ready", "the factor code",
+    "season pass=gold", "is the wifi pass working", "otp2 is the second stop",
+    "use pin123 on the board", "set pass=off",     # a short value: three digits, three letters
 )
 
 
@@ -378,6 +388,9 @@ class Password(unittest.TestCase):
         PIN_LINKS = (":", "=", "is", "no", "was")
         PASS_LINKS = (":", "=", "is", "was")
         PIN_PLACES = ("start", "taskbar")
+        PASS_OWNERS = ("email", "fi", "login", "network", "wifi", "wpa")
+        GLUED_CODES = ("cvc", "cvv", "mpin", "otp", "otps", "totp")
+        CODE_LINKS = (":", "=", "is", "to", "was")
         TICKETS = ("annual", "backstage", "boarding", "bus", "day", "event", "festival",
             "free", "gate", "guest", "hall", "metro", "monthly", "park", "parking", "press",
             "rail", "season", "ski", "train", "transit", "travel", "visitor", "weekly")
@@ -408,6 +421,14 @@ class Password(unittest.TestCase):
             self.assertTrue(refused(f"the pin {word} 4821"), word)
         for word in PASS_LINKS:
             self.assertTrue(refused(f"the pass {word} hunter2"), word)
+        for word in PASS_OWNERS:
+            self.assertTrue(refused(f"the {word} pass is letmein"), word)
+        for word in GLUED_CODES:
+            self.assertTrue(refused(f"use {word}761"), word)
+            self.assertFalse(refused(f"use {word}76 now"), word)    # two digits: not a code
+        for word in CODE_LINKS:
+            self.assertTrue(refused(f"my code {word} 905214"), word)
+        self.assertFalse(refused("my code is 905"))
         for word in PIN_PLACES:      # pinning, not a PIN
             self.assertFalse(refused(f"pin 2024 to {word}"), word)
         self.assertTrue(refused("pin 2024 to the dock"))

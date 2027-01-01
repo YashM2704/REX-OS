@@ -50,6 +50,11 @@ CODES = {"verification", "security", "lock", "unlock", "auth", "authentication",
 # A PIN or a pass given with its value: "pin is: 4821", "pin no 4821", "pass is hunter2"
 PIN_LINKS = {"is", "was", "=", ":", "no"}
 PASS_LINKS = {"is", "was", "=", ":"}
+# "pass" with any value after a word for a network or an account: "wifi pass: blue horse"
+PASS_OWNERS = {"wifi", "fi", "wpa", "network", "login", "email"}
+# Digits glued to a code, as in "pin4821": "otp482913", "cvv761"
+GLUED_CODES = {"otp", "otps", "totp", "cvv", "cvc", "mpin"}
+CODE_LINKS = {"is", "was", "=", ":", "to"}      # "my code is 905214", "set my code to 905214"
 TICKETS = {"bus", "boarding", "hall", "day", "season", "train", "metro", "rail", "gate",
            "guest", "visitor", "backstage", "press", "ski", "park", "parking", "festival",
            "event", "transit", "travel", "annual", "monthly", "weekly", "free"}  # "bus pass: 2024"
@@ -1872,15 +1877,20 @@ def _secret(text, words):
            for word in {word for word, _ in seen}):
         return True
     for i, (word, typed) in enumerate(seen):
-        links = PIN_LINKS if word == "pin" else PASS_LINKS if word == "pass" else ()
+        before = seen[i - 1][0] if i else ""
+        links = (PIN_LINKS if word == "pin" else PASS_LINKS if word == "pass"
+                 else CODE_LINKS if word == "code" and before == "my" else ())
         after = i + 1
         while after < len(seen) and seen[after][0] in links:
             after += 1
         value = seen[after][1] if links and after > i + 1 and after < len(seen) else ""
-        if re.fullmatch(r"pin\d{4,12}", typed) or word == "pin" and (
-                len(re.findall(r"\d", value)) >= 4) or word == "pass" and (
-                len(value) >= 4 and re.search(r"\d", value)
-                and not (i and seen[i - 1][0] in TICKETS)):
+        glued = re.fullmatch(r"([a-z]+)(\d+)", typed)
+        if (glued and (glued[1] == "pin" and 4 <= len(glued[2]) <= 12
+                       or glued[1] in GLUED_CODES and 3 <= len(glued[2]) <= 12)
+                or word in ("pin", "code") and len(re.findall(r"\d", value)) >= 4
+                or word == "pass" and value and before not in TICKETS and (
+                    len(value) >= 4 and (re.search(r"\d", value) or ("=", "=") in seen[i:after])
+                    or before in PASS_OWNERS)):
             return True
     words_out = [word for word, _ in _as_read(outside)]
     pairs = set(zip(words_out, words_out[1:]))
@@ -1911,7 +1921,9 @@ def _secret(text, words):
                     or word in ("phrase", "phrases") and before in PHRASES
                     or word in ("secret", "secrets") and before in SECRET_OF
                     or word in ("code", "pin", "password") and before == "time"
-                    and i > 1 and seen[i - 2][0] == "one"):     # "one time code"
+                    and i > 1 and seen[i - 2][0] == "one"       # "one time code"
+                    or word in ("code", "codes") and before == "factor"
+                    and i > 1 and seen[i - 2][0] == "two"):     # "two-factor code"
                 return True
             if word != "pin" or re.fullmatch(r"\d{1,3}", after_typed):    # "pin 2": a numbered pin
                 continue
