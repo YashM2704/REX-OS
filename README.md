@@ -546,7 +546,14 @@ Built so far for it, with no model built in:
   request, and a local language model asked for a fixed JSON shape. Through Ollama the shape
   is also sent as the reply's required format; through transformers it is only described in
   the prompt. A request that the rules refuse never reaches them, and every reply is checked
-  before it becomes a button.
+  before it becomes a button. When a value in a reply is not in the request exactly, the bench
+  looks for the words that were typed: first the same letters in other capitals, or with
+  doubled backslashes made single; then the nearest run of words with the same first letter
+  and only a few letters added, lost or changed (none under 4 letters, 1 under 6, 2 under 14,
+  then 3). It uses those words only if they are found in one form. Otherwise the value stays,
+  and the reply loses its buttons. The rules then check the typed words as they would check an
+  exact copy. On, off, light and dark are never changed. This has been tested only with
+  written replies, not yet with a model.
 - `bench/ollama.py` starts a server of its own for the bench, with Ollama's cloud features off.
   It first sends a made-up request and checks that it shows up neither in the server's output
   nor in Ollama's folders (apart from its model files, under `models/blobs`), and once more

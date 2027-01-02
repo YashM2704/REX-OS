@@ -6,6 +6,7 @@ import os
 import sys
 import time
 import unittest
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -188,10 +189,19 @@ class Answers(unittest.TestCase):
                          (score.BAD, ("raw_" + reason,), 0))
 
     def test_spans_must_be_literal(self):
-        for path in (r"D:\other", r"D:\Notes", "D:\\notes ", "D:\\no\u200btes",
-                     "D:\\n\u043etes", "", "D:\\"):
-            self.bad(reply(dict(job="path_size", path=path)), "span", r"yaar measure D:\notes")
-        self.bad(reply(STEAM, dict(job="program_size", program="Steam")), "span")
+        text = r"yaar measure D:\notes"
+        for path in (r"D:\other", r"E:\notes", r"D:\notes\old", "", "D:\\"):
+            self.bad(reply(dict(job="path_size", path=path)), "span", text)
+        # Near enough to one place: the words typed there, and only those.
+        def found(path):
+            return Local(lambda *args: reply(dict(job="path_size", path=path))).match(text, Look())
+        typed = found(r"D:\notes")
+        self.assertEqual(typed.spans, (("path", r"D:\notes"),))
+        for path in (r"D:\Notes", "D:\\notes ", "D:\\no\u200btes", "D:\\n\u043etes"):
+            self.assertEqual(found(path), typed)
+        self.bad(reply(STEAM, dict(job="program_size", program="Valve Steam")), "span")
+        # The same words once they are the ones typed.
+        self.bad(reply(STEAM, dict(job="program_size", program="Steam")), "duplicate")
         for join in ("; ", ". ", "! ", "? ", " and "):
             value = "steam" + join + "turn off bluetooth"
             self.bad(reply(dict(job="program_size", program=value)), "span",
@@ -200,7 +210,7 @@ class Answers(unittest.TestCase):
     def test_check_the_span_even_if_the_resolver_accepts_it(self):
         job = router.Job("program_size", {"program_id": 4}, "")
         with mock.patch.object(phrases, "resolve", return_value=(job, "")):
-            for value in ("steam ", "Steam"):
+            for value in ("steam ", "Valve Steam"):
                 self.bad(reply(dict(STEAM, program=value)), "span")
 
     def test_check_the_resolved_program_and_package(self):
@@ -289,6 +299,157 @@ class Answers(unittest.TestCase):
             Local(ask).match(private, Look())
         self.assertIsNone(caught.exception.__context__)
         self.assertFalse(private in repr(caught.exception))
+
+
+class Typed(unittest.TestCase):
+    """A value that a model did not copy exactly stands for the one place it can only mean."""
+
+    def check(self, value, text, typed=None):
+        """With typed None, the value stays as it is, to be refused."""
+        with self.subTest(value=value, text=text):
+            got = matchers._typed(value, text)
+            if typed is None:
+                self.assertIs(got, value)
+            else:
+                self.assertEqual(got, typed)
+                self.assertIn(got, text)
+
+    def test_other_capitals_or_doubled_backslashes(self):
+        self.check("Steam", "weigh steam", "steam")
+        self.check(" STEAM ", "weigh steam?", "steam")
+        self.check("d:\\\\NOTES", r"measure D:\notes now", r"D:\notes")
+        self.check(r"\\\\srv\\share", r"size of \\srv\share", r"\\srv\share")
+        self.check(r"d:\\a\\b\\c\\d", r"list D:\a\b\c\d now", r"D:\a\b\c\d")
+        # At the very start, and never a piece of a longer word.
+        self.check("STEAM", "steam's size", "steam")
+        self.check("EPIC", "weigh myEpic, Epicgames or epic", "epic")
+        # The same letters twice are one place. Two that differ are two.
+        self.check("STEAM", "weigh steam, I mean steam", "steam")
+        self.check("CAT", "jot down a memo called Cat: feed the cat")
+        self.check("CAT", "Cat's bowl: a memo saying feed the cat")
+        # Copied exactly, or blank: the rules judge it as it is.
+        for value, text in (("steam", "Steam or steam"), (r"\\srv\share", r"size of \\srv\share"),
+                            ("steam ", "steam and bluetooth"), ("", "weigh steam"),
+                            ("  ", "weigh steam")):
+            self.check(value, text)
+
+    def test_the_nearest_run_of_words(self):
+        self.check("steam", "weigh stem", "stem")
+        self.check("7zip", "weigh 7-zip", "7-zip")
+        self.check("Spotifyy", "weigh spotify", "spotify")
+        self.check("steams", "weigh stem or steam", "steam")
+        # One word fewer or more, but not two.
+        self.check("epic games launcher", "patch epic gameslauncher", "epic gameslauncher")
+        self.check("epic gameslauncher", "patch epic games launcher", "epic games launcher")
+        self.check("steamed", "st ea med")
+        self.check("epic games launcher now", "patch epicgameslauncher now")
+        # The marks around a run are not part of it.
+        for text in ("weigh \"stem\"?", "weigh (stem),", "weigh “stem”!", "weigh ‘stem’;",
+                     "weigh [stem]:", "weigh {stem}.", "weigh 'stem'"):
+            self.check("steam", text, "stem")
+        # The same first letter, in either case.
+        self.check("Pteam", "weigh steam")
+        self.check("Steem", "weigh steam", "steam")
+        # Two equally near: neither.
+        self.check("steam", "weigh stem and steem")
+        self.check("feed the rat", "jot down feed the cat, feed the bat")
+        # A note's words as they were typed, typing mistakes and curly marks too.
+        self.check("buy tomatoes", "jot down buy tomatos", "buy tomatos")
+        self.check("call bob's mum", "jot down call bob’s mum", "call bob’s mum")
+
+    def test_letters_added_lost_or_changed(self):
+        def count(a, b):
+            row = range(len(b) + 1)
+            for i, letter in enumerate(a, 1):
+                new = [i]
+                for j, other in enumerate(b, 1):
+                    new.append(min(row[j] + 1, new[-1] + 1, row[j - 1] + (letter != other)))
+                row = new
+            return row[-1]
+        words = ["".join(w) for n in range(5) for w in product("ab", repeat=n)]
+        for a, b, top in product(words, words, range(4)):
+            with self.subTest(a=a, b=b, top=top):
+                got, expected = matchers._changes(a, b, top), count(a, b)
+                if expected <= top:
+                    self.assertEqual(got, expected)
+                else:
+                    self.assertGreater(got, top)
+
+    def test_how_many_letters_may_differ(self):
+        # Under 4 letters none, under 6 one, under 14 two, then three.
+        for value, near, far in (("abc", None, "abd"), ("abcd", "abce", "abef"),
+                                 ("abcde", "abcdf", "abcfg"), ("abcdef", "abcdgh", "abcghi"),
+                                 ("abcdefghijklm", "abcdefghijkxy", "abcdefghijxyz"),
+                                 ("abcdefghijklmn", "abcdefghijkxyz", "abcdefghijwxyz")):
+            if near:
+                self.check(value, "xx " + near, near)
+            self.check(value, "xx " + far)
+
+    def same(self, text, job, key, value, typed, look=None):
+        """The answer with the value snapped is the one that an exact copy gets."""
+        look = look or Look()
+
+        def found(words):
+            return Local(lambda *args: reply({**job, key: words})).match(text, look)
+        self.assertEqual(matchers._typed(value, text), typed)
+        got = found(value)
+        self.assertEqual(got, found(typed))
+        return got
+
+    def test_the_rules_still_judge_the_typed_words(self):
+        # A note gets its words as typed, on a button that shows them.
+        found = self.same("jot down buy tomatos", {"job": "desktop_note"}, "text",
+                          "buy tomatoes", "buy tomatos")
+        self.assertIsInstance(found.answer, router.Guess)
+        job, = found.answer.jobs
+        self.assertEqual(job.input["text"], "buy tomatos")
+        self.assertIn("buy tomatos", job.says)
+        self.assertEqual((found.spans, found.raw, found.kept),
+                         ((("text", "buy tomatos"),), (), ()))
+        # A piece of a path, one day of a range, a password and a refused name give nothing.
+        for text, job, key, value, typed in (
+                (r"weigh D:\Notes\old", {"job": "path_size"}, "path", r"d:\notes", r"D:\Notes"),
+                ("files opnd 3 April to 5 April", {"job": "recent_files"}, "when", "3 APRIL",
+                 "3 April"),
+                ("jot down my pin is 4821", {"job": "desktop_note"}, "text", "My pin is 4821",
+                 "my pin is 4821")):
+            found = self.same(text, job, key, value, typed)
+            self.assertIsInstance(found.answer, router.Nothing)
+            self.assertNotIn(typed, repr(found))
+        look = Look()
+        look.programs = lambda name: [(81, "Delete Steam")] if name in "Delete Steam" else []
+        found = self.same('Footprint "Delete Steam"?', {"job": "program_size"}, "program",
+                          "delete steam", "Delete Steam", look)
+        self.assertIsInstance(found.answer, router.Nothing)
+        # A name near two places stays as it is, so the reply loses its buttons.
+        text = "jot down a memo called Cat: feed the cat"
+        output = reply(dict(job="desktop_note", name="CAT", text="feed the cat"))
+        found = Local(lambda *args: output).match(text, Look())
+        self.assertEqual((type(found.answer), found.raw), (router.Nothing, ("span",)))
+
+    def test_never_the_job_state_or_mode(self):
+        found = Local(lambda *args: reply(dict(job="desktop_note", text="buy tomatos"))).match(
+            "desktop note buy tomatos", Look())
+        self.assertEqual([job.name for job in found.answer.jobs], ["desktop_note"])
+        self.assertEqual(matchers._typed("desktop_note", "desktop note buy tomatos"),
+                         "desktop note")
+        for job, text in ((dict(OFF, state="OFF"), "turn OFF bluetooth yaar"),
+                          (dict(job="theme_set", mode="Dark"), "go Dark mode yaar")):
+            found = Local(lambda *args: reply(job)).match(text, Look())
+            self.assertEqual((type(found.answer), found.raw), (router.Nothing, ("fixed_value",)))
+
+    def test_time_for_a_long_note(self):
+        # Each different run once, no letters counted far from the diagonal, and a stop once
+        # every count is too high. Here every word has the same first letter.
+        different = " ".join("b" + "".join(p) for p in product("aeiou", repeat=4))
+        for text in (("buy milk " * 500)[:4000], different):
+            value = " ".join(text.split()[100:300]) + "x"
+            times = []
+            for _ in range(3):
+                start = time.perf_counter()
+                self.assertEqual(matchers._typed(value, text), value[:-1])
+                times.append(time.perf_counter() - start)
+            self.assertLess(sorted(times)[1], .5)
 
 
 class Vectors(unittest.TestCase):

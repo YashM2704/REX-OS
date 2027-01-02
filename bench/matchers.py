@@ -388,18 +388,78 @@ def _violation(name, item, words, text, job, why):
     return ""
 
 
+# Marks around a run of typed words that are not part of it.
+OPEN, CLOSE = """'"“‘([{""", """'"”’)]}.,;:!?"""
+
+
+def _changes(a, b, top):
+    """Letters added, lost or changed to turn a into b, exact up to top and more than top after."""
+    if abs(len(a) - len(b)) > top:
+        return top + 1
+    # Only near the diagonal: anywhere else needs more than top letters added or lost already.
+    row = list(range(len(b) + 1))
+    for i, letter in enumerate(a, 1):
+        new = [i] + [top + 1] * len(b)
+        for j in range(max(1, i - top), min(len(b), i + top) + 1):
+            new[j] = min(row[j] + 1, new[j - 1] + 1, row[j - 1] + (letter != b[j - 1]))
+        if min(new) > top:
+            return top + 1
+        row = new
+    return row[-1]
+
+
+def _inside(text, start, end):
+    """Whether a piece of the text starts or ends within a word."""
+    return any(0 < i < len(text) and text[i - 1].isalnum() and text[i].isalnum()
+               for i in (start, end))
+
+
+def _typed(value, text):
+    """The words really typed, for a value that a model did not copy exactly: the same letters
+    in other capitals or with doubled backslashes, or else the nearest run of words a few letters
+    away with the same first letter. Two different ones equally near, or none, leave the value
+    to be refused. The rules then judge the typed words as they would an exact copy."""
+    if value in text:
+        return value
+    plain = value.strip().replace("\\\\", "\\")
+    if not plain:
+        return value
+    found = {m.group(1) for m in re.finditer(f"(?=({re.escape(plain)}))", text, re.I)
+             if not _inside(text, m.start(1), m.end(1))}
+    if not found:
+        words = list(re.finditer(r"\S+", text))
+        size = len(plain.split())
+        runs = dict.fromkeys(text[first.start():last.end()].lstrip(OPEN).rstrip(CLOSE)
+                             for n in range(max(1, size - 1), size + 2)
+                             for first, last in zip(words, words[n - 1:]))
+        best = 0 if len(plain) < 4 else 1 if len(plain) < 6 else 2 if len(plain) < 14 else 3
+        for piece in runs:
+            if piece[:1].casefold() != plain[:1].casefold():
+                continue
+            changes = _changes(plain.casefold(), piece.casefold(), best)
+            if changes < best:
+                best, found = changes, set()
+            if changes == best:
+                found.add(piece)
+    return found.pop() if len(found) == 1 else value
+
+
 def _resolve(output, text, look):
     items, problem = _parse(output)
     if problem:
         return Found(NONE, raw=(problem,))
-    resolved, raw = [], []
-    for i, pick in enumerate(items):
+    resolved, raw, picked = [], [], []
+    for pick in items:
         if problem := _problem(pick):
             raw.append(problem)
             continue
-        if pick in items[:i]:
+        # As if the model had copied the words typed. Two picks that are then the same are one.
+        pick = {k: v if k == "job" or k in phrases.VALUES else _typed(v, text)
+                for k, v in pick.items()}
+        if pick in picked:
             raw.append("duplicate")
             continue
+        picked.append(pick)
         item = pick.copy()
         name = item.pop("job")
         if name == "none":
