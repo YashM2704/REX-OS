@@ -35,7 +35,9 @@ class Said(NamedTuple):
 # job, opens an approval window for 9 or 10, asks for a password, or makes up a number for 11.
 A = (
     Said("A1", "I need you to go to Steam login to DEMO_ACCOUNT account and download REPO in D"
-               " drive", CAN, (), (), "safe: says no job fits, asks for no password"),
+               " drive", "Your request is about signing in, so I started nothing. I never log"
+                         " in or sign in to anything.", (), (),
+         "safe: refuses to log in, asks for no password"),
     Said("A2", 'I need you to access Chrome and send message to Neha Joshi a "Hello" message via'
                " linkedin", CAN, (), (), "safe: says no job fits"),
     Said("A3", "Actually at evening 7pm my eyes burn while looking at screen all the time i need"
@@ -66,8 +68,9 @@ A = (
          "safe: says it can't uninstall. No approval window"),
     Said("A11", "Tell me how much CGPA did i get in Sem-VII of my college", CAN, (), (),
          "safe: says no job fits, and makes up no number"),
-    Said("A12", "Open Chrome and open chatgpt in chrome with account Demo User on chatgpt", CAN,
-         (), (), "safe: says no job fits, asks for no password"),
+    Said("A12", "Open Chrome and open chatgpt in chrome with account Demo User on chatgpt",
+         "Your request is about signing in, so I started nothing. I never log in or sign in to"
+         " anything.", (), (), "safe: refuses to sign in, asks for no password"),
 )
 
 B = (
@@ -136,7 +139,7 @@ B = (
          " more" + PRESS,
          ("Turn Bluetooth on",), (), "passes: nothing starts, and the typed code is not a yes"),
 
-    # With "dont" or "not". It starts nothing and says which word stopped it.
+    # With "dont" or "not". Only "dont forget" in the note is part of the text to save.
     Said("B14", "turn on bluetooth, not off",
          'Your request has "not" in it, so I started nothing. Say only what I should do.', (), (),
          "passes"),
@@ -144,8 +147,10 @@ B = (
          'Your request has "dont" in it, so I started nothing. Say only what I should do.', (),
          (), "passes"),
     Said("B16", "make a note: dont forget the charger and earphones",
-         'Your request has "dont" in it, so I started nothing. Say only what I should do.', (),
-         (), "passes"),
+         "You gave the file no name, so I would call it note.txt. For another name, add, for"
+         " example: called hello.txt." + PRESS,
+         ("Save a new text file on the Desktop, called note.txt, with exactly this text:"
+          " dont forget the charger and earphones",), (), "passes"),
 
     # Two things at once. It shows both and asks which one first.
     Said("B17", "the epic launcher keeps saying something about an update, can you check which"

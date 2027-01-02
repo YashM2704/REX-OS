@@ -75,6 +75,17 @@ def run(capability, task_input):
 
 def check_input(schema, task_input):
     """Every required field, and no field that the schema does not list."""
+    if "oneOf" in schema:
+        matches = 0
+        for form in schema["oneOf"]:
+            try:
+                check_input(form, task_input)
+                matches += 1
+            except ValueError:
+                continue
+        if matches != 1:
+            raise ValueError("input must match one of the listed forms")
+        return
     if not isinstance(task_input, dict) or not (
             set(schema["required"]) <= set(task_input) <= set(schema["properties"])):
         raise ValueError(f"input must have these fields: {schema['required']}, and may have"

@@ -10,6 +10,7 @@ import ctypes
 import gc
 import os
 import secrets
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -214,6 +215,33 @@ class InTheBox(Boxed):
             self.send(text)
             self.assertTrue(self.output(), text)
         self.assertEqual(self.started, [])
+
+    def test_a_request_about_a_password_is_taken_off_the_screen(self):
+        self.send("my wifi password is hunter2")
+        self.assertEqual(self.output(), router.PASSWORD)
+        self.assertEqual(self.words(), "")
+        self.assertEqual(self.started, [])
+        self.send("how big is steam yaar")      # any other words stay, so you can change them
+        self.assertEqual(self.words(), "how big is steam yaar")
+
+    def test_a_request_to_sign_in_is_taken_off_the_screen_too(self):
+        self.send("log in to steam as DEMO_ACCOUNT")
+        self.assertEqual(self.output(), router.SIGN_IN)
+        self.assertEqual(self.words(), "")
+        self.assertEqual(self.started, [])
+
+    def test_the_words_of_a_password_are_gone_before_any_answer_shows(self):
+        seen, say, offer = [], self.box.say, self.box.offer
+        with mock.patch.object(self.box, "say", lambda text: (seen.append(self.words()),
+                                                              say(text))), \
+                mock.patch.object(self.box, "offer", lambda jobs: (seen.append(self.words()),
+                                                                   offer(jobs))):
+            self.send("my wifi password is hunter2")
+            self.assertEqual(seen[1:], [""])       # offer(()) clears the buttons first
+            seen.clear()
+            self.send("dont turn on bluetooth")     # any other refusal keeps the words
+        self.assertEqual(seen[1:], ["dont turn on bluetooth"])
+        self.assertEqual(self.words(), "dont turn on bluetooth")
 
     def test_a_guess_starts_only_when_you_press_it(self):
         self.send("turn on bluetooth tomorrow")
@@ -1000,6 +1028,19 @@ class NothingSaved(Boxed):
 
 
 class LookUps(unittest.TestCase):
+    def test_program_names_only_reads_the_scan(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test names.db"
+            db = sqlite3.connect(path)
+            with db:
+                db.execute("CREATE TABLE program(id, name, is_component)")
+                db.execute("INSERT INTO program VALUES (1, 'Steam', 0), (2, 'Steam helper', 1)")
+            db.close()
+            with mock.patch.object(passed, "DATABASE", path), \
+                    mock.patch.object(sqlite3, "connect", wraps=sqlite3.connect) as connect:
+                self.assertEqual(front.Look(None).program_names(), [(1, "Steam")])
+                connect.assert_called_once_with(path.as_uri() + "?mode=ro", uri=True)
+
     def this(self, answer, folder, only_folders=False):
         look = front.Look(5)
         with mock.patch.object(front.look, "window", return_value="the window") as window, \

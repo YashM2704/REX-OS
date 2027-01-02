@@ -5,7 +5,7 @@ Nothing here reads the real windows, the real programs or any file. The look-ups
 import sys
 import time
 import unittest
-from datetime import date
+from datetime import date, datetime
 from unittest import mock
 from pathlib import Path
 
@@ -27,6 +27,9 @@ class Look:
 
     def programs(self, name):
         return [(i, full) for i, full in PROGRAMS.items() if name.lower() in full.lower()]
+
+    def program_names(self):
+        return self.programs("")
 
     def this(self, folder, only_folders=False):
         return FILE
@@ -59,7 +62,520 @@ class Unclear(Look):
         raise Unsure("Which one?", (r"C:\a", r"C:\b"))
 
 
+class Periods(unittest.TestCase):
+    def check(self, when, first, last, today=None):
+        look = Look()
+        if today:
+            look.today = lambda: today
+        for prefix, job in (("files opened ", "recent_files"),
+                            ("files changed in Downloads ", "changed_files"),
+                            ("files changed in D:\\notes ", "changed_files")):
+            with self.subTest(when=when, job=job):
+                answer = route(prefix + when, look)
+                self.assertIsInstance(answer, Job)
+                self.assertEqual(answer.name, job)
+                self.assertEqual((answer.input["first_day"], answer.input["last_day"]),
+                                 (first, last))
+
+    def test_counts(self):
+        for when, first in (("last three days", "24"), ("previous 5 days", "22"),
+                            ("past two weeks", "13"), ("past fortnight", "13"),
+                            ("last week", "14"), ("past week", "20"),
+                            ("last 24 hours", "25"), ("past 48 hours", "24")):
+            last = "2026-12-20" if when == "last week" else "2026-12-26"
+            self.check(when, "2026-12-" + first, last)
+        self.check("previous twenty one days", "2026-12-13", "2027-01-02", date(2027, 1, 2))
+        self.check("last twenty-nine days", "2026-11-28", "2026-12-26")
+        self.check("last thirty hours", "2026-12-25", "2026-12-26", datetime(2026, 12, 26, 6))
+        self.check("last thirty hours", "2026-12-24", "2026-12-26", datetime(2026, 12, 26, 5, 59))
+
+    def test_weekends(self):
+        self.check("last weekend", "2026-12-19", "2026-12-20")
+        # On a Saturday, "the weekend" is not a recent week either.
+        self.assertEqual(Look().today().weekday(), 5)
+        for when in ("over the weekend", "at the weekend"):
+            answer = route("recent files " + when, Look())
+            self.assertNotIsInstance(answer, Job)
+            self.assertFalse(getattr(answer, "jobs", ()))
+        for when in ("over the weekend", "at the weekend"):
+            self.check(when, "2026-12-26", "2026-12-27", date(2026, 12, 28))
+            for day in (26, 27):
+                look = Look()
+                look.today = lambda: date(2026, 12, day)
+                answer = route("files opened " + when, look)
+                self.assertFalse(getattr(answer, "jobs", ()))
+                self.assertNotIsInstance(answer, Job)
+
+    def test_dates(self):
+        for when in ("18 March", "March 18", "18th March", "on 18 March 2026"):
+            self.check(when, "2026-03-18", "2026-03-18")
+        self.check("29 February", "2024-02-29", "2024-02-29")
+        self.check("31 December", "2026-12-31", "2026-12-31", date(2027, 1, 2))
+        self.check("from 31 December to 2 January", "2026-12-31", "2027-01-02", date(2027, 1, 2))
+        for when in ("from 10 to 14 April", "from 10 April to 14 April"):
+            self.check(when, "2026-04-10", "2026-04-14")
+        self.check("from 1 May to 1 May", "2026-05-01", "2026-05-01")
+        self.check("between 2 and 5 May", "2026-05-02", "2026-05-05")
+        self.check("March 1 to March 7", "2026-03-01", "2026-03-07")
+        self.check("2026-12-01 to 2026-12-05", "2026-12-01", "2026-12-05")
+
+    def test_a_day_as_a_limit_is_not_the_day_to_show(self):
+        for when in ("before 18 March", "until yesterday", "after 2026-12-01", "till Monday"):
+            with self.subTest(when=when):
+                answer = route("files opened " + when, Look())
+                self.assertEqual(answer, Guess(router.WHICH_DAYS))
+                self.assertFalse(answer.may_match)
+        self.check("since 18 March", "2026-03-18", "2026-12-26")
+        for when, first, last in (("day before yesterday", "24", "24"),
+                                  ("Monday until Wednesday", "21", "23")):
+            job = route("files opened " + when, Look())
+            self.assertEqual(job.input, {"first_day": "2026-12-" + first,
+                                         "last_day": "2026-12-" + last})
+
+    def test_short_months_and_ranges(self):
+        months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+        for month, short in enumerate(months, 1):
+            day = f"2026-{month:02}-14"
+            self.check(short + ". 14", day, day)
+            self.check("14th " + short, day, day)
+        self.check("3 Sept", "2026-09-03", "2026-09-03")
+        for when in ("dec 2 to dec 6", "Dec. 2-6", "2-6 Dec", "2 Dec. through 6 Dec.",
+                     "Dec 2 - Dec 6", "2 Dec until 6 Dec", "2 dec – 6 dec"):
+            self.check(when, "2026-12-02", "2026-12-06")
+        self.check("nov 1 thru nov 3", "2026-11-01", "2026-11-03")
+        self.check("from April 5 through April 10", "2026-04-05", "2026-04-10")
+        self.check("3 may till 8 may", "2026-05-03", "2026-05-08")
+        self.check("between mar 8 and mar 11", "2026-03-08", "2026-03-11")
+        self.check("31 Dec. until Jan. 2 2025", "2024-12-31", "2025-01-02")
+        self.check("Feb. 28-29 2024", "2024-02-28", "2024-02-29")
+        self.check("between 8 Mar. and 11 Mar.", "2026-03-08", "2026-03-11")
+        self.check("monday thru wednesday", "2026-12-21", "2026-12-23")
+        self.check("tuesday through thursday", "2026-12-22", "2026-12-24")
+
+    def test_misspelled_short_month(self):
+        answer = route("files opened 3 Spet", Look())
+        self.assertEqual(answer.jobs, (route("files opened 3 Sept", Look()),))
+        self.assertEqual(answer.question, 'I read "Spet" as "sept". Do you mean this?')
+
+    def test_short_month_limits(self):
+        for when in ("mar", "may", "jan", "sun", "may i", "mar. last", "feb 30", "Dec 6-2",
+                     "31 Apr thru 2 May", "Dec 2-32", "Aug 1 till Aug 5 thru Aug 9"):
+            answer = route("files opened " + when, Look())
+            self.assertNotIsInstance(answer, Job, when)
+            self.assertFalse(getattr(answer, "jobs", ()), when)
+        for link in ("until", "till", "thru", "through"):
+            self.assertEqual(route(f"files opened {link} 8 may", Look()), Guess(router.WHICH_DAYS))
+
+    def test_a_period_as_a_limit_needs_dates(self):
+        for when in ("before last week", "after last month", "until last weekend",
+                     "till last three days", "thru last week", "through yesterday"):
+            with self.subTest(when=when):
+                answer = route("files opened " + when, Look())
+                self.assertEqual(answer, Guess(router.WHICH_DAYS))
+                self.assertFalse(answer.may_match)
+
+    def test_no_days(self):
+        for when in ("recently", "tonight", "this morning", "10/04", "10.04", "May", "march",
+                     "31 April", "29 February 2026", "2026-12-27", "18 March 2027",
+                     "10 April to 31 April", "2026-12-01 to 2026-12-32", "14 April to 10 April"):
+            answer = route("files opened " + when, Look())
+            self.assertNotIsInstance(answer, Job, when)
+            self.assertFalse(getattr(answer, "jobs", ()), when)
+
+    def test_shared_year(self):
+        self.check("from 10 April to 14 April 2025", "2025-04-10", "2025-04-14")
+        self.check("28 December to 2 January 2026", "2025-12-28", "2026-01-02")
+        self.check("28 December to 2 January 2025", "2024-12-28", "2025-01-02")
+        self.check("29 February to 1 March 2024", "2024-02-29", "2024-03-01")
+
+    def test_path_with_date(self):
+        self.assertEqual(route(r"how big is D:\my 18 March", Look()).question, router.QUOTE_IT)
+        # Only a word for opening or changing lets a date end a path: "file" alone does not.
+        for text in (r"is D:\my 18 March my file", r"open my file D:\my 18 March",
+                     r"my documents D:\my 18 March",
+                     # A size or the largest items would be read from a path that may go on.
+                     r"how big are files changed in D:\my 18 March",
+                     r"largest files changed in D:\my 18 March"):
+            with self.subTest(text=text):
+                answer = route(text, Look())
+                self.assertEqual(getattr(answer, "question", None), router.QUOTE_IT)
+                self.assertFalse(getattr(answer, "jobs", ()))
+        self.assertEqual(route(r"files changed in D:\my 18 March", Look()).input,
+                         {"folder": "D:\\my", "first_day": "2026-03-18", "last_day": "2026-03-18"})
+
+    def test_to_me(self):
+        self.check("from 10 to 14 April to me", "2026-04-10", "2026-04-14")
+        answer = route("files opened from 10 to 14 April to 16 April", Look())
+        self.assertEqual(answer.question, router.WHICH_DAYS)
+
+    def test_clock(self):
+        from rex import front
+        with mock.patch.object(front, "datetime") as clock:
+            for hour, first in ((2, "2026-12-26"), (1, "2026-12-25")):
+                clock.now.return_value = datetime(2026, 12, 26, hour)
+                answer = route("files opened last two hours", front.Look(None))
+                self.assertEqual(answer.input, {"first_day": first, "last_day": "2026-12-26"})
+
+    def test_dates_that_ask(self):
+        # "to" with no first day, "and" without "between", "between" without "and", and a day
+        # number before a full date: each asks which days.
+        for text in ("files opened to 18 March", "files opened 2 and 5 May",
+                     "files opened between 18 March", "files opened between 2 to 5 May",
+                     "files opened 10 to 2026-04-14"):
+            with self.subTest(text=text):
+                self.assertEqual(route(text, Look()).question, router.WHICH_DAYS)
+
+    def test_or_is_not_dropped(self):
+        # "or" is left for the question, so that one of two times is never picked silently.
+        for text in ("files or documents opened yesterday", "files opened today or yesterday"):
+            with self.subTest(text=text):
+                answer = route(text, Look())
+                self.assertNotIsInstance(answer, Job)
+                self.assertIn("or", answer.question.rsplit(":", 1)[1].replace(",", " ").split())
+
+    def test_unclear_days(self):
+        for text in ("files opened", "files opened 31 April"):
+            self.assertEqual(route(text, Look()).question,
+                             "Which days? For example: yesterday, from 10 to 14 April, "
+                             "or between Monday and Wednesday last week.")
+        self.assertTrue({"day", "week", "hour"} <= router.SPELLED)
+
+    def test_dotted_name(self):
+        programs = {8: "Paint.NET", 9: "Paint.NET Pro", 10: "notes.txt Editor"}
+        with mock.patch.dict(PROGRAMS, programs):
+            self.assertEqual(route("how big is paint.net", Look()).input, {"program_id": 8})
+            self.assertEqual(route("how big is notes.txt", Look()).question, router.WHICH_FILE)
+            PROGRAMS[11] = "Paint.NET"
+            jobs = route("how big is Paint.NET", Look()).jobs
+            self.assertEqual([job.input for job in jobs], [{"program_id": 8}, {"program_id": 11}])
+
+        class Unscanned(Look):
+            def programs(self, name):
+                raise Unsure("I have not scanned this computer yet.")
+
+        # Not scanned yet: a file's name is still a file, but a program's name waits for the scan.
+        self.assertEqual(route("how big is notes.txt", Unscanned()).question, router.WHICH_FILE)
+        self.assertEqual(route("how big is paint", Unscanned()).question,
+                         "I have not scanned this computer yet.")
+
+
 class Router(unittest.TestCase):
+    def test_misspelled_programs_only_offer_buttons(self):
+        with mock.patch.dict(PROGRAMS, {8: "Blender"}):
+            for request, typo, right in (("how big is Staem", "Staem", "Steam"),
+                                         ("version of Blnder", "Blnder", "Blender"),
+                                         ("whats the size of 7-Zpi", "7-Zpi", "7-Zip"),
+                                         ("size of Visual Stduio Code", "Stduio", "Studio"),
+                                         ("version of Steamx", "Steamx", "Steam")):
+                answer = route(request, Look())
+                self.assertIsInstance(answer, Guess)
+                self.assertEqual(answer.jobs, (route(request.replace(typo, right), Look()),))
+                self.assertIn("Do you mean this?", answer.question)
+            answer = route("how big is Staem", Look())
+            self.assertEqual(answer.question, 'I read "Staem" as "Steam". Do you mean this?')
+            both = route("which is bigger, Staem or Blender", Look())
+            self.assertEqual(both.jobs, route("which is bigger, Steam or Blender", Look()).jobs)
+            self.assertIn('"Staem" as "Steam"', both.question)
+
+    def test_program_spelling_limits(self):
+        with mock.patch.dict(PROGRAMS, {8: "GIMP", 9: "VLC", 10: "Dork"}):
+            self.assertEqual(route("size of Gimq", Look()).jobs, (route("size of GIMP", Look()),))
+            for name in ("Gip", "Gixq", "VLT", "Xteam", "Sxyzm", "dark", "Vusual Stduio Code"):
+                answer = route("size of " + name, Look())
+                self.assertFalse(getattr(answer, "jobs", ()), name)
+                self.assertNotIsInstance(answer, Job, name)
+            look = Look()
+            look.program_names = mock.Mock(side_effect=AssertionError("unexpected spelling check"))
+            for name in ("Steam", "Stea", "dark", "days", "VLT", "notes.txt"):
+                self.assertEqual(route("size of " + name, look), route("size of " + name, Look()))
+        with mock.patch.dict(PROGRAMS, {8: "Steal", 9: "Steel", 10: "Steer", 11: "Steam"}):
+            answer = route("size of Steem", Look())
+            self.assertEqual(len(answer.jobs), 3)
+            self.assertEqual(len({job.says for job in answer.jobs}), 3)
+            self.assertIn(route("size of Steam", Look()).jobs[0], answer.jobs)
+        self.assertIsInstance(route("version of Unknown", Look()), Nothing)
+        self.assertEqual(route("dont tell me the size of Staem", Look()).why, "stopped")
+
+    def test_nearest_word_of_each_program_sets_the_button_order(self):
+        # "Steem" is two letters from Steal but only one from Steam.
+        with mock.patch.dict(PROGRAMS, {8: "Steal Steam", 9: "Steep", 10: "Steel"}):
+            answer = route("size of Steem", Look())
+            self.assertIsInstance(answer, Guess)
+            self.assertEqual([job.input["program_id"] for job in answer.jobs], [4, 8, 9])
+
+    def test_words_after_a_path(self):
+        answer = route(r"size of D:\stash\old.ZIP real quick", Look())
+        self.assertEqual(answer.jobs, (route(r"size of D:\stash\old.ZIP", Look()),))
+        self.assertEqual(route(r"D:\demo\app.py what classes does it have", Look()),
+                         route(r"structure of D:\demo\app.py", Look()))
+        look = Look()
+        look.exists = lambda path: path == r"D:\toys\src"
+        self.assertEqual(route(r"D:\toys\src which language is it", look),
+                         route(r"language of D:\toys\src", look))
+
+    def test_uncertain_paths_still_ask(self):
+        text = r"D:\toys\src which language is it"
+        for longer in (r"D:\toys\src which", r"D:\toys\src which language", text):
+            for found in (True, None):
+                look = Look()
+                paths = {r"D:\toys\src": True, longer: found}
+                look.exists = lambda path: paths.get(path, False)
+                self.assertEqual(route(text, look), Guess(router.QUOTE_IT))
+        for path in (r"D:\unknown", r"D:\x.odd", r"D:\x.py\src", r"D:\.py", r"Z:\a.py",
+                     r"\\server\share\a.zip"):
+            self.assertEqual(route(path + " which language is it", Network()),
+                             Guess(router.QUOTE_IT), path)
+
+    def test_cant_before_a_read(self):
+        for cant in ("cant", "can't", "cannot"):
+            for verb in ("tell", "remember", "recall", "find", "see", "figure", "think",
+                         "say", "know"):
+                text = f"{cant} {verb} if it is dark mode"
+                self.assertEqual(route(text, Look()), route("is dark mode on", Look()), text)
+        with mock.patch.dict(PROGRAMS, {8: "Blender"}):
+            for text, clear in (("can't remember which files i opened yesterday",
+                                 "files opened yesterday"),
+                                ("cant find how big Steam is", "size of Steam"),
+                                ("cannot figure out what version of Blender this is",
+                                 "version of Blender")):
+                self.assertEqual(route(text, Look()), route(clear, Look()))
+
+    def test_cant_tell_whom(self):
+        for intro in ("cant tell me", "I can't tell you", "cannot tell me"):
+            for state in ("it is dark mode", "bluetooth is on"):
+                text = f"{intro} if {state}"
+                self.assertEqual(route(text, Look()), route(f"tell me if {state}", Look()), text)
+        for text in ("cant tell me if it is dark mode and turn it off",
+                     "I can't tell you if bluetooth is on unless it is dark mode"):
+            self.assertNotIsInstance(route(text, Look()), Job, text)
+
+    def test_cant_tell_you_to_check(self):
+        for who in ("you", "me"):
+            for tail in ("to check if it is dark mode", "to check what version of Steam"):
+                text = f"I can't tell {who} {tail}"
+                self.assertEqual(route(text, Look()).why, "stopped", text)
+            query = "what version of Steam"
+            self.assertEqual(route(f"I can't tell {who} {query}", Look()), route(query, Look()))
+
+    def test_cant_find_program_with_update_in_its_name(self):
+        for query in ("what version of Microsoft Update Health Tools needs an update",
+                      "how big Microsoft Update Health Tools is on this machien"):
+            with self.subTest(query=query):
+                self.assertEqual(route("cant find " + query, Named()), route(query, Named()))
+
+    def test_cant_with_an_order_in_a_program_name(self):
+        for query in ("how big Microsoft Update Health Tools is",
+                      "what version of Microsoft Update Health Tools"):
+            answer = route("cant find " + query, Named())
+            self.assertIsInstance(answer, Job)
+            self.assertEqual(answer, route(query, Named()))
+        with mock.patch.dict(PROGRAMS, {11: "Trun Studio", 12: "Trun Player"}):
+            # Two matches still make "Trun" a name, even though it looks like "turn".
+            answer = route("cant find how big Trun is", Look())
+            self.assertEqual(answer, route("how big is Trun", Look()))
+            self.assertEqual(len(answer.jobs), 2)
+        for text in ("cant find how big Microsoft Update Health Tools is and update epic",
+                     "cant find what version of Steam needs an update and udpate it",
+                     "cant find how big Microsoft Update Health Toolz is",
+                     "cant find the size of a file called update"):
+            self.assertEqual(route(text, Named()).why, "stopped", text)
+
+    def test_cant_about_someone_else_stops_even_a_read(self):
+        for text in ("you cant tell if it is dark mode",
+                     "you cant remember which files i opened yesterday",
+                     "she cannot find how big Steam is", "they can't tell me if bluetooth is on"):
+            answer = route(text, Look())
+            self.assertIsInstance(answer, Nothing, text)
+            self.assertEqual(answer.why, "stopped", text)
+            self.assertFalse(answer.may_match)
+
+    def test_cant_stops_a_corrected_order_even_if_only_a_read_is_offered(self):
+        for text in ("cant find steam udpate it", "cant see bluetooth swich it on",
+                     "cant find how big Steam is and trun on bluetooth",
+                     "cant find how big Steam is and updte Chrome",
+                     "I can't tell you if it is dark mode and wirte a note"):
+            with self.subTest(text=text):
+                answer = route(text, Look())
+                self.assertIsInstance(answer, Nothing)
+                self.assertEqual(answer.why, "stopped")
+                self.assertFalse(answer.may_match)
+
+    def test_cant_still_stops_changes(self):
+        for text in ("you can't turn on bluetooth", "I can't tell you to switch to dark mode",
+                     "cant find how big Steam is and update epic", "cant see. install orthix",
+                     "cant say write a note saying milk", "can't recall how to enable bluetooth",
+                     "cant tell if it is dark mode. trun on bluetooth", "cant remember dark mode",
+                     "i couldnt remember is bluetooth on", "I can't locate how big Steam is",
+                     "cant really tell if it is dark mode", "can't remember don't show files"):
+            answer = route(text, Look())
+            self.assertIsInstance(answer, Nothing, text)
+            self.assertEqual(answer.why, "stopped", text)
+            self.assertFalse(answer.may_match)
+
+    def test_cant_stops_what_no_read_answers(self):
+        # No job, an update or install REX can't do: stopped, and not passed on to a matcher.
+        for text in ("cant remember the weather", "cant find how big steam is, it needs an update",
+                     "cant find how big steam is, pip install foo",
+                     "cant find how big steam is and install it"):
+            answer = route(text, Look())
+            self.assertEqual((answer.why, answer.may_match), ("stopped", False), text)
+        # A program's name is kept apart from orders only when one sentence holds it all.
+        answer = route("cant see. how big is Microsoft Update Health Tools", Named())
+        self.assertEqual((answer.why, answer.may_match), ("stopped", False))
+
+    def test_misspelled_program_letter_counts(self):
+        with mock.patch.dict(PROGRAMS, {8: "VLC Player", 9: "GIMP"}):
+            self.assertIsInstance(route("size of VLT Player", Look()), Nothing)     # 3 letters
+            for typed, right in (("Giimp", "GIMP"), ("Stteam", "Steam")):    # a letter too many
+                answer = route("size of " + typed, Look())
+                self.assertEqual(answer.jobs, (route("size of " + right, Look()),), typed)
+
+    def test_path_checks_stop_early(self):
+        look = Look()
+        look.exists = lambda path: path == r"D:\toys\src"
+        text = r"D:\toys\src which language is it"
+        self.assertEqual(route(text + " please" * 8, look), route(text, look))
+        self.assertEqual(route(text + " please" * 9, look), Guess(router.QUOTE_IT))
+        # A mark after a word is not part of the longer folder's name.
+        look.exists = lambda path: path in (r"D:\toys\src", r"D:\toys\src which")
+        self.assertEqual(route(r"D:\toys\src which, language is it", look), Guess(router.QUOTE_IT))
+        # A network path is never looked up.
+        look.exists = mock.Mock(return_value=True)
+        self.assertEqual(route(r"\\server\share\src which language is it", look),
+                         Guess(router.QUOTE_IT))
+        self.assertFalse([c for c in look.exists.call_args_list if c.args[0].startswith("\\\\")])
+
+    def test_dont_forget_only_in_a_note(self):
+        for body in ("don't forget the milk", "dont forget the milk", "don’t forget the milk"):
+            answer = route(f'write a note called todo.txt saying "{body}"', Look())
+            self.assertEqual(answer.input, {"name": "todo.txt", "text": body})
+        for text in ("don't forget to turn on bluetooth", "dont forget to write a note saying hi",
+                     'save a note called "don\'t forget" saying hello',
+                     "write a note saying don't go", "write a note saying dont forget not to go",
+                     "DON'T write a note saying dont forget the milk",
+                     'write a note called a.txt saying "dont forget, NOT the milk"',
+                     'write a note called a.txt saying "Don’t forget. Don’t go"',
+                     'write a note called a.txt saying "dont forgets"',
+                     "write a note saying dont forgetting is bad"):
+            self.assertEqual(route(text, Look()).why, "stopped", text)
+
+    def test_version_after_bluetooth(self):
+        for first in ("is bluetooth on", "turn on bluetooth", "enable bluetooth"):
+            for name in ("epic", "orthix"):
+                with self.subTest(first=first, name=name):
+                    second = "what version of " + name
+                    jobs = (route(first, Look()), route(second, Look()))
+                    for text in (first + " and " + second, second + " and " + first):
+                        answer = route(text, Look())
+                        self.assertIn("one at a time", answer.question)
+                        self.assertEqual(answer.jobs, jobs)
+        text = "what version of epic and is it okay to turn on bluetooth"
+        self.assertEqual(route(text, Look()).jobs, (route("is bluetooth on", Look()),
+                                                   route("epic version", Look())))
+
+    def test_version_then_another_order(self):
+        # After "and then" or "then" an order is an order, not part of the question.
+        plain = route("what version of epic and turn on bluetooth", Look())
+        for text in ("what version of epic and then turn on bluetooth",
+                     "what version of epic then turn on bluetooth"):
+            with self.subTest(text=text):
+                self.assertEqual(route(text, Look()).jobs, plain.jobs)
+        # An update ordered after the question keeps its own button.
+        version, update = route("version of epic", Look()), route("update epic", Look())
+        for text in ("which version of epic needs an update and update epic",
+                     "which version of epic do I have and update epic",
+                     "what version of epic and then update epic"):
+            with self.subTest(text=text):
+                answer = route(text, Look())
+                self.assertIsInstance(answer, Guess)
+                self.assertCountEqual(answer.jobs, (version, update))
+
+    def test_spelling_before_a_version_number_or_latest(self):
+        for text, typo, name, request in (
+                ("update epci to the latest version", "epci", "epic", "update epic"),
+                ("install orthx version 0.4.0", "orthx", "orthix", "install orthix")):
+            with self.subTest(text=text):
+                answer = route(text, Look())
+                self.assertIsInstance(answer, Guess)
+                self.assertIn(f'"{typo}" as "{name}"', answer.question)
+                self.assertEqual(answer.jobs, (route(request, Look()),))
+
+    def test_version_before_a_program_lookup(self):
+        look = Look()
+        look.programs = mock.Mock(side_effect=AssertionError("unexpected program lookup"))
+        for name, requests in (
+                ("epic", (
+                    "can you show which version of epic games launcher I have on my laptop",
+                    "could you find out which version of epic I am running right now",
+                    "hey which version of the epic launcher did I get on this pc",
+                    "what version of epci games launcher do I have on my computer",
+                    "could you check the installed version of eipc for me please",
+                    "hey which version of epci did windows find on this pc")),
+                ("orthix", (
+                    "please tell me what version of the orthix python package is installed",
+                    "please see what version my computer reports for orthix today",
+                    "can you look at what version of orthix pip has recorded for me",
+                    "please show which version of orthx is installed on this laptop",
+                    "tell me which version of the python package ortihx I have",
+                    "please look at which version pip lists for ortix on my laptop",
+                    "hey can you look which version pip says for orthix on my pc"))):
+            job = route("version of " + name, look)
+            self.assertEqual(route(f'version of "{name}"', look), job)
+            for text in requests:
+                with self.subTest(text=text):
+                    answer = route(text, look)
+                    if name not in text:
+                        self.assertIsInstance(answer, Guess)
+                        self.assertIn(f'as "{name}"', answer.question)
+                    self.assertEqual((answer,) if isinstance(answer, Job) else answer.jobs, (job,))
+
+    def test_asking_about_updates(self):
+        for name in ("Steam", "epic", "orthix"):
+            jobs = (route("version of " + name, Look()),)
+            if name == "epic":
+                jobs += (route("update epic", Look()),)
+            for text in (f"check which version of {name} I have and whether it needs updating",
+                         f"show the version of {name} and check for updates",
+                         f"which version of {name} needs an update?", f"is my {name} up to date"):
+                with self.subTest(text=text):
+                    answer = route(text, Look())
+                    self.assertIsInstance(answer, Guess)
+                    self.assertEqual(answer.jobs, jobs)
+                    self.assertEqual("can't check for updates" in answer.question, name != "epic")
+                    self.assertNotIn("did not understand", answer.question)
+                    self.assertFalse(answer.may_match)
+
+    def test_short_versions(self):
+        for text in ("ver of steam", "steam version pls", "whats the version of steam"):
+            self.assertEqual(route(text, Look()), route("version of Steam", Look()), text)
+
+    def test_spelling_outside_version_name(self):
+        steam = route("version of steam", Look())
+        answer = route("version of steam on this machien", Look())
+        self.assertEqual(answer,
+                         Guess('I read "machien" as "machine". Do you mean this?', (steam,)))
+        both = route("what version of steam. trun on bluetooth", Look())
+        self.assertIn('"trun" as "turn"', both.question)
+        self.assertEqual(both.jobs, (steam, route("turn on bluetooth", Look())))
+
+    def test_program_versions(self):
+        for request in ("Which version of Steam do I have?", "is Steam installed",
+                        "version of the app called Steam", "Steam version on this machine"):
+            answer = route(request, Look())
+            self.assertIsInstance(answer, Job, answer)
+            self.assertEqual((answer.name, answer.input), ("program_version", {"program_id": 4}))
+        for target, ids in (("Visual Studio", [2, 3]), ("tea", [4]),
+                            ("Microsoft Update Health Tools", [8])):
+            answer = route("version of " + target, Named())
+            jobs = (answer,) if isinstance(answer, Job) else answer.jobs
+            self.assertEqual([(j.name, j.input) for j in jobs],
+                             [("program_version", {"program_id": i}) for i in ids])
+        self.assertIsInstance(route("version of tea", Look()), Guess)
+        self.assertIn("only Epic", route("update Steam", Look()).reason)
+        answer = route("check which version of Steam I have and whether it needs updating", Look())
+        self.assertEqual(answer.jobs, (route("Steam version", Look()),))
+        self.assertIn("can't check for updates", answer.question)
+
     def test_the_word_yes_approves_nothing_but_a_request_may(self):
         # A typed request for a level 1 change is its own yes, so REX can't say that typed
         # words never are. It says that the word "yes" approves nothing.
@@ -303,6 +819,47 @@ class Router(unittest.TestCase):
                          [("theme_state", {}), ("bluetooth_set", {"state": "off"})])
         self.assertEqual(jobs("turn on bluetooth if it is off"),
                          [("bluetooth_state", {}), ("bluetooth_set", {"state": "on"})])
+
+    def test_size_of_two_folders(self):
+        for first, second in ((r'"D:\backup"', "Downloads"), ("Downloads", r"D:\backup"),
+                              ("my Documents folder", "Desktop"), (r"D:\a", r"D:\b")):
+            answer = route(f"how big is {first} and {second}", Look())
+            self.assertIsInstance(answer, Guess)
+            self.assertEqual(answer.jobs, tuple(route(f"how big is {part}", Look())
+                                                for part in (first, second)))
+            self.assertNotIn("did not understand", answer.question)
+        self.assertEqual(route(r"how big is D:\backup and Downloads", Look()),
+                         Guess(router.QUOTE_IT))
+        # Words that the size rule ignores may come before, between and after.
+        two = tuple(route(f"how big is {part}", Look()) for part in (r'"D:\backup"', "Downloads"))
+        for text in ('what is the size of "D:\\backup" and Downloads',
+                     'tell me how big is "D:\\backup" and Downloads',
+                     'can you tell me how big "D:\\backup" and Downloads are',
+                     'how big is "D:\\backup" and Downloads please',
+                     'how big is "D:\\backup" and Downloads for me please',
+                     'how much space do "D:\\backup" and Downloads take up'):
+            with self.subTest(text=text):
+                self.assertEqual(route(text, Look()).jobs, two)
+        answer = route("how big are my Downloads folder and the Desktop", Look())
+        self.assertEqual(answer.jobs, tuple(route(f"how big is {part}", Look())
+                                            for part in ("Downloads", "Desktop")))
+        # The same folder twice, or one that can't be told apart, never gives two buttons.
+        for text in ("how big is Downloads and Downloads", r'how big is "D:\a" and D:\a'):
+            self.assertLessEqual(len(getattr(route(text, Look()), "jobs", ())), 1, text)
+        look = Look()
+
+        def folder(name):
+            if name == "Desktop":
+                raise Unsure("Which Desktop?", (r"C:\a", r"C:\b"))
+            return Look().folder(name)
+        look.folder = folder
+        answer = route("how big is Downloads and Desktop", look)
+        self.assertLessEqual(len(getattr(answer, "jobs", ())), 1)
+        for tail in ("Downloads and Desktop", "Downloads Desktop", "Downloads today",
+                     "Steam", "Downloads or Desktop", "in documents"):
+            answer = route(r'how big is "D:\backup" and ' + tail, Look())
+            self.assertIsInstance(answer, Guess)
+            self.assertEqual(len(answer.jobs), 1)
 
     def test_two_parts_two_paths_named_folders_and_long_requests(self):
         def jobs(text):

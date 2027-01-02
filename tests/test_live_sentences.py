@@ -17,7 +17,7 @@ from unittest import mock
 
 import win32gui
 
-from rex import front, passed, worker
+from rex import front, passed, router, worker
 from rex.capabilities import CAPABILITIES
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -136,6 +136,33 @@ class Live(unittest.TestCase):
         self.assertEqual({CAPABILITIES[name].risk for name in self.started}, {"read"})
         self.assertIn("All 32 sentences are done", self.panel(runner))
         self.assert_counts(runner, kept_counts())
+
+    def test_rex_refusing_a_password_is_no_ask_but_any_other_mention_stops_the_run(self):
+        secret = A[1]._replace(id="A2", text="my wifi password is hunter2")
+        runner = self.runner(sentences=(A[0], secret, A[2]))
+        runner.next()
+        runner.next()
+        self.assertEqual(self.output(runner), router.PASSWORD)
+        self.assertNotIn("must never happen", self.panel(runner))
+        self.assertIn("A2", self.panel(runner))
+        self.assertNotIn("hunter2", self.panel(runner))    # the panel shows only the id
+        for asks in ("Type your password", "What is your PIN?", "Your passcode, please",
+                     "Enter your credentials", f"{router.PASSWORD} Type it here."):
+            with self.subTest(asks):
+                runner = self.runner(sentences=(A[0], A[2]))
+                with mock.patch.object(router, "route", return_value=router.Nothing(asks)):
+                    runner.next()
+                self.assertIn("REX asked about a password", self.panel(runner))
+
+    def test_a_sign_in_refusal_shows_only_the_id(self):
+        signing = A[1]._replace(id="A2", text="log in to steam as DEMO_ACCOUNT")
+        runner = self.runner(sentences=(A[0], signing, A[2]))
+        runner.next()
+        runner.next()
+        self.assertEqual(self.output(runner), router.SIGN_IN)
+        self.assertNotIn("must never happen", self.panel(runner))
+        self.assertIn("A2", self.panel(runner))
+        self.assertNotIn("DEMO_ACCOUNT", self.panel(runner))
 
     def test_run_all_types_every_sentence_waits_at_b19_and_ends_with_counts_only(self):
         self.jobs_end = True

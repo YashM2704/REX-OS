@@ -43,6 +43,7 @@ import win32event
 import win32gui
 import winerror
 
+from rex.codes import CODE_LENGTH, CODE_LETTERS
 from rex.files import NoAnswer
 from rex.rawinput import (KEYBOARD, MOUSE, WM_INPUT, keyboards, listen, mice, read_key,
                           read_mouse, waited)
@@ -63,8 +64,6 @@ LIT = 0xF7E4CC          # the light blue of the button under the pointer, as Win
 ALREADY_THERE = ("The pointer was already there when this window came up, so that click"
                  " doesn't count.")     # and nor does this one
 BUTTONS = object()      # where the window draws Yes and No, at level 2
-CODE_LETTERS = "BCDFGHJKMNPQRTVWXZ"    # no vowels, so a code is never a word. No L, S or Y,
-                                        # which look like other characters
 WIDTHS = 620, 900, 1200     # it uses the first in which everything fits on the screen. In
                             # units of 1/96 inch, like all sizes here
 
@@ -104,7 +103,7 @@ def _key_down(key):
 
 
 def new_code():
-    return "".join(secrets.choice(CODE_LETTERS) for _ in range(4))
+    return "".join(secrets.choice(CODE_LETTERS) for _ in range(CODE_LENGTH))
 
 
 class Typed:

@@ -29,6 +29,8 @@ LEVELS = (1, 2, 3)
 DAY = {"type": "string", "description": "year-month-day, for example 2026-12-14"}
 NO_INPUT = {"type": "object", "properties": {}, "required": [],
             "additionalProperties": False}
+PROGRAM_ID = {"type": "object", "properties": {"program_id": {"type": "integer"}},
+              "required": ["program_id"], "additionalProperties": False}
 PROGRAM_INPUT = {"type": "object", "properties": {
                      "program": {"type": "string",
                                  "description": f"one of: {', '.join(update.PROGRAMS)}"}},
@@ -99,8 +101,7 @@ CAPABILITIES = {c.name: c for c in [
     Capability(
         name="program_size",
         description="Measure how big an installed program's folder really is.",
-        input_schema={"type": "object", "properties": {"program_id": {"type": "integer"}},
-                      "required": ["program_id"], "additionalProperties": False},
+        input_schema=PROGRAM_ID,
         risk="read", tier=1,
         run=program_size),
     Capability(
@@ -177,7 +178,8 @@ CAPABILITIES = {c.name: c for c in [
     Capability(
         name="program_version",
         description="Say which version of a program is installed.",
-        input_schema=PROGRAM_INPUT, risk="read", tier=1, run=update.program_version),
+        input_schema={"oneOf": [PROGRAM_INPUT, PROGRAM_ID]},
+        risk="read", tier=1, run=update.program_version),
     Capability(
         name="program_update",
         description="Update a program with winget.",

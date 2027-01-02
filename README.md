@@ -31,15 +31,18 @@ made at once, with Undo (see the approval levels below).
 - `python -m rex.discover` counts the installed programs and Store apps. Add `--list` to
   list them.
 - `python -m rex.typelibs` counts the commands those programs say they accept, for each
-  program. Add `--show Range` to list the commands of one object, such as Range. These
-  commands are claimed by the programs.
+  program. Add `--show Range` to list the commands of one object, such as Range. Without a
+  name after `--show`, it says so and reads nothing. These commands are claimed by the
+  programs.
   REX has not tested them yet.
 - `python -m rex.store` saves both lists in a local SQLite database, then reads the
   file back and compares every row with the scan, including which program owns each
   library. The database stays on your computer.
 - `python -m rex.size 7-zip` measures how big a program's install folder really is.
   The job runs in its own worker process and reports its status. If REX does not know
-  where a program is installed, it says so and does not guess.
+  where a program is installed, it says so and does not guess. When every item could be
+  read and the folder holds only that program, it saves the size in the database,
+  `knowledge/rex.db`, and reads it back.
 - `python -m rex.look --wait 5` shows what you are looking at after 5 seconds: the
   active window, its program, and the folder and selected files in File Explorer. It
   also shows how long you have been idle, and whether Windows says a program may
@@ -83,6 +86,11 @@ made at once, with Undo (see the approval levels below).
   "is Bluetooth on" or "how big is 7-zip", and fixed rules turn it into one of REX's jobs. No
   model is used. If REX isn't sure, it asks, and shows its best guesses if it has any. If no
   job fits, it says so. It runs only while you keep it running, and does not start with Windows.
+  In the box, REX says the version of any installed program that `rex.store` has scanned
+  ("which version of GIMP do I have"): the version that Windows lists for it right now, and
+  for a Store app the version in its package's name. It still updates only Epic Games
+  Launcher. Asked whether a program needs an update, it offers the version and says it can't
+  check for updates; for Epic it offers both.
 - `python -m rex.probe` tests the 11 jobs that read and the one change that touches only
   files, the note: 12 of the 16. The note and seven of the reading jobs get a throwaway
   folder. The other four read this computer as it is and change nothing: Bluetooth, light or
@@ -102,8 +110,9 @@ Each change has an approval level in the registry, `rex/capabilities.py`. The wo
 from there, never from whoever started the job.
 
 - Level 3: REX opens a small window that shows exactly what will change and a random 4-letter
-  code, new for each question. You type the code and press Enter for that one change. No job
-  is at level 3 today; a new job starts there.
+  code, new for each question. You type the code and press Enter for that one change. Enter
+  with nothing typed does nothing; a wrong code or Esc is a no. No job is at level 3 today;
+  a new job starts there.
 - Level 2, the quick yes: the same window, with a Yes and a No button. Y, or a real click on
   Yes, is a yes. N, Esc, Enter and every other key are a no, except Shift and Caps Lock, which
   are ignored. In the first second it is different: see below. Enter is a no because it is
@@ -250,12 +259,133 @@ Known limits of `rex.front`, the box:
 
 - The rules know the sentences that REX's author thought of. A sentence said in another way
   becomes a question or "no job fits".
-- A request with a word such as "don't", "do not", "not", "never", "cannot" or "without" in
-  it starts nothing, even if the word is only in the text of a note. A mistyped one, such as
-  "dotn", makes REX ask. "I can't", "I cannot" and "I couldn't" are let through only when one
-  of these words follows: remember, recall, find, see, figure, understand, locate or decide,
-  as in "i cant remember". The rule looks only at that word, not at what the sentence means.
-  "i cant let you" still starts nothing.
+- For files opened or changed, the rules read today, yesterday, weekdays, weeks and months.
+  For hours, days or weeks, use "last", "past" or "previous" with a number from 1 to 999
+  in digits or from one to thirty in words.
+  "Last two weeks" and "past fortnight" include today and the preceding 13 days. "Last week"
+  means Monday through Sunday. "Past week" ends today. Hours include both whole days at
+  the ends of the interval. With only a date to count from, "last 24 hours" includes
+  yesterday and today. "Last weekend" means the last completed Saturday and Sunday.
+  "Over the weekend" and "at the weekend" work only on weekdays. "Since" reads from the
+  named day to today. With just one end of a range after "before", "after", "until",
+  "till", "thru" or "through", REX asks which days, as in "files opened thru last week".
+- Write "18 March", "March 18", "18th March", "18 March 2026" or "2026-03-18". Without a
+  year, the latest matching date through today wins. You can use the first three letters
+  of a month, or "Sept", with or without a dot, as in "Aug. 14" or "3 Sept". A month
+  needs a day number. Write weekdays in full.
+- Ranges include both dates. Join them with "to", "thru", "through", "till", "until" or a
+  dash, as in "from 10 to 14 April", "3 May till 8 May" or "Dec 2-6". You can also write
+  "between 2 and 5 May". A year on the second date applies to both, allowing for New Year.
+  "28 December to 2 January 2026" starts in 2025.
+- Put paths with spaces in quotation marks. Without quotes, REX can read words after a
+  common file ending, as in `D:\demo\app.py what classes does it have`. For a folder like
+  `D:\toys\src` followed by "which language is it", REX checks that the folder exists and
+  that adding more words gives no other path. It won't check a network drive or follow
+  a link to another computer. When unsure, it asks for quotes. For files opened or changed,
+  a date can follow the path directly, as in `files changed in D:\notes 18 March`.
+- For size or version, REX looks for a scanned program by name, then by part of its name.
+  A name like "Paint.NET" must match in full. "Update" in a name REX finds, such as
+  "Microsoft Update Health Tools", is part of the name.
+- Two folders joined by "and", such as `how big is "D:\backup" and Downloads`, give two
+  buttons, one for each folder. Each side must be a path or a folder such as Downloads or
+  Desktop. REX measures one at a time and starts neither by itself. The same folder named
+  twice gives no second button.
+- If no name matches, REX can suggest up to three names for one misspelled word, as in
+  "how big is Staem". The first letter must match. REX counts letters added, lost or
+  changed. It allows two changes if both words have at least five letters, one if the
+  shorter has four, and none below four. It skips words it knows from its rules. The
+  closest matches come first. You choose a button before anything starts.
+- Words such as "don't", "do not", "not", "never", "cannot" or "without" stop a request,
+  even in the text of a note. "Don't forget" and "dont forget" are allowed in the note's text.
+- When you only ask for information, "can't", "cant" or "cannot" can come first or just
+  after "I". The next word must be tell, remember, recall, find, see, figure, think, say
+  or know. "Cant tell me if it is dark mode" and "I can't tell you if it is dark mode"
+  both ask which mode is on. "You cant tell if it is dark mode" and "I can't tell you
+  to switch to dark mode" both stop.
+- These start nothing too: a mistyped "don't", such as "dotn" or "nto"; one glued to the next
+  word, such as "dontturnon" or "nevermind"; and other ways to say no: "no" (but not before
+  a number, after "or", or in "no hurry", "no rush", "no problem" and "no worries"), nope,
+  nah, nobody, cancel, avoid, skip, refuse, "nothing should", "forget it", "forget that",
+  "scratch that", "just kidding", "hold off", and "stop" before a word that ends in -ing,
+  as in "stop turning on bluetooth" (but "stop using dark mode" asks for light mode). In
+  the text of a note, a name after "called" or a path, one of these may be no "don't"
+  ("visit notre dame"), so REX still offers the job there.
+- A condition starts nothing either: "if", "when", "unless", "otherwise", "in case", "as soon
+  as", "provided" and the like. REX says it can't do "if" yet and offers the jobs it read as
+  buttons, one at a time. For a single question about Bluetooth or light or dark mode,
+  "if" can mean "whether" after "check", "see", "say", "know", "tell me", "show me",
+  "let me know", "do you know", "can you tell" or the "can't" phrases above.
+  "Check if bluetooth is on" says the state. "Check if bluetooth is on and turn it off"
+  starts nothing.
+- A request that REX refuses for any reason here never starts a job by itself, not even one
+  that only reads.
+- When REX looks for the words above, a hidden character between two words, such as a
+  zero-width space in pasted text, counts as a space everywhere but in a path. If only that
+  reading is refused, REX shows its answer, with its own buttons. Commas,
+  semicolons, underscores and hyphens between two words ("uninstall-it") count as a space
+  too, except in a path, a note's own text and words in quotes ("file_not_found"). This is
+  not so when REX picks a job: "turn" and "on" with a zero-width space between them are
+  not read as "turn on". A soft hyphen is never a space: it only marks where a word may
+  break, so "notable" with one after "not" is still "notable".
+- A word REX can't do yet, split in two or three parts ("de-lete it", "un install chrome"),
+  gets the same answer as the word typed whole. One switch asked both ways in one sentence
+  ("turn bluetooth on, actually off", "switch to dark mode then turn it off", also with
+  "thanks" or "for now" after it) gets the answer for two sentences that say so: REX names
+  both jobs and offers neither. Where the rules read both ways in the sentence themselves,
+  REX still asks which one, as for "turn bluetooth on and off" and "turn bluetooth on then
+  turn bluetooth off". It offers light mode for "dark mode, can you turn that off", where it
+  reads "that" as dark mode. A path is never read as a switch ("D:\bluetooth-off").
+- The rules read English only. A "don't" or an "if" in Hindi or Marathi, such as "mat karo"
+  or "agar", is not caught: REX may offer a button for the job, and a button still needs a
+  press. Reading other languages is left to a model, which is not built yet.
+- A request that names a password, a PIN, a passcode or credentials starts nothing, even in
+  the text of a note or in a path, and the answer doesn't repeat what you typed. The box
+  clears what you typed before it shows the answer, so it is no longer on the screen. These
+  count too: the word inside another word ("wifipassword", "passwordless"), after "pass"
+  ("pass word"), with spaces or dots between the letters ("p a s s w o r d"), with digits or
+  signs for letters ("passw0rd", "p@ssword"), and one slip of a finger away ("pasword").
+  Outside a path, so do "pw", "pwd", "creds", a one-time or card code ("otp", "o.t.p.",
+  "totp", "one time code", "cvv", "cvc2", "mpin"), "p.i.n." or "p.w." spelled out, a key
+  such as "api key", "api_key", "apikey", "ssh key" or "wifi key", a code such as
+  "verification code", "otp code" or "two-factor code", a token such as "access token",
+  "bearer token" or "authToken", a recovery or seed phrase, and an "api secret" or a
+  "client secret". A token alone is no secret, as in "the blue token in the board game".
+  So "pass code to it" is refused too. "pass" counts before "is", "was", "=" or ":" with a
+  value of four or more characters that has a digit, as in "my pass is hunter2"; after "="
+  with any value of four or more characters, as in "pass=letmein" (so "pass = fail" too); and
+  after a word for a network or an account, such as "wifi", "network" or "email", with any
+  value, as in "wifi pass: blue horse". It does not count after a word for a ticket, as in
+  "my bus pass: 2024", or in "pass: fail". "pass" right before a value of four or more
+  characters with a digit counts too ("the pass hunter2", "wifi pass 482913"), but not in a
+  path, in quotes, before a file name ("pass 2024.txt") or joined to it by "_" or "-"
+  ("pass_2024"). Digits typed in groups are one value ("pin is 12 34", "my code is 123 456"),
+  but not groups of different sizes before a unit ("pin 2 100 mb file"). A PIN given with
+  "pin" always counts, as in "pin is 4821", "pin no 4821" or "pin4821", and so does a code
+  given with its value:
+  digits glued to a one-time or card code ("otp482913", "cvv761"), or "my code" with "is",
+  "was", "=", ":" or "to" and four or more digits ("set my code to 905214"). Without a
+  value, "pin" counts only as a thing, as in "my pin", "pin code", "pin for my sim" or
+  "pin 4821", and not when "taskbar" or "start" comes later in the sentence, as in "pin
+  2024 to the taskbar". It does not count before a number of one to three digits ("pin 2
+  apps", "use pin 2 on the board"), in "the pin tool", "a new pin window" or "my pins", or
+  in a path. The rule looks only at these words, so some requests that name a PIN without
+  giving one, such as "enter the pin", are not caught, and nor is a secret named in other
+  words.
+- A request to log in or sign in starts nothing either, and the box clears it the same
+  way. The rule looks for "log in", "login", "log on", "logon", "sign in", "signin" and
+  "sign on", in English only, as the order: at the start of a sentence, or after a word
+  such as "to", "and", "then", "please" or "you" ("i need you to log in"). "to" or "into"
+  after it counts too ("steam login to my account"), but not after a word such as "the" or
+  "a" in the two-word forms ("copy the log into a note"). The same holds with "me", "us",
+  "back" or "straight" inside ("log me in", "log us back into", "sign me straight in"), and
+  for "get me logged in" and "get signed in". "with" or "using" before
+  "account" counts anywhere, also with "my", "the", "this", "his", "her" or "their"
+  between ("open chatgpt with account Demo User"), but not before a word such as
+  "statements", "number" or "details" ("the folder with account statements"). A path,
+  words in quotes and a note's own text are not looked at, so "save a note saying log in
+  at 9" offers its note. "the login screen", "login.css" and "the log in D drive" are read
+  as before. Other words for it, such as "with your account", "sign up" or a mistyped
+  "lgoin", are not caught.
 - It does one job at a time.
 - Your words are dropped when the box closes and never written anywhere, except text that you
   ask REX to save in a file. Python can't promise that the computer's memory is wiped.
@@ -390,8 +520,57 @@ The last column says what of each part is built today.
 ## Next step
 
 **Phase 3.5, part 2: a small model that runs on your computer.** This is specified, not built.
-It will be used only for sentences that the fixed rules don't understand. Two or three models
-will be tested on the same sentences first.
+It will be used only for sentences that the fixed rules don't understand. Models are tested
+on the same sentences first, and three have been so far (see `bench/run.py` below).
+
+Built so far for it, with no model built in:
+
+- Each answer records why it was given.
+- `tests/expected.py` lists the right answers for the 32 test sentences, and `bench/score.py`
+  scores an answer against that list without starting a job. An answer that would start a job
+  right away although the request was refused counts as bad, even when the job is right.
+- `bench/measure.py` times a job and reads its memory in a fresh process.
+- `bench/phrases.py` puts the words that a model points to into one fixed sentence for each
+  job, so that the rules, not the model, give the job's input. A program, package, folder or
+  day can't be a piece of a path or of a file name, so "weigh My Downloads backup.zip" does
+  not weigh Downloads.
+- `bench/examples.py` holds example requests for each job and for no job. `bench/leaks.py`
+  keeps them apart from the test sentences. `bench/threshold.py` sets the threshold on a
+  quarter of them, kept apart, by a rule fixed before any model is run.
+- `bench/spelling.py` checks a set of misspelled requests, `tests/spelling.py`, and turns each
+  one into its right answer for the score. The words of an answer must stand in the request
+  exactly, and an answer that the rules can't read is refused. The leak check keeps the
+  examples apart from the set too. The set is not in the repository yet, so nothing from it is
+  scored.
+- `bench/matchers.py` holds the two other ways of reading a request: the nearest example
+  request, and a local language model asked for a fixed JSON shape. Through Ollama the shape
+  is also sent as the reply's required format; through transformers it is only described in
+  the prompt. A request that the rules refuse never reaches them, and every reply is checked
+  before it becomes a button.
+- `bench/ollama.py` starts a server of its own for the bench, with Ollama's cloud features off.
+  It first sends a made-up request and checks that it shows up neither in the server's output
+  nor in Ollama's folders (apart from its model files, under `models/blobs`), and once more
+  before the server stops. The first time it sends it twice: on its own, and then the way a
+  real request goes, with the bench's instructions and the JSON shape as the required format.
+  It talks to the server only while every process listening on its port is one it started,
+  listening on 127.0.0.1 alone. With `--models <folder>`, the server keeps its models in that
+  folder instead of Ollama's own. The folder must already be there, on a local drive, and
+  reached without a link. It is checked like Ollama's own folders, apart from its blobs. A
+  model's name may have one namespace, such as `name/model:tag`, but never a host. It is
+  tested only with a stand-in: the real Ollama has not been started.
+- `bench/run.py` runs only the matchers named on its command line. Each one is scored, timed
+  and measured in fresh processes of its own; if the timing fails, its memory is not measured
+  and the report says "not run". The report holds counts, fixed words and the sentences' ids,
+  never their text, with the runtime beside each number. Ollama decides for itself where a
+  model runs. With `--device cuda`, if its reading of the model in graphics memory is 0, the
+  runtime says that the model ran on the processor. With no reading, it says that graphics use
+  is unknown. A matcher whose package or model is not on this PC is skipped, and nothing is
+  downloaded. On this PC it
+  has run REX's rules and three local models: all-MiniLM-L6-v2 and multilingual-e5-small, on
+  the graphics card and on the processor, and Qwen2.5-1.5B-Instruct, on the graphics card.
+  None gave more right answers than the rules on the test sentences, and none is built into
+  REX. Qwen, asked for the JSON shape through transformers, broke it in 6 of the 14 sentences
+  that reach a model, so those replies gave no buttons.
 
 The last part of Phase 2, a summary of what a file does, is the first part that needs a
 language model. None is chosen yet.

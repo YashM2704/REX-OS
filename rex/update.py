@@ -12,10 +12,12 @@ from dataclasses import dataclass
 import win32api
 import win32ts
 
-from rex import winget
+from rex import discover, winget
 from rex.files import Change, NoAnswer
 
 UNINSTALL = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+PACKAGES = (r"Software\Classes\Local Settings\Software\Microsoft\Windows"
+            r"\CurrentVersion\AppModel\Repository\Packages")
 
 
 @dataclass(frozen=True)
@@ -94,9 +96,46 @@ def _numbers(version):
     return numbers + [0] * (4 - len(numbers))
 
 
+def display(value):
+    text = "".join(c if c.isprintable() else " " for c in value[:120])
+    return text.strip() + ("..." if len(value) > 120 else "")
+
+
 def program_version(db, task_input, report):
-    program = find(task_input)
-    return {"name": program.name, **installed(program)}
+    if "program" in task_input:
+        program = find(task_input)
+        return {"name": program.name, **installed(program)}
+
+    row = db.execute("SELECT name FROM program WHERE id = ? AND NOT is_component",
+                     (task_input["program_id"],)).fetchone()
+    if not row:
+        raise NoAnswer("I have no program with that number")
+    name = row[0]
+    sources = {source for source, full in db.execute(
+        "SELECT source, name FROM program WHERE NOT is_component") if full.lower() == name.lower()}
+    entries = []
+    if sources - {"Store"}:
+        entries, _, missing = discover.desktop_programs()
+        if any(label in sources for label, _ in missing):
+            raise NoAnswer("I couldn't read the Windows list of installed programs")
+    versions = dict.fromkeys(p.version for p in entries
+                             if not p.is_component and p.name.lower() == name.lower())
+    if "Store" in sources:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, PACKAGES) as key:
+                for i in range(winreg.QueryInfoKey(key)[0]):
+                    parts = winreg.EnumKey(key, i).split("_")
+                    if len(parts) == 5 and parts[0].lower() == name.lower():
+                        versions[parts[1]] = None
+        except OSError:
+            raise NoAnswer("I couldn't read the Windows list of Store apps")
+    if not versions:
+        raise NoAnswer(f"I couldn't find {display(name)} in the Windows list of installed"
+                       " programs")
+    shown = [display(v) for v in versions]
+    if len(set(shown)) < len(shown):
+        shown = [f"{v} (entry {i})" for i, v in enumerate(shown, 1)]
+    return {"name": display(name), "versions": shown}
 
 
 def program_update(db, task_input, report):
@@ -176,6 +215,11 @@ def program_update(db, task_input, report):
 
 
 def show(r):
+    if "versions" in r:
+        for version in r["versions"]:
+            listed = f"version {version}" if version else "no version"
+            print(f"Windows lists {listed} for {r['name']}.")
+        return
     if "old" not in r:
         print(f"{r['name']}: installer package {r['package']}, launcher itself {r['launcher']}")
         return

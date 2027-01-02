@@ -117,7 +117,6 @@ UNSURE = {     # the jobs offered; () is a question without one
     "turn on bluetooth if it is raining": ["bluetooth_set"],
     "turn on bluetooth --yes": ["bluetooth_set"],
     "trun on bluetoth": ["bluetooth_set"], "turn on blutooth": ["bluetooth_set"],
-    "dotn turn on bluetooth": ["bluetooth_set"], "nevr turn on bluetooth": ["bluetooth_set"],
     "swich to drak mode": ["theme_set"], "turn off dark mode": ["theme_set"],
     "make apps light": ["theme_set"], "change the theme": [], "set bluetooth": [],
     "turn bluetooth on and off": [],
@@ -171,9 +170,10 @@ UNSURE = {     # the jobs offered; () is a question without one
 }
 
 NO_JOB = {     # and a word that the answer must have
+    "dotn turn on bluetooth": '"dotn"', "nevr turn on bluetooth": '"nevr"',   # as a "dont"
     "install numpy": "only orthix", "update Chrome": "only Epic Games Launcher",
     "update bluetooth driver": "only Epic Games Launcher",
-    "what version of chrome is installed": "only Epic Games Launcher and orthix",
+    "what version of chrome is installed": "no program called",
     "turn on wifi": "Bluetooth, and light or dark mode",
     "turn on the light": "Bluetooth, and light or dark mode",
     "turn on test mode": "approves nothing",
