@@ -413,6 +413,47 @@ class Runner(unittest.TestCase):
         self.assertIn("- Ollama's times include its checks before each request", text)
         self.assertIn("once Ollama lists no loaded model.", text)
 
+    def test_where_ollama_really_ran(self):
+        scored = dict.fromkeys(run.COUNTS, [])
+        scored.update(through=["B5"], undecided=[], calibration=None)
+        timed = {"load": 2.0, "first": {"median": .5, "slowest": .5},
+                 "repeats": {"median": .4, "slowest": .6}}
+        memory = {"process": {"PeakWorkingSetSize": 2 ** 20, "PrivateUsage": 2 ** 20},
+                  "tree": None, "free_before": 2 ** 30, "free_after": None,
+                  "torch": dict.fromkeys(("max_memory_allocated", "max_memory_reserved",
+                                          "used_change")),
+                  "pdh": {"dedicated": None, "shared": None}, "nvidia-smi": {"used_change": None}}
+
+        def report(vram, device="cuda", start=scored):
+            parts = {"time": timed, "memory": {**memory, "server": {"size_vram": vram}}
+                     if vram != "failed" else {"error": "TimeoutExpired"}}
+            with mock.patch.object(run, "_skipped", return_value=None), \
+                    mock.patch.object(measure, "_start", return_value=start), \
+                    mock.patch.object(measure, "run",
+                                      side_effect=lambda *a, mode, **k: parts[mode]):
+                return self.report("ollama=tiny", "--device", device)
+
+        cpu = "Ollama, cuda asked, ran on the processor (size_vram 0)"
+        for vram, label in ((0, cpu), (7 * 2 ** 20, "Ollama, cuda"),
+                            (None, "Ollama, cuda asked, graphics use unknown"),
+                            ("failed", "Ollama, cuda asked, graphics use unknown")):
+            with self.subTest(vram=vram):
+                text = report(vram)
+                for line in (f"- ollama=tiny ({label}), alone:", f"## ollama=tiny ({label})",
+                             f"- Time ({label}), on the sentences", f"- Memory ({label}):"):
+                    self.assertIn(line, text)
+                # Every line of the run: four ways of scoring, the heading, time and memory.
+                self.assertEqual(text.count(f"({label})"), 7)
+                self.assertEqual(text.count("(Ollama, "), 7)
+        self.assertIn("(Ollama, cpu)", report(0, device="cpu"))
+        self.assertNotIn("asked", report(0, device="cpu"))
+        self.assertIn("- ollama=tiny (Ollama, cuda asked, graphics use unknown): failed,"
+                      " CanaryFound", report(0, start={"error": "CanaryFound"}))
+        # Only Ollama decides for itself where a model runs.
+        for name in ("rules", "minilm", "qwen"):
+            self.assertEqual(run._where(name, "cuda", {**memory, "server": {"size_vram": 0}}),
+                             run._runtime(name, "cuda"))
+
     def test_numbers_in_the_report(self):
         self.assertEqual([run._s(v) for v in (None, 0.0004567, 0.25, 3.14159)],
                          ["unknown", "0.46 ms", "250.00 ms", "3.142 s"])

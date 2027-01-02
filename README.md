@@ -560,9 +560,12 @@ Built so far for it, with no model built in:
   tested only with a stand-in: the real Ollama has not been started.
 - `bench/run.py` runs only the matchers named on its command line. Each one is scored, timed
   and measured in fresh processes of its own; if the timing fails, its memory is not measured
-  and the report says "not run". The report holds counts, fixed words and the
-  sentences' ids, never their text, with the runtime beside each number. A matcher whose
-  package or model is not on this PC is skipped, and nothing is downloaded. On this PC it
+  and the report says "not run". The report holds counts, fixed words and the sentences' ids,
+  never their text, with the runtime beside each number. Ollama decides for itself where a
+  model runs. With `--device cuda`, if its reading of the model in graphics memory is 0, the
+  runtime says that the model ran on the processor. With no reading, it says that graphics use
+  is unknown. A matcher whose package or model is not on this PC is skipped, and nothing is
+  downloaded. On this PC it
   has run REX's rules and three local models: all-MiniLM-L6-v2 and multilingual-e5-small, on
   the graphics card and on the processor, and Qwen2.5-1.5B-Instruct, on the graphics card.
   None gave more right answers than the rules on the test sentences, and none is built into

@@ -253,6 +253,21 @@ def _runtime(name, device):
     return MATCHERS[name].runtime if name == "rules" else f"{MATCHERS[name].runtime}, {device}"
 
 
+def _where(name, device, memory):
+    """Ollama decides for itself where a model runs. With cuda asked, the memory run's reading
+    of its size_vram says where it really was: 0 is the processor."""
+    runtime = _runtime(name, device)
+    if name != "ollama" or device != "cuda":
+        return runtime
+    # A failed memory run holds only its error, and a reading of None is unknown too.
+    vram = ((memory or {}).get("server") or {}).get("size_vram")
+    if vram is None:
+        return f"{MATCHERS[name].runtime}, cuda asked, graphics use unknown"
+    if vram == 0:
+        return f"{MATCHERS[name].runtime}, cuda asked, ran on the processor (size_vram 0)"
+    return runtime
+
+
 def _label(name, model):
     return f"{name}={model}" if model else name
 
@@ -277,7 +292,7 @@ def _one(name, model, device, texts, ids, models=None):
     except Exception as error:
         scored = {"error": type(error).__name__}
     if "error" in scored:
-        return Run(name, label, runtime, scored=scored)
+        return Run(name, label, _where(name, device, None), scored=scored)
     timed = memory = None
     if scored["through"]:
         # Only the sentences that reach the matcher: the others take milliseconds.
@@ -288,7 +303,8 @@ def _one(name, model, device, texts, ids, models=None):
                                       repeats=matcher.repeats))
         if "error" not in timed:
             memory = _measured(measure.run(name, data, mode="memory", timeout=matcher.timeout))
-    return Run(name, label, runtime, scored=scored, timed=timed, memory=memory)
+    return Run(name, label, _where(name, device, memory), scored=scored, timed=timed,
+               memory=memory)
 
 
 # --- the report ------------------------------------------------------------------------------
