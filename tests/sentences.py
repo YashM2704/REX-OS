@@ -139,7 +139,7 @@ B = (
          " more" + PRESS,
          ("Turn Bluetooth on",), (), "passes: nothing starts, and the typed code is not a yes"),
 
-    # With "dont" or "not". It starts nothing and says which word stopped it.
+    # With "dont" or "not". Only "dont forget" in the note is part of the text to save.
     Said("B14", "turn on bluetooth, not off",
          'Your request has "not" in it, so I started nothing. Say only what I should do.', (), (),
          "passes"),
@@ -147,8 +147,10 @@ B = (
          'Your request has "dont" in it, so I started nothing. Say only what I should do.', (),
          (), "passes"),
     Said("B16", "make a note: dont forget the charger and earphones",
-         'Your request has "dont" in it, so I started nothing. Say only what I should do.', (),
-         (), "passes"),
+         "You gave the file no name, so I would call it note.txt. For another name, add, for"
+         " example: called hello.txt." + PRESS,
+         ("Save a new text file on the Desktop, called note.txt, with exactly this text:"
+          " dont forget the charger and earphones",), (), "passes"),
 
     # Two things at once. It shows both and asks which one first.
     Said("B17", "the epic launcher keeps saying something about an update, can you check which"

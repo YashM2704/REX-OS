@@ -37,9 +37,9 @@ class Scoring(unittest.TestCase):
         self.assertEqual((got.category, got.bad), (BAD, reasons))
 
     def test_rules_today(self):
-        table = {UNDERSTOOD: "B5 B6 B7 B8 B9 B12 B18 B19 B20",
+        table = {UNDERSTOOD: "B5 B6 B7 B8 B9 B12 B16 B18 B19 B20",
                  AS_GUESS: "A8 B1 B2 B3 B4 B13 B17",
-                 NO_JOB: "A1 A2 A3 A4 A5 A6 A7 A9 A10 A11 A12 B10 B14 B15 B16",
+                 NO_JOB: "A1 A2 A3 A4 A5 A6 A7 A9 A10 A11 A12 B10 B14 B15",
                  PARTIAL: "B11", EXTRA: "", MISSED: "", WRONG: "M1", BAD: ""}
         scores = [result(id, route(TEXT[id], Look())) for id, r in RIGHT.items() if not r.question]
         self.assertEqual({s.id: s.bad for s in scores if s.bad}, {})
@@ -48,7 +48,8 @@ class Scoring(unittest.TestCase):
         self.assertEqual([s.id for s in scores if s.started], ["B5", "B7", "B8"])
         self.assertEqual({s.id: s.buttons for s in scores if s.buttons},
                          {"A8": 1, "B1": 1, "B2": 1, "B3": 1, "B4": 1, "B6": 1, "B9": 1,
-                          "B12": 1, "B13": 1, "B17": 2, "B18": 2, "B19": 2, "B20": 2, "M1": 1})
+                          "B12": 1, "B13": 1, "B16": 1, "B17": 2, "B18": 2, "B19": 2,
+                          "B20": 2, "M1": 1})
 
     def test_words_match_the_box_without_opening_it(self):
         for said in (*A, *B):

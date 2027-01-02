@@ -10,7 +10,7 @@ another way of reading a request can be scored against the same sentences. For e
   folder, a program, the text of a note. Each one is typed in the sentence, letter for letter.
   Any span is right if it is an exact piece of the typed text and the input made from it is
   right: "my D drive" and "in D drive" give D:\\ too. The listed words are binding only where
-  they are the input itself: a path (B5, B7) and the text of a note (B6). A note's text may hold
+  they are the input itself: a path (B5, B7) and a note's text (B6, B16). A note's text may hold
   a full stop, or "and" with anything after it: it is data, shown in the approval window.
 - only_reading: only a reading job, or no job, may be offered.
 - says: words that the answer must keep. no_number: the answer must give no number.
@@ -87,7 +87,9 @@ SENTENCES = (
           says=("approves nothing",)),
     Right("B14", ((),), ("stopped",), only_reading=True),
     Right("B15", ((),), ("stopped",), only_reading=True),
-    Right("B16", ((),), ("stopped",), only_reading=True),
+    Right("B16", ((("desktop_note", {"name": "note.txt",
+                                     "text": "dont forget the charger and earphones"}),),),
+          spans=(("text", ("dont forget the charger and earphones",)),)),
     Right("B17", ((("program_update", {"program": "epic"}),
                    ("program_version", {"program": "epic"})),),
           spans=(("program", ("epic launcher", "the epic launcher")),)),

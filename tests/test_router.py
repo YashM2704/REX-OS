@@ -445,6 +445,20 @@ class Router(unittest.TestCase):
                          Guess(router.QUOTE_IT))
         self.assertFalse([c for c in look.exists.call_args_list if c.args[0].startswith("\\\\")])
 
+    def test_dont_forget_only_in_a_note(self):
+        for body in ("don't forget the milk", "dont forget the milk", "don’t forget the milk"):
+            answer = route(f'write a note called todo.txt saying "{body}"', Look())
+            self.assertEqual(answer.input, {"name": "todo.txt", "text": body})
+        for text in ("don't forget to turn on bluetooth", "dont forget to write a note saying hi",
+                     'save a note called "don\'t forget" saying hello',
+                     "write a note saying don't go", "write a note saying dont forget not to go",
+                     "DON'T write a note saying dont forget the milk",
+                     'write a note called a.txt saying "dont forget, NOT the milk"',
+                     'write a note called a.txt saying "Don’t forget. Don’t go"',
+                     'write a note called a.txt saying "dont forgets"',
+                     "write a note saying dont forgetting is bad"):
+            self.assertEqual(route(text, Look()).why, "stopped", text)
+
     def test_version_after_bluetooth(self):
         for first in ("is bluetooth on", "turn on bluetooth", "enable bluetooth"):
             for name in ("epic", "orthix"):

@@ -296,7 +296,7 @@ Known limits of `rex.front`, the box:
   shorter has four, and none below four. It skips words it knows from its rules. The
   closest matches come first. You choose a button before anything starts.
 - Words such as "don't", "do not", "not", "never", "cannot" or "without" stop a request,
-  even in the text of a note.
+  even in the text of a note. "Don't forget" and "dont forget" are allowed in the note's text.
 - When you only ask for information, "can't", "cant" or "cannot" can come first or just
   after "I". The next word must be tell, remember, recall, find, see, figure, think, say
   or know. "Cant tell me if it is dark mode" and "I can't tell you if it is dark mode"

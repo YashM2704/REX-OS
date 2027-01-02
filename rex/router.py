@@ -86,6 +86,8 @@ SIGN_THINGS = {"the", "a", "an", "this", "that", "these", "those", "each", "ever
 # "with" or "using" an account: "open chatgpt with my account". Not "with account statements"
 ACCOUNT_OWNERS = {"my", "the", "this", "his", "her", "their"}
 ACCOUNT_THINGS = {"statement", "statements", "number", "numbers", "details", "name"}
+# Only in a note's own text: "make a note: dont forget the charger".
+FORGET = re.compile(r"\bdon'?t\s+forget\b")
 # Jobs that REX can't do, in every form of the word. It says so, and offers only jobs that read.
 CANT = {"delete": "delet(?:e|es|ed|ing)", "remove": "remov(?:e|es|ed|ing|al)",
         "uninstall": "uninstall(?:s|ed|ing)?", "erase": "eras(?:e|es|ed|ing)",
@@ -2459,6 +2461,10 @@ def _route(text, look, bare=None):
         return _because(Nothing("You typed nothing."), "empty")
     memo = {}       # for this request only, see _plain_once and _refuse
     span = _note(_Rest(words), look, text, memo)[1]     # where a note's own text is
+    if span and FORGET.search(typed):
+        start, end = span
+        body = FORGET.sub(" ", _clean(text[start:end]))
+        typed = _clean(text[:start]) + body + _clean(text[end:])
     cant = None
     allowed = {match.start(1) for match in ABOUT_YOU.finditer(typed)}
     for stop in STOP.finditer(typed):

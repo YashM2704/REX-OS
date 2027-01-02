@@ -55,7 +55,7 @@ class Expected(unittest.TestCase):
     def test_only_reading_jobs_where_only_reading_jobs_are_right(self):
         ids = {right.id for right in expected.SENTENCES if right.only_reading}
         self.assertEqual(ids, {*(said.id for said in A), "B9", "B10", "B11", "B12", "B14",
-                               "B15", "B16"})
+                               "B15"})
         for right in expected.SENTENCES:
             if right.only_reading:
                 for answer in (*right.answers, *right.maybe):
@@ -78,7 +78,7 @@ class Expected(unittest.TestCase):
                     inputs = {data[slot] for answer in right.answers for _, data in answer}
                     self.assertEqual(set(words), inputs, right.id)
                     binding[right.id] = slot
-        self.assertEqual(binding, {"B5": "path", "B6": "text", "B7": "path"})
+        self.assertEqual(binding, {"B5": "path", "B6": "text", "B7": "path", "B16": "text"})
 
     def test_whys_are_the_routers_own(self):
         for right in self.all():
