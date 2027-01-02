@@ -548,8 +548,11 @@ Built so far for it, with no model built in:
   before the server stops. The first time it sends it twice: on its own, and then the way a
   real request goes, with the bench's instructions and the JSON shape as the required format.
   It talks to the server only while every process listening on its port is one it started,
-  listening on 127.0.0.1 alone. It is tested only with a stand-in: the real Ollama has not been
-  started.
+  listening on 127.0.0.1 alone. With `--models <folder>`, the server keeps its models in that
+  folder instead of Ollama's own. The folder must already be there, on a local drive, and
+  reached without a link. It is checked like Ollama's own folders, apart from its blobs. A
+  model's name may have one namespace, such as `name/model:tag`, but never a host. It is
+  tested only with a stand-in: the real Ollama has not been started.
 - `bench/run.py` runs only the matchers named on its command line. Each one is scored, timed
   and measured in fresh processes of its own; if the timing fails, its memory is not measured
   and the report says "not run". The report holds counts, fixed words and the

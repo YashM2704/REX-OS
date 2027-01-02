@@ -350,6 +350,21 @@ class Runner(unittest.TestCase):
             program.touch()
             with mock.patch("bench.ollama.processes", return_value={4}):
                 self.assertIn("skipped, ollama_running", self.report("ollama=tiny"))
+            with mock.patch("bench.ollama.processes", return_value=set()):
+                for models in (folder / "missing", "relative", program):
+                    self.assertIn("skipped, models_folder",
+                                  self.report("ollama=tiny", "--models", str(models)))
+
+    def test_models_folder_goes_to_ollama_only(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        scored = dict.fromkeys(run.COUNTS, [])
+        scored.update(through=[], undecided=[], calibration=None)
+        with mock.patch.object(run, "_skipped", return_value=None), \
+                mock.patch.object(measure, "_start", return_value=scored) as start:
+            self.report("rules", "ollama=tiny", "--models", str(folder))
+        sent = [json.loads(c.args[0])[2] for c in start.call_args_list]
+        self.assertEqual(sent, [{"device": "cpu"},
+                                {"device": "cpu", "model": "tiny", "models": str(folder)}])
 
     def test_the_worker_may_give_only_ids_fixed_words_and_numbers(self):
         ids = set(self.decided)

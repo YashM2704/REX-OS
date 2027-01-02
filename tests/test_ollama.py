@@ -56,7 +56,8 @@ def stand_in(mode):
                 self.answer({"version": "test"})
             elif self.path == "/api/tags":
                 names = ["tiny:latest", "other", "tiny:cloud", "cloud:latest", "tiny:7b-cloud",
-                         "tiny:CLOUD", "example.org/tiny", "host:80/tiny", "x/y/z"]
+                         "tiny:CLOUD", "example.org/tiny", "host:80/tiny", "x/y/z",
+                         "ns/tiny:q4", "ns.x/tiny", "a/b/tiny", "NS/tiny"]
                 if (root / "removed").exists():
                     names = []
                 self.answer({"models": [{"name": name} for name in names] +
@@ -116,6 +117,10 @@ def stand_in(mode):
                     (home / "models/manifest").write_bytes(word.encode("utf-16-be"))
                 if mode == "blobs":
                     (home / "models/blobs/data").write_bytes(text.encode())
+                if mode == "moved":
+                    (Path(os.environ["OLLAMA_MODELS"]) / "manifests/x").write_bytes(word.encode())
+                if mode == "moved-blobs":
+                    (Path(os.environ["OLLAMA_MODELS"]) / "blobs/data").write_bytes(text.encode())
                 if mode in ("late", "later"):
                     self.server.word = word
                 if mode == "lingers":       # still listed at the next look after the reply
@@ -183,10 +188,13 @@ def stand_in(mode):
         server.loaded = server.unloading = False
         keys = {key for key in os.environ if key.startswith("OLLAMA_")
                 or key.endswith("_PROXY") or key == "PROXY"}
-        if (keys == {"OLLAMA_HOST", "OLLAMA_NO_CLOUD", "OLLAMA_NOHISTORY",
-                     "OLLAMA_MAX_LOADED_MODELS"} and host == "127.0.0.1"
-                and all(os.environ[k] == "1" for k in keys - {"OLLAMA_HOST"})):
+        expected = {"OLLAMA_HOST", "OLLAMA_NO_CLOUD", "OLLAMA_NOHISTORY",
+                    "OLLAMA_MAX_LOADED_MODELS"}
+        if (keys - {"OLLAMA_MODELS"} == expected and host == "127.0.0.1"
+                and all(os.environ[k] == "1" for k in expected - {"OLLAMA_HOST"})):
             record("clean")
+        if "OLLAMA_MODELS" in keys:
+            record("models " + os.environ["OLLAMA_MODELS"])
         if mode == "noisy":
             for pipe in (sys.stdout, sys.stderr):
                 print("z" * (2 << 20), file=pipe, flush=True)
@@ -216,6 +224,7 @@ class LocalServer(unittest.TestCase):
             "LOCALAPPDATA": str(local), "USERPROFILE": str(self.root),
             "Ollama_debug": "1", "OLLAMA_DEBUG_LOG_REQUESTS": "1",
             "OLLAMA_REMOTES": "bad", "oLlAmA_unknown": "bad", "OLLAMA_HOST": "bad",
+            "OLLAMA_MODELS": "bad",
             "HTTP_PROXY": "bad", "https_proxy": "bad", "ALL_PROXY": "bad", "NO_PROXY": "*",
             "PROXY": "bad"}))
         self.program = local / "Programs/Ollama/ollama.exe"
@@ -225,10 +234,10 @@ class LocalServer(unittest.TestCase):
         path = self.root / "events"
         return path.read_text().splitlines() if path.exists() else []
 
-    def server(self, mode="normal", timeout=5):
+    def server(self, mode="normal", timeout=5, models=None):
         command = [sys.executable, "-I", "-B", __file__, mode]
         self.enterContext(mock.patch.object(ollama, "_command", return_value=command))
-        return ollama.Server(program=self.program, timeout=timeout)
+        return ollama.Server(program=self.program, timeout=timeout, models=models)
 
     def capture(self, job):
         for pid in win32job.QueryInformationJobObject(job, win32job.JobObjectBasicProcessIdList):
@@ -344,6 +353,49 @@ class LocalServer(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     server.canary(bad)
                 self.assertNotIn("/api/chat", self.events())
+
+    def test_one_namespace(self):
+        with self.server() as server:
+            server.deadline = time.monotonic() + 5
+            self.assertIsNone(server._local("ns/tiny:q4"))
+            for bad in ("ns.x/tiny", "a/b/tiny", "NS/tiny"):       # all of them are listed
+                with self.subTest(model=bad), self.assertRaises(ValueError):
+                    server._local(bad)
+
+    def test_a_models_folder_of_its_own(self):
+        models = self.root / "D models"
+        (models / "manifests").mkdir(parents=True)
+        (models / "blobs").mkdir()
+        # The model folder is checked too, apart from its blobs, and so is Ollama's own.
+        for mode, result in (("moved", "found"), ("moved-blobs", "not found"),
+                             ("blobs", "not found"), ("manifest", "found")):
+            with self.subTest(mode=mode), self.server(mode, models=models) as server:
+                self.assertEqual(server.canary("tiny"), result)
+        self.assertEqual(self.events().count(f"models {models}"), 4)
+        self.assertEqual(self.events().count("clean"), 4)
+
+    def test_models_folder_rules(self):
+        good = self.root / "models"
+        good.mkdir()
+        (self.root / "file").touch()
+        link = self.root / "link"
+        _winapi.CreateJunction(str(good), str(link))
+        self.addCleanup(os.rmdir, link)         # the link only, not the folder it leads to
+        for bad in ("models", self.root / "missing", self.root / "file", link,
+                    r"\\server\share\models", good / ".." / "models"):
+            with self.subTest(folder=bad), self.assertRaises(ValueError):
+                ollama.Server(models=bad)
+        with mock.patch.object(ollama.win32file, "GetDriveType",
+                               return_value=ollama.win32file.DRIVE_REMOTE):
+            with self.assertRaises(ValueError):
+                ollama.Server(models=good)
+        # A network path is refused before anything looks at it.
+        with mock.patch.object(ollama.win32file, "GetDriveType", side_effect=AssertionError), \
+                mock.patch.object(Path, "is_dir", side_effect=AssertionError):
+            for bad in (r"\\server\share\models", "models"):
+                with self.subTest(folder=bad), self.assertRaises(ValueError):
+                    ollama.Server(models=bad)
+        self.assertEqual(ollama.Server(models=good).models, good)
 
     def test_removed_after_canary(self):
         with self.server("removed") as server:
@@ -597,7 +649,7 @@ class LocalServer(unittest.TestCase):
     def test_foreign_listener(self):
         start = ollama._start
 
-        def occupy(job, command, port, stack):
+        def occupy(job, command, port, stack, **options):
             other = subprocess.Popen([sys.executable, "-I", "-B", __file__, "outsider"],
                                      env=ollama._environment(port), stderr=subprocess.PIPE,
                                      creationflags=subprocess.CREATE_NO_WINDOW)
@@ -605,7 +657,7 @@ class LocalServer(unittest.TestCase):
             self.addCleanup(other.wait, 5)
             self.addCleanup(other.kill)
             self.assertTrue(other.stderr.readline())
-            return start(job, command, port, stack)
+            return start(job, command, port, stack, **options)
 
         with mock.patch.object(ollama, "_start", occupy):
             with self.assertRaisesRegex(RuntimeError, "PermissionError"):

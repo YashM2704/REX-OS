@@ -1,13 +1,15 @@
 """Run the named matchers on the test sentences and print one report. Nothing runs by default.
 
     python -m bench.run rules minilm e5-small qwen ollama=<model> [--device cpu|cuda]
+                        [--models <folder>]
 
 For each matcher, three fresh workers, one after the other: one scores, one times and one
 reads the memory. Each is a fresh "python -I" in a Windows job (bench/measure.py). Only ids,
 fixed words and numbers come back: never a sentence, an input or a model's output.
 
 A matcher whose package, model or program is missing is skipped, with a fixed word for why. The
-bench never downloads. A failed Ollama run stops the whole run, because the canary's words may
+bench never downloads. --models names a folder on a local drive for Ollama's models instead of
+its own, as OLLAMA_MODELS. A failed Ollama run stops the whole run, because the canary's words may
 have been written somewhere.
 """
 import argparse
@@ -214,7 +216,7 @@ def _hub():
     return Path(os.environ.get("HF_HOME") or Path.home() / ".cache/huggingface") / "hub"
 
 
-def _skipped(name, model):
+def _skipped(name, model, models=None):
     """A fixed word for why a matcher can't run here, or None. Nothing is imported or started."""
     matcher = MATCHERS[name]
     if any(importlib.util.find_spec(package) is None for package in matcher.packages):
@@ -230,6 +232,10 @@ def _skipped(name, model):
             return "program_missing"
         if ollama.processes():
             return "ollama_running"
+        try:
+            ollama._folder(models)
+        except (ValueError, OSError):
+            return "models_folder"
     return None
 
 
@@ -257,12 +263,14 @@ def _measured(part):
     return part if _numbers(part) else {"error": "other"}
 
 
-def _one(name, model, device, texts, ids):
+def _one(name, model, device, texts, ids, models=None):
     matcher = MATCHERS[name]
     runtime, label = _runtime(name, device), _label(name, model)
-    if reason := _skipped(name, model):
+    if reason := _skipped(name, model, models):
         return Run(name, label, runtime, skipped=reason)
     data = {"device": device, **({"model": model} if model else {})}
+    if name == "ollama" and models is not None:
+        data["models"] = str(models)
     request = json.dumps([REGISTRY, name, data], allow_nan=False).encode("ascii")
     try:
         scored = _check_scored(measure._start(request, matcher.timeout, "run"), ids)
@@ -424,6 +432,7 @@ def run(argv=None):
     parser.add_argument("matchers", nargs="*", type=_names,
                         help="rules, minilm, e5-small, qwen, ollama=<model>")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument("--models", help="a folder for Ollama's models instead of its own")
     args = parser.parse_args(argv)
     if not args.matchers:
         print("Nothing to run. Name the matchers: " + ", ".join(MATCHERS) + ".")
@@ -436,7 +445,7 @@ def run(argv=None):
             runs.append(Run(name, _label(name, model), _runtime(name, args.device),
                             skipped="stopped"))
             continue
-        done = _one(name, model, args.device, texts, set(texts))
+        done = _one(name, model, args.device, texts, set(texts), args.models)
         runs.append(done)
         # The canary's words may have been written: nothing more runs.
         stopped = name == "ollama" and any(part is not None and "error" in part

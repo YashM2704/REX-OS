@@ -725,7 +725,7 @@ class Work(unittest.TestCase):
                 options["num_gpu"] = 0
             self.assertEqual(server.method_calls, [mock.call.canary("local", options)])
             matcher = load()
-            self.server_factory.assert_called_once_with(timeout=300)
+            self.server_factory.assert_called_once_with(timeout=300, models=None)
             server.load.assert_called_once_with("local", keep_alive=-1, options=options)
             warm(matcher)
             for answer in answers:
@@ -747,6 +747,9 @@ class Work(unittest.TestCase):
             self.assertEqual([name for name, _, _ in server.mock_calls[-3:]],
                              ["unload", "check_again", "__exit__"])
             self.exit.assert_not_called()
+        self.server("not found")
+        WORK["ollama"](dict(self.data, device="cpu", models=r"D:\models"))
+        self.server_factory.assert_called_once_with(timeout=300, models=r"D:\models")
 
     def test_the_words_once_more_before_the_server_stops(self):
         for result in ("found", RuntimeError("PrivateWords731"), None):

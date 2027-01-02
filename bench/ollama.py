@@ -37,15 +37,31 @@ def _command(program):
     return [str(expected), "serve"]
 
 
-def _environment(port):
+def _folder(models):
+    """A folder for the models instead of Ollama's own: on a local drive, already there, and
+    reached without a link."""
+    if models is None:
+        return None
+    path = Path(models)
+    if (not re.fullmatch(r"[a-zA-Z]:\\", path.anchor)
+            or win32file.GetDriveType(path.anchor) != win32file.DRIVE_FIXED
+            or not path.is_dir() or path.resolve(strict=True) != path):
+        raise ValueError
+    return path
+
+
+def _environment(port, models=None):
     env = {k: v for k, v in os.environ.items()
            if not k.upper().startswith("OLLAMA_") and not k.upper().endswith("_PROXY")
            and k.upper() != "PROXY"}
-    return dict(env, OLLAMA_HOST=f"{HOST}:{port}", OLLAMA_NO_CLOUD="1",
-                OLLAMA_NOHISTORY="1", OLLAMA_MAX_LOADED_MODELS="1")
+    env = dict(env, OLLAMA_HOST=f"{HOST}:{port}", OLLAMA_NO_CLOUD="1",
+               OLLAMA_NOHISTORY="1", OLLAMA_MAX_LOADED_MODELS="1")
+    if models is not None:
+        env["OLLAMA_MODELS"] = str(models)
+    return env
 
 
-def _start(job, command, port, stack):
+def _start(job, command, port, stack, models=None):
     # A running server could start a child before the job gets it. Start suspended.
     with ExitStack() as ends:
         def pipe(stdin=False):
@@ -65,7 +81,7 @@ def _start(job, command, port, stack):
                  | win32con.CREATE_UNICODE_ENVIRONMENT)
         process, thread, _, _ = win32process.CreateProcess(
             command[0], subprocess.list2cmdline(command), None, None, True, flags,
-            _environment(port), None, info)
+            _environment(port, models), None, info)
         ends.callback(process.Close)
         ends.callback(thread.Close)
         try:
@@ -192,6 +208,7 @@ def processes(prefix="ollama"):
 
 
 def _files(folder, skip):
+    """Every file under folder, except in the folders named in skip."""
     # A walk that silently drops an unreadable directory could give a false pass.
     if folder.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         raise OSError
@@ -199,7 +216,7 @@ def _files(folder, skip):
         info = path.lstat()
         if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             raise OSError
-        if stat.S_ISDIR(info.st_mode) and path == skip:
+        if stat.S_ISDIR(info.st_mode) and path in skip:
             continue
         if stat.S_ISDIR(info.st_mode):
             yield from _files(path, skip)
@@ -226,11 +243,13 @@ def _operation(method):
 
 
 class Server:
-    def __init__(self, program=None, timeout=60):
+    def __init__(self, program=None, timeout=60, models=None):
+        """models: a folder for the models instead of Ollama's own (OLLAMA_MODELS)."""
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError
         self.timeout = timeout
         self.program = program
+        self.models = _folder(models)
         self.stack = ExitStack()
         self.stop = threading.Event()
         self.failed = threading.Event()
@@ -260,7 +279,8 @@ class Server:
             raise PermissionError
         self.logs = Path(os.environ["LOCALAPPDATA"]) / "Ollama"
         self.home = Path(os.environ["USERPROFILE"]) / ".ollama"
-        pipes = _start(self.job, _command(self.program), self.port, self.stack)
+        pipes = _start(self.job, _command(self.program), self.port, self.stack,
+                       models=self.models)
         self.outputs = [_Output(pipe, self) for pipe in pipes]
         for output in self.outputs:
             thread = threading.Thread(target=output.run, daemon=True)
@@ -336,8 +356,10 @@ class Server:
         return json.loads(raw)
 
     def _local(self, model):
-        # Plain names only. A slash could introduce a registry host.
-        if (not re.fullmatch(r"[a-zA-Z0-9][\w.-]*(?::[\w.-]+)?", model, re.ASCII)
+        # Plain names, or one namespace without a dot or a colon. Two slashes, a dot or a port
+        # could introduce a registry host.
+        if (not re.fullmatch(r"(?:[a-z0-9][a-z0-9_-]*/)?[a-zA-Z0-9][\w.-]*(?::[\w.-]+)?", model,
+                             re.ASCII)
                 or re.search(r"(^|[:._-])cloud($|[:._-])", model, re.I)):
             raise ValueError
         for item in self._request("/api/tags")["models"]:
@@ -366,7 +388,7 @@ class Server:
 
     @_operation
     def canary(self, model, options=None):
-        """Check both output pipes and both folders, skipping only .ollama/models/blobs.
+        """Check both output pipes and Ollama's folders, skipping only the model blobs.
 
         Return 'found' or 'not found'. An unreadable file raises an error (unknown).
         """
@@ -403,9 +425,13 @@ class Server:
         return "not found"
 
     def _on_disk(self):
+        roots, skip = [self.logs, self.home], {self.home / "models/blobs"}
+        if self.models is not None:
+            roots.append(self.models)
+            skip.add(self.models / "blobs")
         try:
-            for root in (self.logs, self.home):
-                for path in _files(root, self.home / "models/blobs"):
+            for root in roots:
+                for path in _files(root, skip):
                     self._remaining()
                     with path.open("rb") as file:
                         tail = b""

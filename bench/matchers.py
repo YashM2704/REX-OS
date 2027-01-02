@@ -542,7 +542,7 @@ def _ollama(data):
     if _device(data) == "cpu":
         options["num_gpu"] = 0
     with ExitStack() as stack:
-        server = stack.enter_context(Server(timeout=300))
+        server = stack.enter_context(Server(timeout=300, models=data.get("models")))
         if server.canary(name, options) != "not found":
             raise CanaryFound
 
