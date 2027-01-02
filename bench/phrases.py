@@ -25,12 +25,14 @@ PHRASES = {
     "package_install": ("install {package}",),
 }
 VALUES = {"state": ("on", "off"), "mode": ("light", "dark")}
-DAY_LINKS = {"before", "until", "till", "after", "or", "except"}
-DAY = rf"(?:{router._DATE}|{'|'.join(router.DAYS)})"
+DAY_LINKS = {"before", "until", "till", "thru", "through", "after", "or", "except"}
+MONTH_DOT = re.compile(rf"\b({'|'.join(router.SHORT_MONTHS)})\.(?=\s|$)", re.I)
+DATE = router._DATE.replace(router._MONTH, router._MONTH + r"\.?")
+DAY = rf"(?:{DATE}|{'|'.join(router.DAYS)})"
 # Every two days with a link between them, overlapping ones too: in "10 April to 14 April to
 # 16 April", both "10 April to 14 April" and "14 April to 16 April".
-RANGES = re.compile(rf"(?=(\b(?:{DAY}|{router._NUMBER}) (?:to|and|until|till|-) {DAY}\b))".replace(
-    " ", r"\s+"), re.I)
+RANGES = re.compile((rf"(?=(\b(?:{DAY}|{router._NUMBER}){router._LINK}"
+                     rf"(?:{DAY}|{router._NUMBER}(?: \d{{4}})?)\b))").replace(" ", r"\s+"), re.I)
 SWITCH_WORDS = {"on": router.ON, "off": router.OFF, "light": ("light",), "dark": ("dark",)}
 # Read only when the text has neither "light" nor "dark": "this white screen, make it dark".
 COLOUR_WORDS = {"light": ("white",), "dark": ("black",)}
@@ -97,7 +99,8 @@ def _check(blank, value, text):
     if blank == "text":
         return ""
     # A final mark or a dot within a name or version does not separate two orders.
-    if re.search(r"[?!;].|\.\s", value.rstrip()):
+    checked = MONTH_DOT.sub(r"\1", value) if blank == "when" else value
+    if re.search(r"[?!;].|\.\s", checked.rstrip()):
         return "separator"
     return "second_order" if _second_order(value) else ""
 

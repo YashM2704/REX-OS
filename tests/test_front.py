@@ -10,6 +10,7 @@ import ctypes
 import gc
 import os
 import secrets
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -1027,6 +1028,19 @@ class NothingSaved(Boxed):
 
 
 class LookUps(unittest.TestCase):
+    def test_program_names_only_reads_the_scan(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test names.db"
+            db = sqlite3.connect(path)
+            with db:
+                db.execute("CREATE TABLE program(id, name, is_component)")
+                db.execute("INSERT INTO program VALUES (1, 'Steam', 0), (2, 'Steam helper', 1)")
+            db.close()
+            with mock.patch.object(passed, "DATABASE", path), \
+                    mock.patch.object(sqlite3, "connect", wraps=sqlite3.connect) as connect:
+                self.assertEqual(front.Look(None).program_names(), [(1, "Steam")])
+                connect.assert_called_once_with(path.as_uri() + "?mode=ro", uri=True)
+
     def this(self, answer, folder, only_folders=False):
         look = front.Look(5)
         with mock.patch.object(front.look, "window", return_value="the window") as window, \

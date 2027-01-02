@@ -124,6 +124,9 @@ class Phrases(unittest.TestCase):
 
     def test_partial_range(self):
         for when, first, last in (("2026-12-01 to 2026-12-05", "2026-12-01", "2026-12-05"),
+                                  ("Nov. 1 thru Nov. 3", "Nov. 1", "Nov. 3"),
+                                  ("3 May through 8 May", "3 May", "8 May"),
+                                  ("Dec 2 - 6", "Dec 2", "6"),
                                   ("from 10 April to 14 April", "10 April", "14 April"),
                                   ("between 2 and 5 May", "2", "5 May"),
                                   ("between Monday and Wednesday", "Monday", "Wednesday"),
@@ -133,6 +136,19 @@ class Phrases(unittest.TestCase):
                 with self.subTest(when=when, end=end):
                     self.refused("recent_files", {"when": end}, text, "unread_target")
             self.assertEqual(resolve("recent_files", {"when": when}, text, Look())[1], "")
+
+    def test_a_link_or_a_year_left_beside_the_days(self):
+        for spans, text in (({"when": "8 May"}, "files opened thru 8 May"),
+                            ({"when": "last week"}, "files opened through last week"),
+                            ({"when": "Dec. 2"}, "files opened Dec. 2 to Dec. 6"),
+                            ({"when": "Dec 2-6"}, "files opened Dec 2-6 2025")):
+            with self.subTest(text=text):
+                self.refused("recent_files", spans, text, "unread_target")
+        self.check("recent_files", {"when": "Dec 2-6 2025"}, "files opened Dec 2-6 2025",
+                   {"first_day": "2025-12-02", "last_day": "2025-12-06"})
+        # Only a day's month may have a dot before a space.
+        self.refused("path_size", {"path": r"D:\Jan. notes"}, r'weigh "D:\Jan. notes"',
+                     "separator")
 
     def test_chained_dates(self):
         # A span must not end at a date that one more link carries on from, or start at one.

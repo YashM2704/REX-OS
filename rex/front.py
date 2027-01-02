@@ -30,6 +30,7 @@ import io
 import os
 import queue
 import re
+import sqlite3
 import sys
 import threading
 import time
@@ -246,8 +247,8 @@ class Look:
         return files.known_folder(name)
 
     def exists(self, path):
-        """Is this path there? Only for a path typed without quotation marks, then "folder" or
-        "file". None, without looking, for a network path, for a drive that Windows says is a
+        """Is this path there? Only for a path typed without quotation marks and more words.
+        None, without looking, for a network path, for a drive that Windows says is a
         network drive (Z: mapped to \\\\server\\share), and for a path through a link that leads
         to another computer, so that typing one never reaches another computer. See _here."""
         here = _here(path)
@@ -259,6 +260,13 @@ class Look:
                 raise router.Unsure("I have not scanned this computer yet, so I don't know its"
                                     " programs. Run: python -m rex.store")
             return size.find(db, name)
+
+    def program_names(self):
+        """Names for a spelling check. Opening the store normally can change its tables."""
+        uri = store.database().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            return db.execute("SELECT id, name FROM program WHERE NOT is_component"
+                              " ORDER BY name, id").fetchall()
 
     def this(self, folder, only_folders=False):
         """What "this file" or "this folder" means. Read only when a request says it.

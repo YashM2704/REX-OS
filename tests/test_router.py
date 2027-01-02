@@ -28,6 +28,9 @@ class Look:
     def programs(self, name):
         return [(i, full) for i, full in PROGRAMS.items() if name.lower() in full.lower()]
 
+    def program_names(self):
+        return self.programs("")
+
     def this(self, folder, only_folders=False):
         return FILE
 
@@ -129,9 +132,43 @@ class Periods(unittest.TestCase):
             self.assertEqual(job.input, {"first_day": "2026-12-" + first,
                                          "last_day": "2026-12-" + last})
 
+    def test_short_months_and_ranges(self):
+        months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+        for month, short in enumerate(months, 1):
+            day = f"2026-{month:02}-14"
+            self.check(short + ". 14", day, day)
+            self.check("14th " + short, day, day)
+        self.check("3 Sept", "2026-09-03", "2026-09-03")
+        for when in ("dec 2 to dec 6", "Dec. 2-6", "2-6 Dec", "2 Dec. through 6 Dec.",
+                     "Dec 2 - Dec 6", "2 Dec until 6 Dec", "2 dec – 6 dec"):
+            self.check(when, "2026-12-02", "2026-12-06")
+        self.check("nov 1 thru nov 3", "2026-11-01", "2026-11-03")
+        self.check("from April 5 through April 10", "2026-04-05", "2026-04-10")
+        self.check("3 may till 8 may", "2026-05-03", "2026-05-08")
+        self.check("between mar 8 and mar 11", "2026-03-08", "2026-03-11")
+        self.check("31 Dec. until Jan. 2 2025", "2024-12-31", "2025-01-02")
+        self.check("Feb. 28-29 2024", "2024-02-28", "2024-02-29")
+        self.check("between 8 Mar. and 11 Mar.", "2026-03-08", "2026-03-11")
+        self.check("monday thru wednesday", "2026-12-21", "2026-12-23")
+        self.check("tuesday through thursday", "2026-12-22", "2026-12-24")
+
+    def test_misspelled_short_month(self):
+        answer = route("files opened 3 Spet", Look())
+        self.assertEqual(answer.jobs, (route("files opened 3 Sept", Look()),))
+        self.assertEqual(answer.question, 'I read "Spet" as "sept". Do you mean this?')
+
+    def test_short_month_limits(self):
+        for when in ("mar", "may", "jan", "sun", "may i", "mar. last", "feb 30", "Dec 6-2",
+                     "31 Apr thru 2 May", "Dec 2-32", "Aug 1 till Aug 5 thru Aug 9"):
+            answer = route("files opened " + when, Look())
+            self.assertNotIsInstance(answer, Job, when)
+            self.assertFalse(getattr(answer, "jobs", ()), when)
+        for link in ("until", "till", "thru", "through"):
+            self.assertEqual(route(f"files opened {link} 8 may", Look()), Guess(router.WHICH_DAYS))
+
     def test_a_period_as_a_limit_needs_dates(self):
         for when in ("before last week", "after last month", "until last weekend",
-                     "till last three days"):
+                     "till last three days", "thru last week", "through yesterday"):
             with self.subTest(when=when):
                 answer = route("files opened " + when, Look())
                 self.assertEqual(answer, Guess(router.WHICH_DAYS))
@@ -223,6 +260,191 @@ class Periods(unittest.TestCase):
 
 
 class Router(unittest.TestCase):
+    def test_misspelled_programs_only_offer_buttons(self):
+        with mock.patch.dict(PROGRAMS, {8: "Blender"}):
+            for request, typo, right in (("how big is Staem", "Staem", "Steam"),
+                                         ("version of Blnder", "Blnder", "Blender"),
+                                         ("whats the size of 7-Zpi", "7-Zpi", "7-Zip"),
+                                         ("size of Visual Stduio Code", "Stduio", "Studio"),
+                                         ("version of Steamx", "Steamx", "Steam")):
+                answer = route(request, Look())
+                self.assertIsInstance(answer, Guess)
+                self.assertEqual(answer.jobs, (route(request.replace(typo, right), Look()),))
+                self.assertIn("Do you mean this?", answer.question)
+            answer = route("how big is Staem", Look())
+            self.assertEqual(answer.question, 'I read "Staem" as "Steam". Do you mean this?')
+            both = route("which is bigger, Staem or Blender", Look())
+            self.assertEqual(both.jobs, route("which is bigger, Steam or Blender", Look()).jobs)
+            self.assertIn('"Staem" as "Steam"', both.question)
+
+    def test_program_spelling_limits(self):
+        with mock.patch.dict(PROGRAMS, {8: "GIMP", 9: "VLC", 10: "Dork"}):
+            self.assertEqual(route("size of Gimq", Look()).jobs, (route("size of GIMP", Look()),))
+            for name in ("Gip", "Gixq", "VLT", "Xteam", "Sxyzm", "dark", "Vusual Stduio Code"):
+                answer = route("size of " + name, Look())
+                self.assertFalse(getattr(answer, "jobs", ()), name)
+                self.assertNotIsInstance(answer, Job, name)
+            look = Look()
+            look.program_names = mock.Mock(side_effect=AssertionError("unexpected spelling check"))
+            for name in ("Steam", "Stea", "dark", "days", "VLT", "notes.txt"):
+                self.assertEqual(route("size of " + name, look), route("size of " + name, Look()))
+        with mock.patch.dict(PROGRAMS, {8: "Steal", 9: "Steel", 10: "Steer", 11: "Steam"}):
+            answer = route("size of Steem", Look())
+            self.assertEqual(len(answer.jobs), 3)
+            self.assertEqual(len({job.says for job in answer.jobs}), 3)
+            self.assertIn(route("size of Steam", Look()).jobs[0], answer.jobs)
+        self.assertIsInstance(route("version of Unknown", Look()), Nothing)
+        self.assertEqual(route("dont tell me the size of Staem", Look()).why, "stopped")
+
+    def test_nearest_word_of_each_program_sets_the_button_order(self):
+        # "Steem" is two letters from Steal but only one from Steam.
+        with mock.patch.dict(PROGRAMS, {8: "Steal Steam", 9: "Steep", 10: "Steel"}):
+            answer = route("size of Steem", Look())
+            self.assertIsInstance(answer, Guess)
+            self.assertEqual([job.input["program_id"] for job in answer.jobs], [4, 8, 9])
+
+    def test_words_after_a_path(self):
+        answer = route(r"size of D:\stash\old.ZIP real quick", Look())
+        self.assertEqual(answer.jobs, (route(r"size of D:\stash\old.ZIP", Look()),))
+        self.assertEqual(route(r"D:\demo\app.py what classes does it have", Look()),
+                         route(r"structure of D:\demo\app.py", Look()))
+        look = Look()
+        look.exists = lambda path: path == r"D:\toys\src"
+        self.assertEqual(route(r"D:\toys\src which language is it", look),
+                         route(r"language of D:\toys\src", look))
+
+    def test_uncertain_paths_still_ask(self):
+        text = r"D:\toys\src which language is it"
+        for longer in (r"D:\toys\src which", r"D:\toys\src which language", text):
+            for found in (True, None):
+                look = Look()
+                paths = {r"D:\toys\src": True, longer: found}
+                look.exists = lambda path: paths.get(path, False)
+                self.assertEqual(route(text, look), Guess(router.QUOTE_IT))
+        for path in (r"D:\unknown", r"D:\x.odd", r"D:\x.py\src", r"D:\.py", r"Z:\a.py",
+                     r"\\server\share\a.zip"):
+            self.assertEqual(route(path + " which language is it", Network()),
+                             Guess(router.QUOTE_IT), path)
+
+    def test_cant_before_a_read(self):
+        for cant in ("cant", "can't", "cannot"):
+            for verb in ("tell", "remember", "recall", "find", "see", "figure", "think",
+                         "say", "know"):
+                text = f"{cant} {verb} if it is dark mode"
+                self.assertEqual(route(text, Look()), route("is dark mode on", Look()), text)
+        with mock.patch.dict(PROGRAMS, {8: "Blender"}):
+            for text, clear in (("can't remember which files i opened yesterday",
+                                 "files opened yesterday"),
+                                ("cant find how big Steam is", "size of Steam"),
+                                ("cannot figure out what version of Blender this is",
+                                 "version of Blender")):
+                self.assertEqual(route(text, Look()), route(clear, Look()))
+
+    def test_cant_tell_whom(self):
+        for intro in ("cant tell me", "I can't tell you", "cannot tell me"):
+            for state in ("it is dark mode", "bluetooth is on"):
+                text = f"{intro} if {state}"
+                self.assertEqual(route(text, Look()), route(f"tell me if {state}", Look()), text)
+        for text in ("cant tell me if it is dark mode and turn it off",
+                     "I can't tell you if bluetooth is on unless it is dark mode"):
+            self.assertNotIsInstance(route(text, Look()), Job, text)
+
+    def test_cant_tell_you_to_check(self):
+        for who in ("you", "me"):
+            for tail in ("to check if it is dark mode", "to check what version of Steam"):
+                text = f"I can't tell {who} {tail}"
+                self.assertEqual(route(text, Look()).why, "stopped", text)
+            query = "what version of Steam"
+            self.assertEqual(route(f"I can't tell {who} {query}", Look()), route(query, Look()))
+
+    def test_cant_find_program_with_update_in_its_name(self):
+        for query in ("what version of Microsoft Update Health Tools needs an update",
+                      "how big Microsoft Update Health Tools is on this machien"):
+            with self.subTest(query=query):
+                self.assertEqual(route("cant find " + query, Named()), route(query, Named()))
+
+    def test_cant_with_an_order_in_a_program_name(self):
+        for query in ("how big Microsoft Update Health Tools is",
+                      "what version of Microsoft Update Health Tools"):
+            answer = route("cant find " + query, Named())
+            self.assertIsInstance(answer, Job)
+            self.assertEqual(answer, route(query, Named()))
+        with mock.patch.dict(PROGRAMS, {11: "Trun Studio", 12: "Trun Player"}):
+            # Two matches still make "Trun" a name, even though it looks like "turn".
+            answer = route("cant find how big Trun is", Look())
+            self.assertEqual(answer, route("how big is Trun", Look()))
+            self.assertEqual(len(answer.jobs), 2)
+        for text in ("cant find how big Microsoft Update Health Tools is and update epic",
+                     "cant find what version of Steam needs an update and udpate it",
+                     "cant find how big Microsoft Update Health Toolz is",
+                     "cant find the size of a file called update"):
+            self.assertEqual(route(text, Named()).why, "stopped", text)
+
+    def test_cant_about_someone_else_stops_even_a_read(self):
+        for text in ("you cant tell if it is dark mode",
+                     "you cant remember which files i opened yesterday",
+                     "she cannot find how big Steam is", "they can't tell me if bluetooth is on"):
+            answer = route(text, Look())
+            self.assertIsInstance(answer, Nothing, text)
+            self.assertEqual(answer.why, "stopped", text)
+            self.assertFalse(answer.may_match)
+
+    def test_cant_stops_a_corrected_order_even_if_only_a_read_is_offered(self):
+        for text in ("cant find steam udpate it", "cant see bluetooth swich it on",
+                     "cant find how big Steam is and trun on bluetooth",
+                     "cant find how big Steam is and updte Chrome",
+                     "I can't tell you if it is dark mode and wirte a note"):
+            with self.subTest(text=text):
+                answer = route(text, Look())
+                self.assertIsInstance(answer, Nothing)
+                self.assertEqual(answer.why, "stopped")
+                self.assertFalse(answer.may_match)
+
+    def test_cant_still_stops_changes(self):
+        for text in ("you can't turn on bluetooth", "I can't tell you to switch to dark mode",
+                     "cant find how big Steam is and update epic", "cant see. install orthix",
+                     "cant say write a note saying milk", "can't recall how to enable bluetooth",
+                     "cant tell if it is dark mode. trun on bluetooth", "cant remember dark mode",
+                     "i couldnt remember is bluetooth on", "I can't locate how big Steam is",
+                     "cant really tell if it is dark mode", "can't remember don't show files"):
+            answer = route(text, Look())
+            self.assertIsInstance(answer, Nothing, text)
+            self.assertEqual(answer.why, "stopped", text)
+            self.assertFalse(answer.may_match)
+
+    def test_cant_stops_what_no_read_answers(self):
+        # No job, an update or install REX can't do: stopped, and not passed on to a matcher.
+        for text in ("cant remember the weather", "cant find how big steam is, it needs an update",
+                     "cant find how big steam is, pip install foo",
+                     "cant find how big steam is and install it"):
+            answer = route(text, Look())
+            self.assertEqual((answer.why, answer.may_match), ("stopped", False), text)
+        # A program's name is kept apart from orders only when one sentence holds it all.
+        answer = route("cant see. how big is Microsoft Update Health Tools", Named())
+        self.assertEqual((answer.why, answer.may_match), ("stopped", False))
+
+    def test_misspelled_program_letter_counts(self):
+        with mock.patch.dict(PROGRAMS, {8: "VLC Player", 9: "GIMP"}):
+            self.assertIsInstance(route("size of VLT Player", Look()), Nothing)     # 3 letters
+            for typed, right in (("Giimp", "GIMP"), ("Stteam", "Steam")):    # a letter too many
+                answer = route("size of " + typed, Look())
+                self.assertEqual(answer.jobs, (route("size of " + right, Look()),), typed)
+
+    def test_path_checks_stop_early(self):
+        look = Look()
+        look.exists = lambda path: path == r"D:\toys\src"
+        text = r"D:\toys\src which language is it"
+        self.assertEqual(route(text + " please" * 8, look), route(text, look))
+        self.assertEqual(route(text + " please" * 9, look), Guess(router.QUOTE_IT))
+        # A mark after a word is not part of the longer folder's name.
+        look.exists = lambda path: path in (r"D:\toys\src", r"D:\toys\src which")
+        self.assertEqual(route(r"D:\toys\src which, language is it", look), Guess(router.QUOTE_IT))
+        # A network path is never looked up.
+        look.exists = mock.Mock(return_value=True)
+        self.assertEqual(route(r"\\server\share\src which language is it", look),
+                         Guess(router.QUOTE_IT))
+        self.assertFalse([c for c in look.exists.call_args_list if c.args[0].startswith("\\\\")])
+
     def test_version_after_bluetooth(self):
         for first in ("is bluetooth on", "turn on bluetooth", "enable bluetooth"):
             for name in ("epic", "orthix"):

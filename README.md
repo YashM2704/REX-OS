@@ -259,28 +259,44 @@ Known limits of `rex.front`, the box:
 - The rules know the sentences that REX's author thought of. A sentence said in another way
   becomes a question or "no job fits".
 - For files opened or changed, the rules read today, yesterday, weekdays, weeks and months.
-  Use "last", "past" or "previous" with a count in digits or words from one to thirty.
+  For hours, days or weeks, use "last", "past" or "previous" with a number from 1 to 999
+  in digits or from one to thirty in words.
   "Last two weeks" and "past fortnight" include today and the preceding 13 days. "Last week"
   means Monday through Sunday. "Past week" ends today. Hours include both whole days at
   the ends of the interval. With only a date to count from, "last 24 hours" includes
   yesterday and today. "Last weekend" means the last completed Saturday and Sunday.
-  "Over the weekend" and "at the weekend" work only on weekdays. "before", "after", "until"
-  or "till" just before a day asks which days ("files opened before 18 March"); "since" reads
-  from that day to today.
+  "Over the weekend" and "at the weekend" work only on weekdays. "Since" reads from the
+  named day to today. With just one end of a range after "before", "after", "until",
+  "till", "thru" or "through", REX asks which days, as in "files opened thru last week".
 - Write "18 March", "March 18", "18th March", "18 March 2026" or "2026-03-18". Without a
-  year, the latest matching date through today wins. Ranges include both dates, as in
-  "from 10 to 14 April", "between 2 and 5 May" or "2026-12-01 to 2026-12-05".
-  A year on the second date applies to both. "28 December to 2 January 2026" starts in 2025.
-- A date right after a path without quotation marks ends the path only in a request about
-  files opened or changed, as in `files changed in D:\notes 18 March`. Otherwise REX asks for
-  the quotation marks, since a folder's name can have a date in it.
-- For size questions, a name like "Paint.NET" must match an installed program in full.
-  If several share that name, choose one from the buttons.
-- A request with a word such as "don't", "do not", "not", "never", "cannot" or "without" in
-  it starts nothing, even if the word is only in the text of a note. "I can't", "I cannot"
-  and "I couldn't" are let through only when one of these words follows: remember, recall,
-  find, see, figure, understand, locate or decide, as in "i cant remember". The rule looks
-  only at that word, not at what the sentence means. "i cant let you" still starts nothing.
+  year, the latest matching date through today wins. You can use the first three letters
+  of a month, or "Sept", with or without a dot, as in "Aug. 14" or "3 Sept". A month
+  needs a day number. Write weekdays in full.
+- Ranges include both dates. Join them with "to", "thru", "through", "till", "until" or a
+  dash, as in "from 10 to 14 April", "3 May till 8 May" or "Dec 2-6". You can also write
+  "between 2 and 5 May". A year on the second date applies to both, allowing for New Year.
+  "28 December to 2 January 2026" starts in 2025.
+- Put paths with spaces in quotation marks. Without quotes, REX can read words after a
+  common file ending, as in `D:\demo\app.py what classes does it have`. For a folder like
+  `D:\toys\src` followed by "which language is it", REX checks that the folder exists and
+  that adding more words gives no other path. It won't check a network drive or follow
+  a link to another computer. When unsure, it asks for quotes. For files opened or changed,
+  a date can follow the path directly, as in `files changed in D:\notes 18 March`.
+- For size or version, REX looks for a scanned program by name, then by part of its name.
+  A name like "Paint.NET" must match in full. "Update" in a name REX finds, such as
+  "Microsoft Update Health Tools", is part of the name.
+- If no name matches, REX can suggest up to three names for one misspelled word, as in
+  "how big is Staem". The first letter must match. REX counts letters added, lost or
+  changed. It allows two changes if both words have at least five letters, one if the
+  shorter has four, and none below four. It skips words it knows from its rules. The
+  closest matches come first. You choose a button before anything starts.
+- Words such as "don't", "do not", "not", "never", "cannot" or "without" stop a request,
+  even in the text of a note.
+- When you only ask for information, "can't", "cant" or "cannot" can come first or just
+  after "I". The next word must be tell, remember, recall, find, see, figure, think, say
+  or know. "Cant tell me if it is dark mode" and "I can't tell you if it is dark mode"
+  both ask which mode is on. "You cant tell if it is dark mode" and "I can't tell you
+  to switch to dark mode" both stop.
 - These start nothing too: a mistyped "don't", such as "dotn" or "nto"; one glued to the next
   word, such as "dontturnon" or "nevermind"; and other ways to say no: "no" (but not before
   a number, after "or", or in "no hurry", "no rush", "no problem" and "no worries"), nope,
@@ -291,10 +307,11 @@ Known limits of `rex.front`, the box:
   ("visit notre dame"), so REX still offers the job there.
 - A condition starts nothing either: "if", "when", "unless", "otherwise", "in case", "as soon
   as", "provided" and the like. REX says it can't do "if" yet and offers the jobs it read as
-  buttons, one at a time. "if" asks whether only after "check", "see", "say", "tell me", "show
-  me", "let me know", "do you know" or "can you tell", and only when the whole request is that
-  one reading: "check if bluetooth is on" and "let me know if dark mode is on" say the state,
-  but "check if bluetooth is on and turn it off" starts nothing.
+  buttons, one at a time. For a single question about Bluetooth or light or dark mode,
+  "if" can mean "whether" after "check", "see", "say", "know", "tell me", "show me",
+  "let me know", "do you know", "can you tell" or the "can't" phrases above.
+  "Check if bluetooth is on" says the state. "Check if bluetooth is on and turn it off"
+  starts nothing.
 - A request that REX refuses for any reason here never starts a job by itself, not even one
   that only reads.
 - When REX looks for the words above, a hidden character between two words, such as a

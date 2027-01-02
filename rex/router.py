@@ -17,7 +17,7 @@ from datetime import date, datetime, timedelta
 
 from rex.capabilities import CAPABILITIES
 from rex.codes import CODE_LENGTH, CODE_LETTERS
-from rex.files import full_path
+from rex.files import BY_EXTENSION, full_path
 from rex.package import PACKAGES
 from rex.update import display, PROGRAMS
 
@@ -86,10 +86,6 @@ SIGN_THINGS = {"the", "a", "an", "this", "that", "these", "those", "each", "ever
 # "with" or "using" an account: "open chatgpt with my account". Not "with account statements"
 ACCOUNT_OWNERS = {"my", "the", "this", "his", "her", "their"}
 ACCOUNT_THINGS = {"statement", "statements", "number", "numbers", "details", "name"}
-# These say what you can't do, not what REX should not do: "i cant remember". Any other "can't"
-# still stops, so "i cant let you turn on bluetooth" starts nothing.
-ABOUT_YOU = re.compile(r"\bi\s+(?:can't|cant|cannot|couldn't|couldnt)\s+(?:remember|recall|find"
-                       r"|see|figure|understand|locate|decide)\b")
 # Jobs that REX can't do, in every form of the word. It says so, and offers only jobs that read.
 CANT = {"delete": "delet(?:e|es|ed|ing)", "remove": "remov(?:e|es|ed|ing|al)",
         "uninstall": "uninstall(?:s|ed|ing)?", "erase": "eras(?:e|es|ed|ing)",
@@ -124,6 +120,11 @@ ASKS = ("is", "am", "are", "was", "were", "do", "does", "did", "have", "has", "c
         "any", "turned", "switched")
 QUESTION = ("is", "are", "was", "did", "does", "has", "which", "what", "whats", "what's", "when",
             "why", "how")
+# Bare "tell" must not match the start of "tell you to".
+ABOUT_YOU = re.compile(r"(?:^\s*|\bi\s+)(can't|cant|cannot)\s+"
+                       r"(?:tell(?!\s+(?:me|you)\b)|"
+                       rf"tell\s+(?:me|you)(?=\s+(?:if|{'|'.join(QUESTION)})\b)|"
+                       r"remember|recall|find|see|figure(?:\s+out)?|think|say|know)\b")
 MAY = "can", "could", "will", "would", "should", "shall", "may"   # a question, unless "you"
 # The only question words that "is it on?" and "which version?" can answer.
 STATE = ("is", "are", "am", "check", "status", "state", "whether", "if", "or", "enabled",
@@ -189,6 +190,9 @@ AFTER_PATH = {*"today yesterday last past this on from since in is was written t
               " please pls plz for right now thanks thank changed edited modified folder"
               " file".split()}
 JOIN_PATHS = {*BETWEEN, "bigger", "larger", "smaller"}     # only when a path comes next
+FILE_ENDS = {*BY_EXTENSION, *""".zip .7z .rar .tar .gz .bz2 .xz .exe .msi .dll .iso .txt .log
+    .md .pdf .doc .docx .xls .xlsx .ppt .pptx .csv .rtf .json .xml .yaml .yml .ini .toml .db
+    .png .jpg .jpeg .gif .bmp .svg .webp .mp3 .wav .mp4 .avi .mkv .mov""".split()}
 BUTTONS = 8      # the most buttons that the box shows
 QUOTE_IT = "Is that the whole path? If it has a space in it, put the path in quotation marks."
 DAYS = "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"
@@ -196,6 +200,9 @@ WEEKDAY = tuple(phrase for day in DAYS for week in ("last week", "this week") fo
     f"{day} {week}", f"{day} of {week}", f"{week} {day}", f"{week} on {day}"))
 MONTHS = ("january february march april may june july august september october november "
           "december").split()
+SHORT_MONTHS = {month[:3]: month for month in MONTHS}
+SHORT_MONTHS["sept"] = "september"
+DAY_LINKS = ("to", "thru", "through", "till", "until")
 NUMBERS = ("one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
            "fifteen sixteen seventeen eighteen nineteen twenty").split()
 COUNTS = {word: n for n, word in enumerate(NUMBERS, 1)}
@@ -210,7 +217,7 @@ SPELLED = {word for phrases in (
     FILLER, BLUETOOTH, SWITCH, ON, OFF, ASKS, MODES, SYSTEM, EPIC, ORTHIX, UPDATE, NEWEST, INSTALL,
     PACKAGE, VERSION, SIZE, SIZE_WORDS, FREE, HERE, LANGUAGE, WRITTEN, STRUCTURE, INSIDE, FILES, USED,
     RECENT, MOST, THINGS, WRITE, NOTE, NOTE_WORDS, CAPITALS, THIS, PLACES, DAYS, PERIODS, MONTHS,
-    COUNTS,
+    COUNTS, SHORT_MONTHS, DAY_LINKS,
     ("previous", "day", "week", "weeks", "hour", "hours", "weekend", "fortnight"),
     ("light", "dark", "last", "past", "days", "between", "until", "till"), COMPARE, BETWEEN, CANT,
     YES, MAYBE_YES,
@@ -365,7 +372,32 @@ def _words(text):
     return words
 
 
-def _cut_path(words):
+def _path_ends(path, text, look):
+    """Check only local paths. A longer folder name may add several words at once."""
+    if path.text.startswith("\\\\") or not text[path.end:path.end + 1].isspace():
+        return False
+    there = look.exists(full_path(path.text))
+    if there is None:
+        return False
+    last = path.low.replace("/", "\\").rsplit("\\", 1)[-1]
+    stem, dot, extension = last.rpartition(".")
+    if stem and dot + extension in FILE_ENDS:
+        return True
+    if not there:
+        return False
+    # Bound the number of disk checks even for a long paste. In doubt, ask for quotes.
+    for i, word in enumerate(re.compile(r"\S+").finditer(text, path.end)):
+        if i >= 12:
+            return False
+        if re.match(r'["“]|[a-z]:|\\\\', word[0], re.I):
+            break
+        longer = text[path.start:word.end()].rstrip(".,;!?")
+        if look.exists(full_path(longer)) is not False:
+            return False
+    return True
+
+
+def _cut_path(words, text, look):
     """Is there a path without quotation marks that may go on after a space? Not if the words
     after it join it to another path: "D:\\photos or D:\\notes", "D:\\a bigger than D:\\b"."""
     for i, (a, b) in enumerate(zip(words, words[1:])):
@@ -375,15 +407,17 @@ def _cut_path(words):
         # A date can follow a folder directly, but only in a request about files opened or
         # changed: "file" alone is not enough. Keep "May" alone as part of a possible path.
         tail = words[i + 1:i + 9]
-        text = " ".join(w.low if w.kind == "word" else "_" for w in tail)
-        if _DATES.match(text) or _count(tail) or " ".join(text.split()[:3]) in (
+        after = " ".join(w.low if w.kind == "word" else "_" for w in tail)
+        if _DATES.match(after) or _count(tail) or " ".join(after.split()[:3]) in (
                 "over the weekend", "at the weekend"):
             rest = _Rest(words)
             if rest.take(*USED) and not rest.take(*SIZE, *MOST, *STRUCTURE, *LANGUAGE):
                 continue
         then = next((w for w in words[i + 1:i + 4] if w.kind != "word" or w.low not in JOIN_PATHS),
                     None)
-        if not (then and then.kind == "path" and b.low in JOIN_PATHS):
+        if then and then.kind == "path" and b.low in JOIN_PATHS:
+            continue
+        if look is None or not _path_ends(a, text, look):
             return True
     return False
 
@@ -398,7 +432,12 @@ def _sentences(words, text):
     it ok to keep bluetooth on and switch to dark mode", one question covers both verbs."""
     cut = [[]]
     for before, word in zip([None, *words], words):
-        if before and re.search(r"[?!;]|\.(\s|$)", text[before.end:word.start]):
+        gap = text[before.end:word.start] if before else ""
+        if (before and before.kind == "word" and before.low in SHORT_MONTHS
+                and re.fullmatch(r"\.\s+", gap) and (re.match(r"\d", word.low)
+                or word.low in DAY_LINKS or word.low in ("and", "-"))):
+            gap = ""
+        if re.search(r"[?!;]|\.(\s|$)", gap):
             cut.append([])
         cut[-1].append(word)
     return cut
@@ -834,10 +873,14 @@ def _compare(rest, look):
         except Unsure as unsure:
             rest.named += part
             return Guess(unsure.question)
-        if not programs:
+        if programs:
+            rest.named += part
+        elif programs := _near_programs(name, look):
+            more += " " + _correction(name, programs[:share])
+            rest.understood = {*rest.understood, *part}
+        else:
             return Nothing(f'I know no program called "{name}". For a file or folder, type its'
                            " full path. I started nothing.")
-        rest.named += part
         jobs += [Job("program_size", {"program_id": number}, f"Measure how big {display(full)} is")
                  for number, full in programs[:share]]
         if len(programs) > share:
@@ -901,6 +944,50 @@ def _size(rest, look):
     return _program(rest, look, words, before, name)
 
 
+def _edits(a, b, limit):
+    """Number of letters added, lost or changed, stopping after at most two edits."""
+    if a == b:
+        return 0
+    if not limit or abs(len(a) - len(b)) > limit:
+        return 3
+    i = 0
+    while i < min(len(a), len(b)) and a[i] == b[i]:
+        i += 1
+    if i == min(len(a), len(b)):
+        return abs(len(a) - len(b))
+    return 1 + min(_edits(a[i + 1:], b[i:], limit - 1),
+                   _edits(a[i:], b[i + 1:], limit - 1),
+                   _edits(a[i + 1:], b[i + 1:], limit - 1))
+
+
+def _near_programs(name, look):
+    """One misspelled word in a name. The other words must match, in order."""
+    typed = name.casefold().split()
+    if not any(len(w) >= 4 and w not in SPELLED for w in typed):
+        return []
+    found = {}
+    for number, full in look.program_names():
+        key = full.casefold()
+        parts = key.split()
+        for i in range(len(parts) - len(typed) + 1):
+            wrong = [(a, b) for a, b in zip(typed, parts[i:i + len(typed)]) if a != b]
+            if len(wrong) != 1:
+                continue
+            a, b = wrong[0]
+            if a[0] != b[0] or a in SPELLED or b in SPELLED or min(len(a), len(b)) < 4:
+                continue
+            limit = 1 if min(len(a), len(b)) == 4 else 2
+            distance = _edits(a, b, limit)
+            if distance <= limit and (key not in found or distance < found[key][0]):
+                found[key] = distance, number, full
+    return [(number, full) for _, number, full in sorted(found.values())[:3]]
+
+
+def _correction(name, programs):
+    choices = " or ".join(f'"{display(full)}"' for _, full in programs)
+    return f'I read "{display(name)}" as {choices}.'
+
+
 def _program(rest, look, words, before, name, version=False):
     dotted = len(words) == 1 and re.search(r"\w\.\w{1,5}$", name)
     try:
@@ -914,8 +1001,14 @@ def _program(rest, look, words, before, name, version=False):
         programs = [(i, full) for i, full in programs if full.casefold() == name.casefold()]
         if not programs:
             return Guess(WHICH_FILE)
+    guessed = False
     if programs:
         rest.named += words
+    elif not rest.has_path() and not _Rest(rest.words).take(*FREE, *MOST):
+        programs = _near_programs(name, look)
+        if programs:
+            guessed = True
+            rest.understood = {*rest.understood, *words}
     if version:
         # One button per name. The answer lists every version of that name.
         unique = {}
@@ -936,6 +1029,9 @@ def _program(rest, look, words, before, name, version=False):
     if not jobs:
         return Nothing(f'I know no program called "{name}". For a file or folder, type its full'
                        " path. I started nothing.")
+    if guessed:
+        ask = "Do you mean this?" if len(jobs) == 1 else "Which do you mean?"
+        return Guess(f"{_correction(name, programs)} {ask}", jobs)
     whole = re.search(rf"(?<!\w){re.escape(name)}(?!\w)", programs[0][1], re.I)
     if len(programs) == 1 and whole:
         return _Found(jobs[0], before)
@@ -1002,19 +1098,22 @@ def _structure(rest, look):
     return found or _ask_which(rest)
 
 
-_MONTH = "(?:" + "|".join(MONTHS) + ")"
+_MONTH = "(?:" + "|".join([*MONTHS, *SHORT_MONTHS]) + ")"
 _NUMBER = r"\d{1,2}(?:st|nd|rd|th)?"
 _DATE = rf"(?:\d{{4}}-\d\d-\d\d|(?:{_NUMBER} {_MONTH}|{_MONTH} {_NUMBER})(?: \d{{4}})?)"
-_DATES = re.compile(rf"(?<!\S)(between )?(?:({_DATE}|{_NUMBER}) (to|and) )?({_DATE})(?!\S)")
+_LINK = rf"(?:\s+(?:{'|'.join(DAY_LINKS)}|and)\s+|\s*[-–—]\s*)"
+_DATES = re.compile(rf"(?<!\S)(between )?(?:({_DATE}|{_NUMBER})({_LINK})"
+                    rf"({_DATE}|{_NUMBER}(?: \d{{4}})?)|({_DATE}))(?!\S)")
 
 
 def _calendar_day(text, today, end=None):
     if "-" in text:
         return date.fromisoformat(text)
     a, b, *year = text.split()
-    if a in MONTHS:
+    if a in MONTHS or a in SHORT_MONTHS:
         a, b = b, a
-    day, month = int(re.match(r"\d+", a)[0]), MONTHS.index(b) + 1
+    day = int(re.match(r"\d+", a)[0])
+    month = MONTHS.index(SHORT_MONTHS.get(b, b)) + 1
     if year:
         return date(int(year[0]), month, day)
     if end:
@@ -1036,15 +1135,21 @@ def _dates(rest, today):
     match = _DATES.search(text)
     if not match:
         return None
-    between, first, link, last = match.groups()
+    between, first, link, last, single = match.groups()
+    last = single or last
     start = text.count(" ", 0, match.start())
     end = start + len(match[0].split())
     before = rest.words[start - 1].low if start else None
-    if _DATES.search(text, match.end()) or before == "to":
+    if _DATES.search(text, match.end()) or before in DAY_LINKS:
         return ASK
-    if bool(between) != (link == "and"):
+    if bool(between) != (link == " and "):
         return ASK
-    if first and re.fullmatch(_NUMBER, first):
+    if not re.fullmatch(_DATE, last):
+        # "Dec 2-6" shares the month and any year.
+        if not re.fullmatch(rf"{_MONTH} {_NUMBER}", first):
+            return ASK
+        last = first.split()[0] + " " + last
+    elif first and re.fullmatch(_NUMBER, first):
         # "10 to 14 April" shares the month and any year.
         if not re.fullmatch(_NUMBER, last.split()[0]):
             return ASK
@@ -1057,7 +1162,7 @@ def _dates(rest, today):
         return ASK
     if a > b or b > today:
         return ASK
-    if link and before == "from":
+    if first and before == "from":
         start -= 1
     rest.words[start:end] = [_GAP]
     return a, b
@@ -1135,7 +1240,7 @@ def _weekdays(rest, today):
     first day comes after the last one. None if neither is there."""
     for i in range(len(rest.words) - 2):
         a, link, b = rest.words[i:i + 3]
-        if a.low in DAYS and link.low in ("and", "to", "till", "until", "-") and b.low in DAYS:
+        if a.low in DAYS and link.low in ("and", *DAY_LINKS, "-") and b.low in DAYS:
             first, last = DAYS.index(a.low), DAYS.index(b.low)
             if last < first:
                 return ASK      # "Friday to Monday": of which week?
@@ -1172,7 +1277,7 @@ def _recent(rest, look):
     if period and period != ASK:
         for word, day in zip(rest.words, rest.words[1:]):
             if (day is _GAP and word.kind == "word"
-                    and word.low in ("before", "after", "until", "till")):
+                    and word.low in ("before", "after", "until", "till", "thru", "through")):
                 period = ASK
                 break
     if period == ASK:
@@ -1752,8 +1857,9 @@ def _match(words, look, text, split=True, memo=None):
         if _said_yes(fresh(span, names)):
             _refuse(memo, "typed_yes")      # nothing may read it again
         return _because(Guess(QUOTE_IT), "quote_it")
-    unclear = whole is None or _cut_path(fresh(span).words)
-    if unclear and not cant_do(fresh(span, names)):
+    forbidden = cant_do(fresh(span, names))
+    unclear = whole is None or _cut_path(fresh(span).words, text, None if forbidden else look)
+    if unclear and not forbidden:
         return quote_it()
     sized = fresh(span, names)
     size = _size(sized, look)
@@ -1763,6 +1869,11 @@ def _match(words, look, text, split=True, memo=None):
     if versioned.named:
         memo.setdefault("version_names", set()).update(versioned.named)
     names |= set(versioned.named)
+    if split and "program_names" in memo:
+        # A file after "called" and an unavailable scan also fill named, but find no job.
+        for rest, result in ((sized, size), (versioned, version)):
+            if isinstance(result, _Found) or getattr(result, "jobs", ()):
+                memo["program_names"].update(rest.named)
     cant = cant_do(fresh(span, names))
     if cant:    # also when a sentence alone reads the word as part of a name
         _refuse(memo, "cant")
@@ -1785,7 +1896,7 @@ def _match(words, look, text, split=True, memo=None):
             _refuse(memo, "if")
         else:
             answer = _choose(results)
-        told, unknown = _unknown(words, span, names, versioned.understood)
+        told, unknown = _unknown(words, span, names, {*sized.understood, *versioned.understood})
         if unknown and answer == Guess(WHICH_DAYS):     # "after" is known only as a day limit
             unknown = [word for word in unknown if _clean(word) != "after"]
         for said in (*_refused(results), *[answer][:not conditional]):
@@ -2290,6 +2401,14 @@ def _spaced(text, kept=()):
     return "".join(out)
 
 
+def _has_order(words, program_names):
+    request = _Rest(_GAP if w in program_names else w for w in words)
+    if request.take(*VERSION):
+        request.take("needs an update")
+    request.drop(*USED)
+    return request.take(*ORDERS, *WRITE, *UPDATE, *INSTALL)
+
+
 def _route(text, look, bare=None):
     typed, words = _clean(text), _words(text)
     if _secret(text, words, bare):  # first: before a "dont" and any answer that repeats words
@@ -2297,16 +2416,38 @@ def _route(text, look, bare=None):
     if re.search("log|sign|account", typed) and _sign_in(
             text, words, lambda: _note(_Rest(words), look, text, {})[1]):
         return _because(Nothing(SIGN_IN), "sign_in")
-    about_you = [m.span() for m in ABOUT_YOU.finditer(typed)]
-    for stop in STOP.finditer(typed):
-        if not any(start <= stop.start() and stop.end() <= end for start, end in about_you):
-            return _because(Nothing(STOPPED.format(stop[0])), "stopped")
     if not words:
         return _because(Nothing("You typed nothing."), "empty")
     memo = {}       # for this request only, see _plain_once and _refuse
     span = _note(_Rest(words), look, text, memo)[1]     # where a note's own text is
+    cant = None
+    allowed = {match.start(1) for match in ABOUT_YOU.finditer(typed)}
+    for stop in STOP.finditer(typed):
+        if stop.start() not in allowed:
+            return _because(Nothing(STOPPED.format(stop[0])), "stopped")
+        cant = stop[0]
+    if cant:
+        memo["program_names"] = set()
+        # Keep the original positions and any punctuation between sentences.
+        intro = ABOUT_YOU.match(typed)
+        if (intro and typed[intro.end():intro.end() + 1].isspace()
+                and len(_sentences(words, text)) == 1):
+            words = words[len(typed[:intro.end()].split()):]
+            if [w.low for w in words[-2:]] == ["this", "is"] and _Rest(words).take(*VERSION):
+                words = words[:-2]
     answer = _match(words, look, text, memo=memo)
     shown = answer if isinstance(answer, Job) else _fixed(answer, words, look, text, memo, span)
+    if cant:
+        # A spelling fix elsewhere can reveal a name. Check both readings for orders.
+        names = memo["program_names"].intersection(words)
+        fixed = memo.get("corrected")
+        if _has_order(words, names) or fixed and _has_order(fixed, names):
+            return _because(Nothing(STOPPED.format(cant)), "stopped")
+        jobs = (shown,) if isinstance(shown, Job) else getattr(shown, "jobs", ())
+        if jobs != _reads(jobs) or not jobs and not _Rest(words).take(*SIZE, *VERSION):
+            return _because(Nothing(STOPPED.format(cant)), "stopped")
+        if isinstance(shown, Job) and shown.name in ("theme_state", "bluetooth_state"):
+            typed = ABOUT_YOU.sub("check", typed)
     found = list(memo.get("refused") or ())     # what the rules found, in any reading
     for why in _unseen(typed, words, span, shown):    # after what the rules found
         _refuse(memo, why)
@@ -2411,15 +2552,17 @@ def _gate_stop(told):
 def _fixed(answer, words, look, text, memo, span):
     """The answer after a spelling fix, if one changes a word. A matcher gets the words as
     typed, never the fixed ones."""
-    fixed, changes = _spell(words, span)
+    names = {w.start for w in memo.get("program_names", ())}
+    fixed, changes = _spell(words, span, names)
     if changes:
         second = _match(fixed, look, text, memo=memo)
         protected = {w.start for w in memo.get("version_names", ())}
         if any(a != b and a.start in protected for a, b in zip(words, fixed)):
-            fixed, changes = _spell(words, span, protected)
+            fixed, changes = _spell(words, span, protected | names)
             if not changes:
                 return answer
             second = _match(fixed, look, text, memo=memo)
+        memo["corrected"] = fixed
         read = f"I read {', '.join(changes)}."
         if isinstance(second, Job):
             shown = _because(Guess(f"{read} Do you mean this?", (second,)), "spelling", True)

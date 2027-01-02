@@ -33,6 +33,9 @@ class Versions(unittest.TestCase):
     def programs(self, name):
         return size.find(self.db, name)
 
+    def program_names(self):
+        return size.find(self.db, "")
+
     def add(self, name="GIMP", version="3", source="HKCU", component=False):
         i = self.db.execute("INSERT INTO program VALUES(NULL, ?, ?, 'stale', ?)",
                             (source, name, component)).lastrowid
@@ -116,7 +119,10 @@ class Versions(unittest.TestCase):
         answer = route("version of GIMP", self)
         self.assertIsInstance(answer, Guess)
         self.assertEqual([j.input for j in answer.jobs], [{"program_id": 2}, {"program_id": 1}])
-        self.assertIn("no program", route("version of GIMQ", self).reason)
+        guessed = route("version of GIMQ", self)
+        self.assertIsInstance(guessed, Guess)
+        self.assertCountEqual(guessed.jobs, answer.jobs)
+        self.assertIn("no program", route("version of GXYZ", self).reason)
         self.assertIn("no program", route("version of epik", self).reason)
         answer = route("version of Epic Studio", self)
         self.assertEqual(answer.jobs, (route("version of Epic", self),))
