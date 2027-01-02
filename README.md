@@ -553,7 +553,11 @@ Built so far for it, with no model built in:
   before the server stops. The first time it sends it twice: on its own, and then the way a
   real request goes, with the bench's instructions and the JSON shape as the required format.
   It talks to the server only while every process listening on its port is one it started,
-  listening on 127.0.0.1 alone. With `--models <folder>`, the server keeps its models in that
+  listening on 127.0.0.1 alone. It refuses to start while another Ollama process is there,
+  after waiting up to 5 seconds for one that was just ended, and names that refusal
+  OllamaRunning. When it stops its server, it waits up to 15 seconds until every process of
+  the server has ended, so that the next start finds none of them. If some are still there,
+  that is an error, named NotEnded. With `--models <folder>`, the server keeps its models in that
   folder instead of Ollama's own. The folder must already be there, on a local drive, and
   reached without a link. It is checked like Ollama's own folders, apart from its blobs. A
   model's name may have one namespace, such as `name/model:tag`, but never a host. It is

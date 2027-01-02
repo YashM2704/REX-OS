@@ -485,10 +485,17 @@ class LocalServer(unittest.TestCase):
                 server.ask("tiny", MESSAGES)
 
     def test_an_ollama_outside_the_job(self):
-        with mock.patch.object(ollama, "processes", return_value={4}):
-            with self.assertRaisesRegex(RuntimeError, "PermissionError"):
+        # One that stays is refused, after a short wait, with a word of its own.
+        start = time.monotonic()
+        with mock.patch.object(ollama, "START", .3), \
+                mock.patch.object(ollama, "processes", return_value={4}):
+            with self.assertRaises(ollama.OllamaRunning) as caught:
                 with self.server():
                     self.fail()
+        self.assertGreaterEqual(time.monotonic() - start, .3)
+        self.assertLess(time.monotonic() - start, 3)
+        self.assertEqual(str(caught.exception), "OllamaRunning")
+        self.assertIsNone(caught.exception.__context__)
         self.assertEqual(self.events(), [])         # nothing was started
         inside = ollama.processes
 
@@ -512,6 +519,98 @@ class LocalServer(unittest.TestCase):
                 with self.server():
                     self.fail()
         self.ended()
+
+    def test_an_ollama_that_goes_in_time(self):
+        # As after a worker that ended hard: its job was closed, and its server is going.
+        looks = iter([{4}, {4}, {4}])
+        with mock.patch.object(ollama, "processes", lambda: next(looks, set())), \
+                self.server() as server:
+            self.assertEqual(server.canary("tiny"), "not found")
+        self.assertEqual(self.events()[0], "clean")
+
+    def test_close_waits_until_the_processes_have_ended(self):
+        terminate, query = win32job.TerminateJobObject, win32job.QueryInformationJobObject
+        count, listed = (win32job.JobObjectBasicAccountingInformation,
+                         win32job.JobObjectBasicProcessIdList)
+
+        def late(job, code):        # as Ollama after a model was on the graphics card
+            threading.Timer(.5, terminate, (job, code)).start()
+
+        # The job's count drops a moment before a process has ended. A process can start after
+        # the list is read. A listed number can belong to another process by then.
+        for case, change in (("count", lambda kind, found: {**found, "ActiveProcesses": 0}
+                              if kind == count else found),
+                             ("list", lambda kind, found: [] if kind == listed else found),
+                             ("number", lambda kind, found: [*found, os.getpid()]
+                              if kind == listed else found)):
+            with self.subTest(case=case):
+                self.handles.clear()
+                with self.server() as server:
+                    self.capture(server.job)
+                    self.assertEqual(server.canary("tiny"), "not found")
+                    start = time.monotonic()
+                    with mock.patch.object(win32job, "TerminateJobObject", late), \
+                            mock.patch.object(win32job, "QueryInformationJobObject",
+                                              lambda job, kind: change(kind, query(job, kind))):
+                        server.close()
+                self.assertGreaterEqual(time.monotonic() - start, .45)
+                self.assertLess(time.monotonic() - start, 3)
+                self.assertEqual(len(self.handles), 2)
+                # Already gone, with no wait. Not listed, only the count: a moment after.
+                wait = 200 if case == "list" else 0
+                for handle in self.handles:
+                    self.assertEqual(win32event.WaitForSingleObject(handle, wait),
+                                     win32event.WAIT_OBJECT_0)
+                self.assertFalse(server.stack._exit_callbacks)
+
+    def test_processes_that_never_end(self):
+        self.enterContext(mock.patch.object(ollama, "END", .5))
+        self.enterContext(mock.patch.object(win32job, "TerminateJobObject", lambda job, code: 0))
+        with self.assertRaises(ollama.NotEnded):
+            with self.server() as server:
+                self.capture(server.job)
+                start = time.monotonic()
+        self.assertGreaterEqual(time.monotonic() - start, .5)
+        self.assertLess(time.monotonic() - start, 3)
+        self.ended()        # the job's own handle, closed at last, ends them
+        # One that started after the list was read is waited for too, as long.
+        query = win32job.QueryInformationJobObject
+        with self.server() as server:
+            unlisted = (lambda job, kind: [] if kind == win32job.JobObjectBasicProcessIdList
+                        else query(job, kind))
+            start = time.monotonic()
+            with mock.patch.object(win32job, "QueryInformationJobObject", unlisted), \
+                    self.assertRaises(ollama.NotEnded):
+                server.close()
+            self.assertLess(time.monotonic() - start, 3)
+        # An error on its way out keeps its own word.
+        with self.assertRaises(LookupError), self.server():
+            raise LookupError
+        with self.server("hang") as server:
+            server.canary("tiny")
+            server.timeout = .6
+            with self.assertRaises(RuntimeError) as caught:
+                server.ask("tiny", MESSAGES)
+            self.assertIs(type(caught.exception), RuntimeError)
+            self.assertIsNone(caught.exception.__context__)
+        # The canary found on disk stays found.
+        with self.server("log") as server:
+            self.assertEqual(server.canary("tiny"), "found")
+        with self.server("normal") as server:
+            self.assertEqual(server.canary("tiny"), "not found")
+            (self.root / "local/Ollama/late.log").write_text(server.markers[0])
+            self.assertEqual(server.check_again(), "found")
+
+    def test_only_refusals_keep_their_own_class(self):
+        with self.server() as server:
+            server.canary("tiny")
+            broken = RecursionError("private prompt")
+            with mock.patch.object(server, "_chat", side_effect=broken), \
+                    self.assertRaises(RuntimeError) as caught:
+                server.ask("tiny", MESSAGES)
+        self.assertIs(type(caught.exception), RuntimeError)
+        self.assertEqual(str(caught.exception), "RecursionError")
+        self.assertIsNone(caught.exception.__context__)
 
     def test_processes_by_name(self):
         self.assertIn(os.getpid(), ollama.processes("python"))

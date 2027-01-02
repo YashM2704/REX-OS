@@ -18,6 +18,7 @@ from pathlib import Path
 
 import win32api
 import win32con
+import win32event
 import win32file
 import win32job
 import win32pipe
@@ -28,6 +29,8 @@ LOOPBACK = int.from_bytes(socket.inet_aton(HOST), "little")
 LIMIT = 1 << 20
 BLOCK = 64 << 10
 OFFLINE = re.compile(rb'Ollama cloud disabled: true"?\r?\n')
+END = 15        # seconds for the server's processes to end once it is stopped
+START = 5       # seconds for an Ollama process that was just ended to go, before refusing
 
 
 def _command(program):
@@ -207,6 +210,49 @@ def processes(prefix="ollama"):
         kernel.CloseHandle(ctypes.c_void_p(snapshot))
 
 
+def _others():
+    """The Ollama processes still there after up to START seconds. One whose job was closed as
+    its worker ended hard can take a moment to go. One that stays is refused."""
+    until = time.monotonic() + START
+    while (found := processes()) and time.monotonic() < until:
+        time.sleep(.05)
+    return found
+
+
+def _stop(job):
+    """End the job's processes and wait until they are gone, at most END seconds. Ollama
+    and its runners can take a moment to end, longer after a model was on the graphics card.
+    The job's count drops a moment before a process has ended, so wait on the processes."""
+    handles = []
+    try:
+        for pid in win32job.QueryInformationJobObject(job, win32job.JobObjectBasicProcessIdList):
+            try:
+                handle = win32api.OpenProcess(
+                    win32con.SYNCHRONIZE | win32con.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            except win32api.error:
+                continue        # gone already
+            handles.append(handle)
+            if not win32job.IsProcessInJob(handle, job):       # the number was used again
+                handles.pop().Close()
+        win32job.TerminateJobObject(job, 1)
+        until = time.monotonic() + END
+        for handle in handles:
+            left = max(0, round((until - time.monotonic()) * 1000))
+            if win32event.WaitForSingleObject(handle, left) != win32event.WAIT_OBJECT_0:
+                return False
+        # One started after the list was read: only the job's count, which drops a moment
+        # early. The next start's short wait covers that moment.
+        while win32job.QueryInformationJobObject(
+                job, win32job.JobObjectBasicAccountingInformation)["ActiveProcesses"]:
+            if time.monotonic() >= until:
+                return False
+            time.sleep(.02)
+        return True
+    finally:
+        for handle in handles:
+            handle.Close()
+
+
 def _files(folder, skip):
     """Every file under folder, except in the folders named in skip."""
     # A walk that silently drops an unreadable directory could give a false pass.
@@ -232,13 +278,17 @@ def _operation(method):
         try:
             return method(self, *args, **kwargs)
         except BaseException as error:
-            self.close()
+            try:
+                self.close()
+            except NotEnded:
+                pass        # the first failure is the one named; the next start still refuses
             if not isinstance(error, Exception):
                 raise
             if method.__name__ in ("canary", "check_again") and self.found.is_set():
                 return "found"
             kind = "unknown" if isinstance(error, Unknown) else type(error).__name__
-        raise RuntimeError(kind)
+            word = type(error) if isinstance(error, Refused) else RuntimeError
+        raise word(kind)
     return run
 
 
@@ -275,8 +325,8 @@ class Server:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             sock.bind((HOST, 0))
             self.port = sock.getsockname()[1]
-        if processes():         # the app or a server of yours: never share its folders
-            raise PermissionError
+        if _others():           # the app or a server of yours: never share its folders
+            raise OllamaRunning
         self.logs = Path(os.environ["LOCALAPPDATA"]) / "Ollama"
         self.home = Path(os.environ["USERPROFILE"]) / ".ollama"
         pipes = _start(self.job, _command(self.program), self.port, self.stack,
@@ -300,19 +350,28 @@ class Server:
         return self
 
     def close(self):
+        """Stop the server and wait until its processes have ended, so that the next server
+        finds none of them. Raise NotEnded if some are still there after END seconds."""
         # A Ctrl+C can cut this short. Called again, it still ends the rest: the stack gives
         # each callback once, and the job's own handle is the last one.
         self.checked = None
+        ended = True
         try:
             if not self.stop.is_set():
                 self.stop.set()
                 if self.job is not None:
-                    win32job.TerminateJobObject(self.job, 1)
+                    ended = _stop(self.job)
         finally:
             self.stack.close()
+        if not ended:
+            raise NotEnded
 
-    def __exit__(self, *args):
-        self.close()
+    def __exit__(self, kind, *args):
+        try:
+            self.close()
+        except NotEnded:
+            if kind is None:        # else the error on its way out is the one named
+                raise
 
     def _remaining(self):
         if self.stop.is_set() or self.failed.is_set() or self.found.is_set():
@@ -402,6 +461,7 @@ class Server:
             self._chat(model, messages, schema, options, think=think)
             self._empty()
             if self._on_disk():
+                self.found.set()
                 self.close()
                 return "found"
             for output in self.outputs:
@@ -419,6 +479,7 @@ class Server:
         for output in self.outputs:
             output.drain()
         if self._on_disk():
+            self.found.set()
             self.close()
             return "found"
         self._remaining()
@@ -486,3 +547,16 @@ class Server:
 
 class Unknown(Exception):
     """The files could not all be checked."""
+
+
+class Refused(RuntimeError):
+    """A failure with a word of its own: a worker's report gives the class name."""
+
+
+class OllamaRunning(Refused):
+    """An Ollama process that this server did not start is there: the app, or another
+    server."""
+
+
+class NotEnded(Refused):
+    """The server's processes had not all ended END seconds after it was stopped."""
