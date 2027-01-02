@@ -148,6 +148,13 @@ def scan():
 
 
 def main():
+    wanted = None
+    if "--show" in sys.argv:
+        i = sys.argv.index("--show") + 1
+        if i == len(sys.argv) or sys.argv[i].startswith("--") or not sys.argv[i].strip():
+            print("Give an object name, for example python -m rex.typelibs --show Range")
+            return
+        wanted = sys.argv[i].lower()
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     start = time.perf_counter()
     programs = desktop_programs()[0]
@@ -179,8 +186,7 @@ def main():
     if "--failed" in sys.argv:
         for library, reason in failed:
             print(f"{reason} | {library.name} | {library.path}")
-    if "--show" in sys.argv:
-        wanted = sys.argv[sys.argv.index("--show") + 1].lower()
+    if wanted:
         for library, commands in loaded.items():
             for c in sorted(commands, key=lambda c: (c.name, c.kind)):
                 if c.object.lower() == wanted:

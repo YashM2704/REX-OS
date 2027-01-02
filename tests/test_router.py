@@ -806,6 +806,47 @@ class Router(unittest.TestCase):
         self.assertEqual(jobs("turn on bluetooth if it is off"),
                          [("bluetooth_state", {}), ("bluetooth_set", {"state": "on"})])
 
+    def test_size_of_two_folders(self):
+        for first, second in ((r'"D:\backup"', "Downloads"), ("Downloads", r"D:\backup"),
+                              ("my Documents folder", "Desktop"), (r"D:\a", r"D:\b")):
+            answer = route(f"how big is {first} and {second}", Look())
+            self.assertIsInstance(answer, Guess)
+            self.assertEqual(answer.jobs, tuple(route(f"how big is {part}", Look())
+                                                for part in (first, second)))
+            self.assertNotIn("did not understand", answer.question)
+        self.assertEqual(route(r"how big is D:\backup and Downloads", Look()),
+                         Guess(router.QUOTE_IT))
+        # Words that the size rule ignores may come before, between and after.
+        two = tuple(route(f"how big is {part}", Look()) for part in (r'"D:\backup"', "Downloads"))
+        for text in ('what is the size of "D:\\backup" and Downloads',
+                     'tell me how big is "D:\\backup" and Downloads',
+                     'can you tell me how big "D:\\backup" and Downloads are',
+                     'how big is "D:\\backup" and Downloads please',
+                     'how big is "D:\\backup" and Downloads for me please',
+                     'how much space do "D:\\backup" and Downloads take up'):
+            with self.subTest(text=text):
+                self.assertEqual(route(text, Look()).jobs, two)
+        answer = route("how big are my Downloads folder and the Desktop", Look())
+        self.assertEqual(answer.jobs, tuple(route(f"how big is {part}", Look())
+                                            for part in ("Downloads", "Desktop")))
+        # The same folder twice, or one that can't be told apart, never gives two buttons.
+        for text in ("how big is Downloads and Downloads", r'how big is "D:\a" and D:\a'):
+            self.assertLessEqual(len(getattr(route(text, Look()), "jobs", ())), 1, text)
+        look = Look()
+
+        def folder(name):
+            if name == "Desktop":
+                raise Unsure("Which Desktop?", (r"C:\a", r"C:\b"))
+            return Look().folder(name)
+        look.folder = folder
+        answer = route("how big is Downloads and Desktop", look)
+        self.assertLessEqual(len(getattr(answer, "jobs", ())), 1)
+        for tail in ("Downloads and Desktop", "Downloads Desktop", "Downloads today",
+                     "Steam", "Downloads or Desktop", "in documents"):
+            answer = route(r'how big is "D:\backup" and ' + tail, Look())
+            self.assertIsInstance(answer, Guess)
+            self.assertEqual(len(answer.jobs), 1)
+
     def test_two_parts_two_paths_named_folders_and_long_requests(self):
         def jobs(text):
             answer = route(text, Look())

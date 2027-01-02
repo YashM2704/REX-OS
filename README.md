@@ -31,8 +31,9 @@ made at once, with Undo (see the approval levels below).
 - `python -m rex.discover` counts the installed programs and Store apps. Add `--list` to
   list them.
 - `python -m rex.typelibs` counts the commands those programs say they accept, for each
-  program. Add `--show Range` to list the commands of one object, such as Range. These
-  commands are claimed by the programs.
+  program. Add `--show Range` to list the commands of one object, such as Range. Without a
+  name after `--show`, it says so and reads nothing. These commands are claimed by the
+  programs.
   REX has not tested them yet.
 - `python -m rex.store` saves both lists in a local SQLite database, then reads the
   file back and compares every row with the scan, including which program owns each
@@ -285,6 +286,10 @@ Known limits of `rex.front`, the box:
 - For size or version, REX looks for a scanned program by name, then by part of its name.
   A name like "Paint.NET" must match in full. "Update" in a name REX finds, such as
   "Microsoft Update Health Tools", is part of the name.
+- Two folders joined by "and", such as `how big is "D:\backup" and Downloads`, give two
+  buttons, one for each folder. Each side must be a path or a folder such as Downloads or
+  Desktop. REX measures one at a time and starts neither by itself. The same folder named
+  twice gives no second button.
 - If no name matches, REX can suggest up to three names for one misspelled word, as in
   "how big is Staem". The first letter must match. REX counts letters added, lost or
   changed. It allows two changes if both words have at least five letters, one if the

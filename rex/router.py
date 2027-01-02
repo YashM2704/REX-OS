@@ -905,6 +905,43 @@ def _program_words(every, small):
     return words, before, tail, name
 
 
+def _two_folders(words, look, small):
+    """The size phrase leaves a gap. Each side of 'and' must name just one folder. The words
+    that the size rule ignores may come around the gap and at the end. A gap at the end is
+    a phrase such as "for me"."""
+    def ignored(word):
+        return word.kind == "word" and word.low in small
+
+    while words and ignored(words[0]):
+        words = words[1:]
+    if not words or words[0] is not _GAP:
+        return None
+    words = words[1:]
+    while words and ignored(words[0]):
+        words = words[1:]
+    while words and (words[-1] is _GAP or ignored(words[-1])):
+        words = words[:-1]
+    joins = [i for i, w in enumerate(words) if w.kind == "word" and w.low == "and"]
+    if len(joins) != 1:
+        return None
+    i = joins[0]
+    jobs = []
+    for part in (words[:i], words[i + 1:]):
+        if part and part[0].kind == "word" and part[0].low in ("my", "the"):
+            part = part[1:]
+        if not (len(part) == 1 and part[0].kind == "path"):
+            name = " ".join(w.low for w in part)
+            if name not in PLACES or name.startswith("in ") or any(
+                    w.kind != "word" for w in part):
+                return None
+        found = _about_path(_Rest(part), look, "path_size", "Measure how big this is: {}")
+        if not isinstance(found, _Found):
+            return None
+        jobs.append(found.job)
+    if jobs[0] != jobs[1]:
+        return Guess("I measure one at a time. Which one first?", tuple(jobs))
+
+
 def _size(rest, look):
     if rest.take(*COMPARE):
         return _compare(rest, look)
@@ -922,6 +959,8 @@ def _size(rest, look):
                 trial, look, small):
             rest.words = trial.words
     every = [w for w in rest.words if w is not _GAP]
+    if "and" in rest.any and (pair := _two_folders(rest.words, look, small)):
+        return pair
     if _a_file_called(every):
         rest.named += _after_called(every)      # a name, not words REX did not understand
         return Guess(WHICH_FILE)
